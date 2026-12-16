@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      debug_application_id_suffix:
+        description: 'Optional extra application ID suffix for side-by-side debug installs'
+        required: false
+        type: string
+        default: ''
   # Release Please version metadata alone must not trigger developer builds.
   # Actual platform/shared source changes and manual builds still read version.txt.
   push:
@@ -56,6 +61,10 @@ on:
         description: 'Use a temporary CI test key (no signing secrets required)'
         type: boolean
         default: true
+      debug_application_id_suffix:
+        description: 'Optional extra application ID suffix for side-by-side debug installs'
+        type: string
+        default: ''
 permissions:
   contents: read
 defaults:
@@ -67,6 +76,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       BUILD_ABI: arm64-v8a
+      DEBUG_APPLICATION_ID_SUFFIX: ${{ inputs.debug_application_id_suffix }}
       USE_STABLE_DEBUG_SIGNING: ${{ !inputs.test_signing && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/wanxiang')) }}
     steps:
       - uses: actions/checkout@v7
@@ -177,7 +187,7 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$SIGN_KEY_FILE"
           unset RELEASE_KEYSTORE_BASE64
           test -s "$SIGN_KEY_FILE"
-          ./gradlew --no-daemon :app:assembleDebug -PsignDebugWithRelease=true -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
+          ./gradlew --no-daemon :app:assembleDebug -PsignDebugWithRelease=true -PdebugApplicationIdSuffix="$DEBUG_APPLICATION_ID_SUFFIX" -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
           expected=$(keytool -exportcert -keystore "$SIGN_KEY_FILE" -alias "$SIGN_KEY_ALIAS" -storepass:env SIGN_KEY_PWD | sha256sum | cut -d' ' -f1)
           apks=(app/build/outputs/apk/debug/*.apk)
           test "${#apks[@]}" -eq 1
@@ -186,7 +196,7 @@ jobs:
           test "$actual" = "$expected"
       - name: Build Debug APK with test key
         if: env.USE_STABLE_DEBUG_SIGNING != 'true'
-        run: ./gradlew :app:assembleDebug -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
+        run: ./gradlew :app:assembleDebug -PdebugApplicationIdSuffix="$DEBUG_APPLICATION_ID_SUFFIX" -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
       - name: Verify and stage Debug APK
         run: |
           mkdir -p dist
@@ -194,7 +204,11 @@ jobs:
           test "${#apks[@]}" -eq 1
           test -f "${apks[0]}"
           package=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "${apks[0]}")
-          test "$package" = wanxiang.pinyin.ime.debug
+          expected_package=wanxiang.pinyin.ime.debug
+          if [ -n "$DEBUG_APPLICATION_ID_SUFFIX" ]; then
+            expected_package="${expected_package}.${DEBUG_APPLICATION_ID_SUFFIX}"
+          fi
+          test "$package" = "$expected_package"
           cp "${apks[0]}" dist/wanxiang-debug.apk
           python3 tools/verify-direct-rime-apk.py dist/wanxiang-debug.apk
           python3 ../../shared/tools/bundle-wanxiang-scheme.py --verify-apk dist/wanxiang-debug.apk --output native/wanxiang-bundle --expected-commit '${{ steps.scheme.outputs.commit }}'
@@ -207,6 +221,6 @@ jobs:
       - run: ./gradlew -PdirectRimePrototype=true -PbuildABI="$BUILD_ABI" :direct-rime:assembleDebugAndroidTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.USE_STABLE_DEBUG_SIGNING == 'true' && 'Wanxiang-IME-arm64-debug' || 'Wanxiang-IME-arm64-debug-ci-test-key' }}
+          name: ${{ format('{0}{1}', env.USE_STABLE_DEBUG_SIGNING == 'true' && 'Wanxiang-IME-arm64-debug' || 'Wanxiang-IME-arm64-debug-ci-test-key', env.DEBUG_APPLICATION_ID_SUFFIX != '' && format('-{0}', env.DEBUG_APPLICATION_ID_SUFFIX) || '') }}
           path: platforms/android/dist/
           if-no-files-found: error

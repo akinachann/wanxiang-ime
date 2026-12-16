@@ -124,3 +124,5 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 Fork 的 `.github/workflows/upstream-sync-build.yml` 每日 02:17 UTC（北京时间 10:17）检查上游 `wanxiang` 分支，也可从 Actions 手动运行。检测到新上游提交时，工作流将 Fork 的 `wanxiang` 分支 rebase 到上游，并对产生的精确提交调用 `.github/workflows/android-debug.yml`；推送使用 `--force-with-lease`，若远端分支在同步期间改变则停止更新，避免覆盖并发提交。rebase 冲突会停止同步和构建，并在 Actions 中报错，不会推送冲突结果；没有新提交时每日任务跳过构建，手动运行仍会重建当前分支。
 
 自动构建强制使用 CI 测试签名；只有 JVM 单元测试、JUnit 结果检查及 AndroidTest 编译全部成功后才上传 `Wanxiang-IME-arm64-debug-ci-test-key` artifact。该 APK 不是可覆盖正式安装的发布包；工作流不会创建 GitHub Release。若要在 Fork 上启用每日任务，需在仓库 Settings → Actions → General 将 Workflow permissions 设为 Read and write permissions（允许 `GITHUB_TOKEN` 获得 `contents: write`），并在 Actions 页启用工作流；无需配置正式签名 secrets。
+
+若当前设备上的 Debug 包由另一把测试密钥签名，可手动运行 Debug 工作流并将 `debug_application_id_suffix` 设为 `parallel`，生成包名为 `wanxiang.pinyin.ime.debug.parallel` 的并行安装包，不会替换原包或其数据。并行包使用独立偏好设置，因此可验证 AIDL 会话，但不能验证旧安装偏好迁移。

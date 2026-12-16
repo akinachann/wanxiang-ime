@@ -13,6 +13,11 @@ plugins {
 val packageBase = "org.fcitx.fcitx5.android"
 val imeSettingsActivity = "$packageBase.ui.main.MainActivity"
 val inputDiagnostics = providers.gradleProperty("inputDiagnostics").orNull == "true"
+val debugApplicationIdSuffix = providers.gradleProperty("debugApplicationIdSuffix").orNull.orEmpty()
+
+check(debugApplicationIdSuffix.isEmpty() || debugApplicationIdSuffix.matches(Regex("[A-Za-z][A-Za-z0-9_]*"))) {
+    "debugApplicationIdSuffix must be empty or a single Java package-name segment"
+}
 
 android {
     namespace = packageBase
@@ -48,7 +53,11 @@ android {
             proguardFile("proguard-rules.pro")
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = if (debugApplicationIdSuffix.isEmpty()) {
+                ".debug"
+            } else {
+                ".debug.$debugApplicationIdSuffix"
+            }
             // CI can opt into a stable signing identity without changing the signing identity.
             if (providers.gradleProperty("signDebugWithRelease").orNull == "true") {
                 signingConfig = signingConfigs.getByName("release")
