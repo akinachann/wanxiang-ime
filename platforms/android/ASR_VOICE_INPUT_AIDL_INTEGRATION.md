@@ -1,6 +1,6 @@
 # 万象拼音 ASR 语音输入 AIDL 接入说明
 
-本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。正式宿主应用 ID 为 `wanxiang.pinyin.ime`，Debug 为 `wanxiang.pinyin.ime.debug`。主程序只查询当前宿主 ID 对应的 Action，不再扫描旧宿主 ID；AIDL 接口包名保持不变。
+本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。Fork Release 宿主应用 ID 为 `wanxiang.pinyin.ime.fork`，Debug 为 `wanxiang.pinyin.ime.debug`。Release 与 Debug 使用各自的 Provider Action；AIDL 接口包名保持不变。
 
 ## 1. 协议文件（必须保持包名）
 
@@ -17,8 +17,10 @@
 
 主程序会按以下 Action 查询可绑定 Service（见 `VoiceInputProviderManager`）：
 
-- `wanxiang.pinyin.ime.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT`
 - `wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.plugin.VOICE_INPUT`（Debug 兼容 Action）
 
 其中后缀来自 `VoiceInputIpc.SERVICE_ACTION_SUFFIX`。
 
@@ -29,8 +31,10 @@
     android:name=".YourVoiceInputService"
     android:exported="true">
     <intent-filter>
-        <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT" />
         <action android:name="wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
     </intent-filter>
 </service>
 ```
@@ -119,10 +123,10 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 
 云端识别收尾可能超过普通插件的 3 秒等待时间，因此该 Provider 使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
 
-## 10. Fork 上游同步与 Debug 构建
+## 10. Fork 上游 Release 同步与发行
 
-Fork 的 `.github/workflows/upstream-sync-build.yml` 每日 02:17 UTC（北京时间 10:17）检查上游 `wanxiang` 分支，也可从 Actions 手动运行。检测到新上游提交时，工作流将 Fork 的 `wanxiang` 分支 rebase 到上游，并对产生的精确提交调用 `.github/workflows/android-debug.yml`；推送使用 `--force-with-lease`，若远端分支在同步期间改变则停止更新，避免覆盖并发提交。rebase 冲突会停止同步和构建，并在 Actions 中报错，不会推送冲突结果；没有新提交时每日任务跳过构建，手动运行仍会重建当前分支。
+Fork 的 `.github/workflows/upstream-release-sync.yml` 每日 02:17 UTC（北京时间 10:17）检查上游最新正式 Release，也可从 Actions 手动运行。发现新版本时，工作流以普通快进推送将上游 tag 合并进 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建 Android 正式 APK 和 Windows 安装包；两端及统一包校验都通过后才发布。已有草稿不会被每日任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
 
-自动构建强制使用 CI 测试签名；只有 JVM 单元测试、JUnit 结果检查及 AndroidTest 编译全部成功后才上传 `Wanxiang-IME-arm64-debug-ci-test-key` artifact。该 APK 不是可覆盖正式安装的发布包；工作流不会创建 GitHub Release。若要在 Fork 上启用每日任务，需在仓库 Settings → Actions → General 将 Workflow permissions 设为 Read and write permissions（允许 `GITHUB_TOKEN` 获得 `contents: write`），并在 Actions 页启用工作流；无需配置正式签名 secrets。
+自动发行需要在 Fork 仓库 Actions secrets 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`。工作流仅在同步、发布任务中申请 `contents: write`；无需开放 Actions 创建 PR 的权限，也无需启用全仓库的 PR 创建权限。
 
 若当前设备上的 Debug 包由另一把测试密钥签名，可手动运行 Debug 工作流并将 `debug_application_id_suffix` 设为 `parallel`，生成包名为 `wanxiang.pinyin.ime.debug.parallel` 的并行安装包，不会替换原包或其数据。并行包使用独立偏好设置，因此可验证 AIDL 会话，但不能验证旧安装偏好迁移。

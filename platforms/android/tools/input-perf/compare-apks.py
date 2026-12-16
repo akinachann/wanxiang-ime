@@ -21,7 +21,7 @@ parser.add_argument("tests", type=Path, help="Full frontend androidTest APK")
 parser.add_argument("--wanxiang", type=Path, help="ZIP containing the scheme and its LTS model")
 parser.add_argument("--output", type=Path, default=Path("build/input-perf-comparison"))
 parser.add_argument("--adb", default="adb")
-parser.add_argument("--package", choices=["wanxiang.pinyin.ime", "com.amzxyz.wanxiang.ime", "io.github.sandyyur.rime.direct"], default="wanxiang.pinyin.ime", help="Select the APK application ID; legacy IDs remain available for archived APKs")
+parser.add_argument("--package", choices=["wanxiang.pinyin.ime.fork", "wanxiang.pinyin.ime", "com.amzxyz.wanxiang.ime", "io.github.sandyyur.rime.direct"], default="wanxiang.pinyin.ime.fork", help="Select the APK application ID; legacy IDs remain available for archived APKs")
 args = parser.parse_args()
 adb = args.adb
 artifacts = args.output

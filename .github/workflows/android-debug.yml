@@ -17,7 +17,7 @@ on:
         required: false
         type: string
         default: ''
-  # Release Please version metadata alone must not trigger developer builds.
+  # Release version metadata alone must not trigger developer builds.
   # Actual platform/shared source changes and manual builds still read version.txt.
   push:
     branches: [dev]

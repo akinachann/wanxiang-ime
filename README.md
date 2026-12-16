@@ -13,9 +13,11 @@
 
 两个平台统一使用 [version.txt](version.txt) 中的发行版本号，独立开发和测试，统一发布正式版。相同的发行版本号不代表两个平台均有功能更新，具体变更以发布说明为准。
 
-- [正式版下载](https://github.com/amzxyz/wanxiang-ime/releases)
-- [开发测试版](https://github.com/amzxyz/wanxiang-ime/actions)
+- [正式版下载](https://github.com/akinachann/wanxiang-ime/releases)
+- [开发测试版](https://github.com/akinachann/wanxiang-ime/actions)
 - [万象拼音使用文档](https://amzxyz.github.io/)
+
+本 Fork 的 Android Release 包名为 `wanxiang.pinyin.ime.fork`，可与上游正式版并行安装。
 
 ## 万象更新
 

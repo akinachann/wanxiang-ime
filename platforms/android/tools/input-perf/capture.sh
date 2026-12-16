@@ -23,6 +23,7 @@ data_sources {
       atrace_apps: "io.github.sandyyur.rime.direct"
       atrace_apps: "com.amzxyz.wanxiang.ime"
       atrace_apps: "wanxiang.pinyin.ime"
+      atrace_apps: "wanxiang.pinyin.ime.fork"
     }
   }
 }

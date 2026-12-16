@@ -1,17 +1,29 @@
-name: "正式发行入口｜版本 PR 与安卓、Windows 同步发布"
+name: "正式发行入口｜安卓、Windows 同步发布"
 
 on:
-  push:
-    branches: [wanxiang]
-    paths-ignore:
-      - '**/*.md'
-      - '**/*.mdx'
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+      base_sha:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       retry_tag:
-        description: 'Retry an existing draft release (e.g. v0.1.23); empty updates release PR'
+        description: 'Retry an existing draft release (e.g. v0.1.28)'
+        type: string
+        required: true
+      base_sha:
+        description: 'Previous wanxiang SHA for dev synchronization (normally supplied by automation)'
         type: string
         required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,78 +33,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-dev:
-    name: 同步正式发行提交到 dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wanxiang'
+  target:
+    name: 验证预先创建的草稿发行
     runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          token: ${{ github.token }}
-          persist-credentials: true
-      - name: Test release synchronization
-        run: python3 -m unittest discover -s shared/tools -p test_sync_release_to_dev.py
-      - name: Synchronize merged release version
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          RELEASE_SHA: ${{ github.sha }}
-        run: bash shared/tools/sync-release-to-dev.sh "$BEFORE_SHA" "$RELEASE_SHA"
-
-  release-please:
-    if: github.ref == 'refs/heads/wanxiang'
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
     outputs:
       tag: ${{ steps.target.outputs.tag }}
       sha: ${{ steps.target.outputs.sha }}
     steps:
-      - name: Maintain the single release PR
-        id: rp
-        if: github.event_name == 'push' || inputs.retry_tag == ''
-        uses: googleapis/release-please-action@v5
-        with:
-          token: ${{ github.token }}
-          target-branch: wanxiang
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
       - uses: actions/checkout@v7
-        if: steps.rp.outputs.release_created == 'true' || inputs.retry_tag != ''
         with:
-          ref: wanxiang
+          ref: ${{ inputs.source_sha || 'wanxiang' }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the release commit
+      - name: Verify the release tag and source commit
         id: target
-        if: steps.rp.outputs.release_created == 'true' || inputs.retry_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.retry_tag || steps.rp.outputs.tag_name }}
+          TAG_INPUT: ${{ inputs.release_tag || inputs.retry_tag }}
+          SOURCE_SHA_INPUT: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
+          TAG="$TAG_INPUT"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           git fetch origin --tags refs/heads/wanxiang:refs/remotes/origin/wanxiang
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          if [[ -n "$SOURCE_SHA_INPUT" ]]; then
+            test "$sha" = "$SOURCE_SHA_INPUT"
+          fi
           git merge-base --is-ancestor "$sha" origin/wanxiang
           test "$(git show "$sha:version.txt" | tr -d '\r\n')" = "${TAG#v}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   sources:
-    needs: release-please
-    if: needs.release-please.outputs.tag != ''
+    needs: target
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: ${{ needs.target.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -116,36 +96,33 @@ jobs:
           overwrite: true
 
   android:
-    needs: [release-please, sources]
-    if: needs.release-please.outputs.tag != ''
+    needs: [target, sources]
     uses: ./.github/workflows/android-release.yml
     with:
-      source_sha: ${{ needs.release-please.outputs.sha }}
-      release_tag: ${{ needs.release-please.outputs.tag }}
+      source_sha: ${{ needs.target.outputs.sha }}
+      release_tag: ${{ needs.target.outputs.tag }}
     secrets: inherit
 
   windows:
-    needs: [release-please, sources]
-    if: needs.release-please.outputs.tag != ''
+    needs: [target, sources]
     uses: ./.github/workflows/windows-build.yml
     with:
-      source_sha: ${{ needs.release-please.outputs.sha }}
+      source_sha: ${{ needs.target.outputs.sha }}
       use_release_snapshot: true
 
   publish:
-    needs: [release-please, sources, android, windows]
-    if: needs.release-please.outputs.tag != ''
+    needs: [target, sources, android, windows]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.release-please.outputs.tag }}
-      SOURCE_SHA: ${{ needs.release-please.outputs.sha }}
+      TAG: ${{ needs.target.outputs.tag }}
+      SOURCE_SHA: ${{ needs.target.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: ${{ needs.target.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -185,3 +162,25 @@ jobs:
             "$dist/wanxiang-ime-windows-$version-installer.exe" \
             "$dist/SHA256SUMS.txt" "$dist/release-manifest.json" --clobber
           gh release edit "$TAG" --title "万象拼音 $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest
+
+  sync-dev:
+    name: 同步正式发行提交到 dev
+    needs: [target, publish]
+    if: success() && inputs.base_sha != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          fetch-depth: 0
+          token: ${{ github.token }}
+          persist-credentials: true
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s shared/tools -p test_sync_release_to_dev.py
+      - name: Synchronize merged release version
+        env:
+          BEFORE_SHA: ${{ inputs.base_sha }}
+          RELEASE_SHA: ${{ needs.target.outputs.sha }}
+        run: bash shared/tools/sync-release-to-dev.sh "$BEFORE_SHA" "$RELEASE_SHA"
