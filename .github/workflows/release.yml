@@ -36,6 +36,8 @@ jobs:
   target:
     name: 验证预先创建的草稿发行
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.target.outputs.tag }}
       sha: ${{ steps.target.outputs.sha }}
@@ -57,7 +59,10 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
             --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
-          test "$is_draft" = true
+          if [[ "$is_draft" != true ]]; then
+            echo "::error::Expected draft release $TAG; the API returned ${is_draft:-no matching release}."
+            exit 1
+          fi
           git fetch origin --tags refs/heads/wanxiang:refs/remotes/origin/wanxiang
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
           if [[ -n "$SOURCE_SHA_INPUT" ]]; then
