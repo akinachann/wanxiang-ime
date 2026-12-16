@@ -100,16 +100,43 @@ jobs:
 
           if ! git merge-base --is-ancestor "$upstream_sha" "$base_sha"; then
             if ! git merge --squash "$upstream_sha"; then
-              echo "::error::Upstream $tag conflicts with wanxiang. No remote changes were made."
-              git status --short
-              exit 1
+              conflicts=$(git diff --name-only --diff-filter=U)
+              if [[ -z "$conflicts" ]]; then
+                echo "::error::Upstream $tag could not be merged. No remote changes were made."
+                git status --short
+                exit 1
+              fi
+              while IFS= read -r path; do
+                case "$path" in
+                  .github/workflows/release.yml|README.md) ;;
+                  *)
+                    echo "::error::Unexpected upstream conflict in $path. No remote changes were made."
+                    git status --short
+                    exit 1
+                    ;;
+                esac
+              done <<< "$conflicts"
+              echo "Resolving expected Fork-owned files while retaining other upstream changes: $conflicts" >> "$GITHUB_STEP_SUMMARY"
             fi
+            git checkout "$upstream_sha" -- README.md
+          fi
+
+          git checkout "$base_sha" -- .github/workflows/release.yml
+          python3 -m unittest discover -s shared/tools -p test_prepare_fork_release_readme.py
+          python3 shared/tools/prepare_fork_release_readme.py README.md
+          git add .github/workflows/release.yml README.md
+          if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
+            echo "::error::Upstream $tag has unresolved conflicts. No remote changes were made."
+            git status --short
+            exit 1
           fi
 
           test "$(tr -d '\r\n' < version.txt)" = "$version"
           test "$(jq -er '.["."]' .release-please-manifest.json)" = "$version"
           grep -Fq 'applicationIdSuffix = ".fork"' platforms/android/app/build.gradle.kts
           grep -Fq 'wanxiang.pinyin.ime.fork' .github/workflows/android-release.yml
+          grep -Fq 'wanxiang.pinyin.ime.fork.plugin' platforms/android/app/src/main/AndroidManifest.xml
+          grep -Fq 'builtin:asrkb-speech' platforms/android/app/src/main/java/org/fcitx/fcitx5/android/input/voice/AsrkbVoiceInputProvider.kt
 
           if ! git diff --cached --quiet; then
             git commit -m "chore(sync): sync upstream $tag release"
