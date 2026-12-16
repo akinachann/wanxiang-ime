@@ -34,6 +34,9 @@
     <queries tools:node="removeAll" />
 
     <queries>
+        <!-- Built-in adapter for the "说点啥" PCM Binder service. -->
+        <package android:name="com.brycewg.asrkb" />
+        <package android:name="com.brycewg.asrkb.pro" />
         <!-- Release and Debug use distinct host IDs; both plugin actions remain discoverable. -->
         <intent>
             <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />

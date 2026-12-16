@@ -1,0 +1,65 @@
+name: "上游同步｜每日合并并构建 Android"
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wanxiang-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: 合并万象上游更新
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.merge.outputs.changed }}
+      source_sha: ${{ steps.merge.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: wanxiang
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Rebase wanxiang onto upstream
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/amzxyz/wanxiang-ime.git
+          git fetch --no-recurse-submodules upstream wanxiang
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          base_sha=$(git rev-parse HEAD)
+          if git merge-base --is-ancestor "$upstream_sha" HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "Fork already contains upstream $upstream_sha" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! git rebase "$upstream_sha"; then
+            echo "::error::Upstream rebase conflicted. No changes were pushed; resolve conflicts before retrying."
+            git status --short
+            exit 1
+          fi
+          source_sha=$(git rev-parse HEAD)
+          git push --force-with-lease="refs/heads/wanxiang:$base_sha" origin HEAD:refs/heads/wanxiang
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "Rebased wanxiang onto upstream $upstream_sha as $source_sha and updated the branch with a lease." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: 构建同步后的 Debug APK
+    needs: sync
+    if: needs.sync.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/android-debug.yml
+    with:
+      source_sha: ${{ needs.sync.outputs.source_sha }}
+      test_signing: true

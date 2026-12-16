@@ -1,5 +1,17 @@
 name: "开发测试｜安卓测试包（dev / PR）"
 on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: 'Optional exact source commit to build'
+        required: false
+        type: string
+        default: ''
+      test_signing:
+        description: 'Build with the temporary CI test key without release secrets'
+        required: false
+        type: boolean
+        default: false
   # Release Please version metadata alone must not trigger developer builds.
   # Actual platform/shared source changes and manual builds still read version.txt.
   push:
@@ -39,6 +51,11 @@ on:
       - '!**/*.md'
       - '!**/*.mdx'
   workflow_dispatch:
+    inputs:
+      test_signing:
+        description: 'Use a temporary CI test key (no signing secrets required)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 defaults:
@@ -50,10 +67,11 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       BUILD_ABI: arm64-v8a
-      USE_STABLE_DEBUG_SIGNING: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/wanxiang') }}
+      USE_STABLE_DEBUG_SIGNING: ${{ !inputs.test_signing && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/wanxiang')) }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: 0
           submodules: false
       - uses: actions/setup-python@v6
@@ -184,11 +202,11 @@ jobs:
           cp "$RUNNER_TEMP/evo-sdk/librime/$BUILD_ABI/share/rime/source-manifest.json" dist/evo-source-manifest.json
           python3 -c 'import json, subprocess, zipfile; m = json.loads(zipfile.ZipFile("dist/wanxiang-debug.apk").read("assets/bundled/rime-sdk-manifest.json")); assert m["engine_family"] == "evo"; assert m["librime_commit"] == subprocess.check_output(["git", "-C", ".ci/evo", "rev-parse", "HEAD"], text=True).strip()'
           python3 tools/audit-direct-rime-link.py dist/wanxiang-debug.apk > dist/native-link-audit.json
+      - run: ./gradlew :app:testDebugUnitTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
+      - run: python3 tools/check-junit-results.py
+      - run: ./gradlew -PdirectRimePrototype=true -PbuildABI="$BUILD_ABI" :direct-rime:assembleDebugAndroidTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.USE_STABLE_DEBUG_SIGNING == 'true' && 'Wanxiang-IME-arm64-debug' || 'Wanxiang-IME-arm64-debug-ci-test-key' }}
           path: platforms/android/dist/
           if-no-files-found: error
-      - run: ./gradlew :app:testDebugUnitTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
-      - run: python3 tools/check-junit-results.py
-      - run: ./gradlew -PdirectRimePrototype=true -PbuildABI="$BUILD_ABI" :direct-rime:assembleDebugAndroidTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"

@@ -63,6 +63,7 @@
 2. `onSessionEnded()`
 
 `onVolumeLevel(rms)` 为可选 UI 级别提示（0..32767）。
+`message` 应为便于用户理解的英文文本。
 
 ## 6. 参数键（`VoiceInputIpc.ConfigKeys`）
 
@@ -107,3 +108,19 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 无上述声明或无令牌的旧浮窗通道不再用于直接上屏；AIDL 连接失败时报告连接失败，
 用户可以重新开启或更新语音插件。正常的 AIDL 语音插件不需要添加该 metadata。
 
+## 9. 内置兼容“说点啥”
+
+万象还内置 `builtin:asrkb-speech` Provider，将 IME 已采集的 PCM 音频转发到“说点啥”的公开 Binder 服务；录音、编辑器会话绑定、partial composing text 和最终提交仍由万象现有语音管理器处理。当前探测组件为：
+
+- `com.brycewg.asrkb.pro/com.brycewg.asrkb.api.ExternalSpeechService`
+- `com.brycewg.asrkb/com.brycewg.asrkb.api.ExternalSpeechService`
+
+适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在“说点啥”开启外部 AIDL 联动并安装提供上述服务组件的版本；若服务未安装，该 Provider 不会出现在语音输入选项中。
+
+云端识别收尾可能超过普通插件的 3 秒等待时间，因此该 Provider 使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
+
+## 10. Fork 上游同步与 Debug 构建
+
+Fork 的 `.github/workflows/upstream-sync-build.yml` 每日 02:17 UTC（北京时间 10:17）检查上游 `wanxiang` 分支，也可从 Actions 手动运行。检测到新上游提交时，工作流将 Fork 的 `wanxiang` 分支 rebase 到上游，并对产生的精确提交调用 `.github/workflows/android-debug.yml`；推送使用 `--force-with-lease`，若远端分支在同步期间改变则停止更新，避免覆盖并发提交。rebase 冲突会停止同步和构建，并在 Actions 中报错，不会推送冲突结果；没有新提交时每日任务跳过构建，手动运行仍会重建当前分支。
+
+自动构建强制使用 CI 测试签名；只有 JVM 单元测试、JUnit 结果检查及 AndroidTest 编译全部成功后才上传 `Wanxiang-IME-arm64-debug-ci-test-key` artifact。该 APK 不是可覆盖正式安装的发布包；工作流不会创建 GitHub Release。若要在 Fork 上启用每日任务，需在仓库 Settings → Actions → General 将 Workflow permissions 设为 Read and write permissions（允许 `GITHUB_TOKEN` 获得 `contents: write`），并在 Actions 页启用工作流；无需配置正式签名 secrets。
