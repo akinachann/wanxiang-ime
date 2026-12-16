@@ -125,7 +125,7 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 
 ## 10. Fork 上游 Release 同步与发行
 
-Fork 的 `.github/workflows/upstream-release-sync.yml` 每日 02:17 UTC（北京时间 10:17）检查上游最新正式 Release，也可从 Actions 手动运行。发现新版本时，工作流以普通快进推送将上游 tag 合并进 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建 Android 正式 APK 和 Windows 安装包；两端及统一包校验都通过后才发布。已有草稿不会被每日任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
+Fork 的 `.github/workflows/upstream-release-sync.yml` 每日 02:17 UTC（北京时间 10:17）检查上游最新正式 Release，也可从 Actions 手动运行。发现新版本时，工作流将上游 Release 内容以 squash commit 同步到 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建和验证 Android 正式 APK；校验通过后只发布 Android APK、校验和及发行清单，不构建或发布 Windows 安装包。已有草稿不会被每日任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
 
 自动发行需要在 Fork 仓库 Actions secrets 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`。工作流仅在同步、发布任务中申请 `contents: write`；无需开放 Actions 创建 PR 的权限，也无需启用全仓库的 PR 创建权限。
 

@@ -1,4 +1,4 @@
-name: "上游 Release 同步｜构建并发布 Android + Windows"
+name: "上游 Release 同步｜构建并发布 Android"
 
 on:
   schedule:
@@ -168,7 +168,7 @@ jobs:
           echo "Synced upstream $tag as $source_sha and created the Fork draft release." >> "$GITHUB_STEP_SUMMARY"
 
   release:
-    name: 构建并发布 Android 与 Windows Release
+    name: 构建并发布 Android Release
     needs: sync
     if: needs.sync.outputs.should_release == 'true'
     permissions:
