@@ -1,6 +1,12 @@
 import unittest
 
-from prepare_fork_release_readme import FORK_ACTIONS, FORK_RELEASES, PACKAGE_NOTE, prepare
+from prepare_fork_release_readme import (
+    ANDROID_ONLY_NOTE,
+    FORK_ACTIONS,
+    FORK_RELEASES,
+    PACKAGE_NOTE,
+    prepare,
+)
 
 
 UPSTREAM_README = """\
@@ -16,6 +22,7 @@ class PrepareForkReadmeTest(unittest.TestCase):
         self.assertIn(FORK_RELEASES, result)
         self.assertIn(FORK_ACTIONS, result)
         self.assertIn(PACKAGE_NOTE, result)
+        self.assertIn(ANDROID_ONLY_NOTE, result)
         self.assertNotIn("https://github.com/amzxyz/wanxiang-ime/releases", result)
 
     def test_is_idempotent(self):
