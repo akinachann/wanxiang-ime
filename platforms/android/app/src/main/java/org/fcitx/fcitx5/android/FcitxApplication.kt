@@ -33,6 +33,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.config.DirectBootLayoutSync
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.font.FontProviders
+import org.fcitx.fcitx5.android.input.voice.AsrkbVoiceInputProvider
 import org.fcitx.fcitx5.android.ui.main.LogActivity
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.Locales
@@ -184,6 +185,7 @@ class FcitxApplication : Application(), androidx.work.Configuration.Provider {
         )
         // Smart settings initialization (on first install)
         SmartDefaultInitializer.initialize(this, appPrefs)
+        if (!isDirectBootMode) AsrkbVoiceInputProvider.install(this)
         // record last pid for crash logs
         AppPrefs.getInstance().internal.pid.apply {
             val currentPid = Process.myPid()
