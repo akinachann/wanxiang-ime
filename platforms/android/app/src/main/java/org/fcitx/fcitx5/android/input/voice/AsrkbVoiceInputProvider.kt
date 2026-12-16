@@ -16,6 +16,7 @@ import android.os.RemoteException
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputProvider
 import org.fcitx.fcitx5.android.common.ipc.VoiceInputIpc
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.utils.appContext
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
@@ -27,10 +28,17 @@ import java.util.concurrent.FutureTask
 internal object AsrkbVoiceInputProvider {
     const val ID = "builtin:asrkb-speech"
     const val FINISH_WATCHDOG_MS = 60_000L
+    private const val PRO_PACKAGE = "com.brycewg.asrkb.pro"
+    private const val FREE_PACKAGE = "com.brycewg.asrkb"
     private const val SERVICE_CLASS = "com.brycewg.asrkb.api.ExternalSpeechService"
+    private const val LEGACY_IME_CLASS = "com.brycewg.asrkb.ime.AsrKeyboardService"
     private const val SERVICE_DESCRIPTOR = "com.brycewg.asrkb.aidl.IExternalSpeechService"
     private const val CALLBACK_DESCRIPTOR = "com.brycewg.asrkb.aidl.ISpeechCallback"
     private const val SAMPLE_RATE = 16_000
+    private val servicePackages = listOf(PRO_PACKAGE, FREE_PACKAGE)
+    private val legacyImeIds = servicePackages
+        .map { ComponentName(it, LEGACY_IME_CLASS).flattenToString() }
+        .toSet()
     private val io = Executors.newSingleThreadExecutor { task -> Thread(task, "asrkb-binder") }
 
     private fun available(context: Context, component: ComponentName): Boolean = try {
@@ -46,16 +54,30 @@ internal object AsrkbVoiceInputProvider {
     }
 
     fun install(context: Context = appContext) {
-        val component = listOf("com.brycewg.asrkb.pro", "com.brycewg.asrkb")
+        val component = servicePackages
             .map { ComponentName(it, SERVICE_CLASS) }.firstOrNull { available(context, it) }
         val current = VoiceInputProviderRegistry.get(ID)
         if (component == null) {
             if (current != null) VoiceInputProviderRegistry.unregister(ID)
-        } else if (current?.packageName != component.packageName) {
-            VoiceInputProviderRegistry.register(VoiceInputProviderRegistry.Entry(
-                ID, "说点啥", component.packageName, Provider(context.applicationContext, component),
-            ))
+        } else {
+            migrateLegacySelection()
+            if (current?.packageName != component.packageName) {
+                VoiceInputProviderRegistry.register(VoiceInputProviderRegistry.Entry(
+                    ID, "说点啥", component.packageName, Provider(context.applicationContext, component),
+                ))
+            }
         }
+    }
+
+    internal fun migrateLegacySelection(selected: String): String =
+        if (selected in legacyImeIds) ID else selected
+
+    private fun migrateLegacySelection() {
+        if (!AppPrefs.isInitialized()) return
+        val preference = AppPrefs.getInstance().keyboard.preferredVoiceInput
+        val selected = preference.getValue()
+        val migrated = migrateLegacySelection(selected)
+        if (migrated != selected) preference.setValue(migrated)
     }
 
     /** Mutable lifecycle state belongs to main; only the immutable audio target crosses threads. */

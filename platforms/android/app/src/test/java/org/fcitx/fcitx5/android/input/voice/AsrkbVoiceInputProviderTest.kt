@@ -115,6 +115,28 @@ class AsrkbVoiceInputProviderTest {
         context = BindContext(); worker = Worker(); remote = Remote(); results = Results()
         provider = AsrkbVoiceInputProvider.Provider(context, component, worker)
     }
+    @Test fun legacySayWhatKeyboardSelectionMigratesToPcmProvider() {
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(
+                ComponentName("com.brycewg.asrkb.pro", "com.brycewg.asrkb.ime.AsrKeyboardService")
+                    .flattenToString(),
+            ),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(
+                ComponentName("com.brycewg.asrkb", "com.brycewg.asrkb.ime.AsrKeyboardService")
+                    .flattenToString(),
+            ),
+        )
+    }
+    @Test fun legacyMigrationLeavesOtherVoiceSelectionsAlone() {
+        assertEquals(
+            "plugin:com.example.voice/.VoiceService",
+            AsrkbVoiceInputProvider.migrateLegacySelection("plugin:com.example.voice/.VoiceService"),
+        )
+    }
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
     private fun connect(results: Results = this.results) {
         provider.startSession(results)

@@ -115,7 +115,7 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 - `com.brycewg.asrkb.pro/com.brycewg.asrkb.api.ExternalSpeechService`
 - `com.brycewg.asrkb/com.brycewg.asrkb.api.ExternalSpeechService`
 
-适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在“说点啥”开启外部 AIDL 联动并安装提供上述服务组件的版本；若服务未安装，该 Provider 不会出现在语音输入选项中。
+适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在“说点啥”开启外部 AIDL 联动并安装提供上述服务组件的版本；若服务未安装，该 Provider 不会出现在语音输入选项中。当该服务可用时，若原有“首选语音输入”指向“说点啥”自身的键盘服务，万象会将该旧选择迁移为内置 PCM AIDL Provider，避免继续启动外部键盘流程。
 
 云端识别收尾可能超过普通插件的 3 秒等待时间，因此该 Provider 使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
 
