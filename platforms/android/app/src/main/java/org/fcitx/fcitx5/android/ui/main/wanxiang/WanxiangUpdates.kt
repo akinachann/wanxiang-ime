@@ -40,10 +40,35 @@ internal object WanxiangUpdates {
     suspend fun enqueue(context: Context, selection: WanxiangSelection, target: WanxiangTarget) = commands.withLock {
         withContext(Dispatchers.IO) {
             org.fcitx.fcitx5.android.data.RimeUpdateCoordinator.requireOtherIdle(context, WORK)
-            require(selection.asEvo().packages().isNotEmpty()) { "请至少选择一个更新项目" }
+            val normalized = selection.asEvo()
+            require(normalized.packages().isNotEmpty()) { "请至少选择一个更新项目" }
             val manager = WorkManager.getInstance(context)
             val old = manager.getWorkInfosForUniqueWork(WORK).get()
             if (old.any { !it.state.isFinished }) return@withContext
+            val targetJson = Json.encodeToString(target)
+            val request = OneTimeWorkRequestBuilder<WanxiangUpdateWorker>()
+                .setInputData(workDataOf(WanxiangUpdateWorker.TARGET to targetJson))
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            val next = directory(context, request.id)
+            FileUtil.writeAtomically(WanxiangPayload.child(next, "selection.json"), Json.encodeToString(normalized))
+            val downloads = WanxiangPayload.child(next, "downloads")
+            // Reuse only a failed task with the exact immutable selection and
+            // target. A cancelled or successful job must never seed a new update.
+            var adoptedFrom: File? = null
+            for (info in old.filter { it.state == WorkInfo.State.FAILED }) {
+                adoptedFrom = runCatching {
+                    adoptFailedDownloads(context, info.id, normalized, targetJson, downloads)
+                }.getOrNull()
+                if (adoptedFrom != null) break
+            }
+            try {
+                manager.enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request).result.get()
+            } catch (error: Exception) {
+                adoptedFrom?.let { downloads.renameTo(it) }
+                throw error
+            }
             old.forEach { info -> runCatching {
                 val files = DownloadFiles(root(context), info.id)
                 if (files.tryLocked {
@@ -53,14 +78,22 @@ internal object WanxiangUpdates {
                     }
                 }) files.removeEmptyDirectory()
             } }
-            val request = OneTimeWorkRequestBuilder<WanxiangUpdateWorker>()
-                .setInputData(workDataOf(WanxiangUpdateWorker.TARGET to Json.encodeToString(target)))
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
-            FileUtil.writeAtomically(WanxiangPayload.child(directory(context, request.id), "selection.json"), Json.encodeToString(selection.asEvo()))
-            manager.enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request).result.get()
         }
+    }
+
+    /** Caller has checked the old WorkInfo is FAILED and holds the scheduling lock. */
+    internal fun adoptFailedDownloads(context: Context, oldId: UUID, selection: WanxiangSelection,
+                                      targetJson: String, destination: File): File? {
+        val files = DownloadFiles(root(context), oldId)
+        var adopted: File? = null
+        files.tryLocked {
+            val result = WanxiangUpdateResult.read(files.directory, completed = false)
+            val source = WanxiangPayload.child(files.directory, "downloads")
+            if (result?.target == targetJson && source.isDirectory &&
+                jobSelection(context, oldId) == selection && !destination.exists() &&
+                source.renameTo(destination)) adopted = source
+        }
+        return adopted
     }
 
     fun preferences(context: Context) = context.getSharedPreferences(WORK, Context.MODE_PRIVATE)

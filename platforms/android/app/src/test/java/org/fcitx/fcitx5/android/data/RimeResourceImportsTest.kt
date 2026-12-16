@@ -127,6 +127,96 @@ class RimeResourceImportsTest {
         assertFalse(asset.exists())
     }
 
+    @Test fun batchImportStagesAllFilesAndSharedAttachmentsInOneInstall() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$lexicon")
+        schema(user, "beta", "\$lexicon")
+        schema(user, "gamma", "\$other")
+        val job = temp.newFolder()
+        val files = listOf("first.dict.yaml", "second.dict.yaml")
+        val contents = files.mapIndexed { index, file ->
+            "---\nname: ${file.removeSuffix(".dict.yaml")}\n...\n测试\tce shi\t${index + 1}\n"
+        }
+        files.indices.forEach { put(job, "input-$it", contents[it]) }
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$lexicon", Kind.DICTIONARY),
+            Action.IMPORT, files.first(), files)
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
+        assertFalse(File(user, "resource_imports/manifest.json").exists())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+        var activations = 0
+        WanxiangUpdateTransaction.install(plan.user, plan.payload, {
+            activations++
+            compileFixture(user)
+            RimeResourceImports.verifyDeployment(user, shared, request, plan.resourceReference)
+        }, {}, generic = true, deletions = plan.deletions)
+        assertEquals(1, activations)
+        val refs = files.map { RimeResourceImports.reference(Kind.DICTIONARY, it) }
+        for (id in listOf("alpha", "beta"))
+            assertEquals(refs, list(File(user, "$id.custom.yaml").readText(), "build/\$lexicon/packs/+"))
+        assertFalse(File(user, "gamma.custom.yaml").exists())
+        files.indices.forEach {
+            assertEquals(contents[it], File(user, "resource_imports/dictionary/${files[it]}").readText())
+        }
+        val catalog = RimeResourceImports.catalog("test", user, shared)
+        assertEquals(files, catalog.manifest.assets.map { it.file })
+        assertEquals(files, catalog.manifest.bindings.map { it.file })
+    }
+
+    @Test fun failedBatchDeploymentRestoresAllExistingFilesAndPatches() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$lexicon")
+        schema(user, "beta", "\$lexicon")
+        val previous = "---\nname: first\n...\n旧词\tjiu ci\t1\n"
+        apply(user, shared, "alpha", "\$lexicon", Kind.DICTIONARY, Action.IMPORT, "first.dict.yaml", previous)
+        val originalManifest = File(user, "resource_imports/manifest.json").readBytes()
+        val originalAlpha = File(user, "alpha.custom.yaml").readBytes()
+        val originalBeta = File(user, "beta.custom.yaml").readBytes()
+        val job = temp.newFolder()
+        val files = listOf("first.dict.yaml", "second.dict.yaml")
+        put(job, "input-0", previous.replace("旧词", "新词"))
+        put(job, "input-1", "---\nname: second\n...\n新词\txin ci\t1\n")
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$lexicon", Kind.DICTIONARY),
+            Action.IMPORT, files.first(), files)
+        val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job, request))
+        assertTrue(runCatching {
+            WanxiangUpdateTransaction.install(plan.user, plan.payload, {
+                error("simulated deployment failure")
+            }, {}, generic = true, deletions = plan.deletions)
+        }.isFailure)
+        assertArrayEquals(originalManifest, File(user, "resource_imports/manifest.json").readBytes())
+        assertArrayEquals(originalAlpha, File(user, "alpha.custom.yaml").readBytes())
+        assertArrayEquals(originalBeta, File(user, "beta.custom.yaml").readBytes())
+        assertEquals(previous, File(user, "resource_imports/dictionary/first.dict.yaml").readText())
+        assertFalse(File(user, "resource_imports/dictionary/second.dict.yaml").exists())
+    }
+
+    @Test fun invalidBatchNeverPublishesAnyFilesOrBindings() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        schema(user, "alpha", "\$lexicon")
+        val files = listOf("first.dict.yaml", "second.dict.yaml")
+        val job = temp.newFolder()
+        put(job, "input-0", "---\nname: first\n...\n")
+        put(job, "input-1", "")
+        val request = Request(Target("test", user.canonicalPath, "alpha", "\$lexicon", Kind.DICTIONARY),
+            Action.IMPORT, files.first(), files)
+        assertTrue(runCatching { RimeResourceImports.prepare(user, shared, job, request) }.isFailure)
+        assertFalse(File(user, "resource_imports/manifest.json").exists())
+        assertFalse(File(user, "resource_imports/dictionary/first.dict.yaml").exists())
+        assertFalse(File(user, "alpha.custom.yaml").exists())
+        assertTrue(runCatching {
+            RimeResourceImports.validateSelection(Kind.DICTIONARY, listOf("same.dict.yaml", "Same.dict.yaml"))
+        }.isFailure)
+        assertTrue(runCatching {
+            RimeResourceImports.validateSelection(Kind.AUXILIARY, listOf("first.yaml", "second.yaml"))
+        }.isFailure)
+        assertTrue(runCatching {
+            RimeResourceImports.validateSelection(Kind.DICTIONARY, listOf("first.dict.yaml", "invalid.txt"))
+        }.isFailure)
+    }
+
     @Test fun listPatchesPreserveUserEntriesAndDoNotDependOnResourceLabels() {
         val resource = Resource("\$arbitrary", "任何用途", Kind.DICTIONARY)
         val field = "build/\$arbitrary/packs/+"

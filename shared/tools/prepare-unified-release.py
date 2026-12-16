@@ -14,7 +14,8 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 PLATFORMS = ("android", "windows")
-LOCK = "shared/manifests/windows-evo-sdk.json"
+# Only used to classify historical changes in release notes.
+LEGACY_LOCK_PATH = "shared/manifests/windows-evo-sdk.json"
 COMMON = {"shared/tools/bundle-wanxiang-scheme.py",
           "shared/manifests/wanxiang-scheme.json"}
 MOBILE_ONLY = {f"wanxiang_{n}key.schema.yaml" for n in (9, 14, 17, 18)}
@@ -60,7 +61,7 @@ def sources(lock):
 def affected(path):
     if path in COMMON:
         return set(PLATFORMS)
-    if path == LOCK:
+    if path == LEGACY_LOCK_PATH:
         return {"windows"}  # Common source SHAs are tracked separately below.
     if path.endswith((".md", ".mdx")) or "/docs/" in path:
         return set()
@@ -84,6 +85,7 @@ def affected(path):
 def fingerprints(target, lock):
     common = sources(lock)
     items = {p: [json.dumps(common, sort_keys=True)] for p in PLATFORMS}
+    items["windows"].append(json.dumps({a["arch"]: a["sha256"] for a in lock["assets"]}, sort_keys=True))
     for line in run("git", "ls-tree", "-r", "-z", target).split("\0"):
         if not line:
             continue
@@ -171,7 +173,7 @@ def product_path(path):
             or path.startswith("shared/tools/")
             or re.search(r"/(?:tests?|androidTest|tools|docs|build-logic)/", path)):
         return set()
-    if path == LOCK:
+    if path == LEGACY_LOCK_PATH:
         return set(PLATFORMS)
     return affected(path)
 
@@ -298,7 +300,7 @@ def assemble(args):
         raise ValueError("Release checkout differs from tag")
     if Path("version.txt").read_text().strip() != version:
         raise ValueError("Release version differs from root version.txt")
-    lock = read(Path(LOCK))
+    lock = read(args.snapshot)
     common = sources(lock)
     if (args.android / "version.txt").read_text().strip() != version:
         raise ValueError("Android build version mismatch")
@@ -342,6 +344,6 @@ if __name__ == "__main__":
     parser.add_argument("--tag", required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--repository", required=True)
-    for name in ("android", "windows", "output", "notes"):
+    for name in ("snapshot", "android", "windows", "output", "notes"):
         parser.add_argument("--" + name, required=True, type=Path)
     assemble(parser.parse_args())

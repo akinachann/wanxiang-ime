@@ -21,10 +21,13 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.WanxiangPayload
 import org.fcitx.fcitx5.android.data.WanxiangProtection
 import org.fcitx.fcitx5.android.ui.main.update.DownloadFiles
+import org.fcitx.fcitx5.android.ui.main.update.DownloadSpaceException
+import org.fcitx.fcitx5.android.ui.main.update.RestartAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.InvalidAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.MissingAssetDownload
 import org.fcitx.fcitx5.android.ui.main.update.ReleaseAsset
 import org.fcitx.fcitx5.android.ui.main.update.ResumableAssetDownload
+import org.fcitx.fcitx5.android.ui.main.update.foregroundStartDeferred
 import org.fcitx.fcitx5.android.utils.FileUtil
 import java.io.File
 import java.io.IOException
@@ -78,6 +81,7 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
         var host: WanxiangUpdateHost? = null
         var keepDownloads = false
         var installing = false
+        var downloading = false
         val skipped = mutableListOf<WanxiangSkippedAsset>()
         fun outcome(noChanges: Boolean = false, error: String? = null, noAvailableAssets: Boolean = false) = WanxiangUpdateResult(
             target = inputData.getString(TARGET), noChanges = noChanges, skipped = skipped.toList(),
@@ -117,11 +121,20 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             val protection = WanxiangProtection(selection.protection)
             for ((index, asset) in packages.withIndex()) {
                 ensureActive()
-                val sources = asset.downloadSources()
+                fun filesFor(source: WanxiangPackage): DownloadFiles {
+                    val downloadId = UUID.nameUUIDFromBytes(source.downloadKey().toByteArray(Charsets.UTF_8))
+                    return DownloadFiles(File(directory, "downloads"), downloadId)
+                }
+                val preferred = asset.downloadSources()
+                // CNB is preferred for a new download. If an earlier attempt
+                // already reached the mirror, continue its own checkpoint first.
+                val sources = if (preferred.size > 1 &&
+                    ResumableAssetDownload.hasResume(filesFor(preferred.last())))
+                    preferred.reversed() else preferred
                 for ((sourceIndex, source) in sources.withIndex()) {
                     ensureActive()
-                    val downloadId = UUID.nameUUIDFromBytes(source.downloadKey().toByteArray(Charsets.UTF_8))
-                    val files = DownloadFiles(File(directory, "downloads"), downloadId)
+                    downloading = true
+                    val files = filesFor(source)
                     try {
                         val complete = files.locked {
                             val title = applicationContext.getString(R.string.wanxiang_downloading,
@@ -149,17 +162,23 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
                                         // A verified transport checksum is not a valid DLM header.
                                         // Do not reuse an incompatible file on the next worker retry.
                                         files.removePrivateContent()
-                                        throw invalid
+                                        throw InvalidAssetDownload(invalid.message ?: "Invalid EVO DLM model")
                                     }
                                 }
                             } catch (error: IOException) {
-                                if (sourceIndex == sources.lastIndex) throw error
+                                if (sourceIndex == sources.lastIndex || error is DownloadSpaceException) throw error
                                 ensureActive()
-                                // Separate source-specific checkpoints forbid cross-origin resume.
-                                // Free failed primary bytes before attempting the backup.
-                                files.removePrivateContent()
+                                // Recover a transient interruption on the same origin before
+                                // falling back. Keep distinct valid prefixes so a second network
+                                // failure cannot destroy an already downloaded model.
+                                val resumable = ResumableAssetDownload.hasResume(files)
+                                if (error !is InvalidAssetDownload && (resumable || error is RestartAssetDownload) &&
+                                    runAttemptCount < SAME_SOURCE_RETRIES) throw error
+                                if (error is InvalidAssetDownload || !resumable)
+                                    files.removePrivateContent()
                                 return@locked false
                             }
+                            downloading = false
                             phase("extract", applicationContext.getString(R.string.wanxiang_extracting), asset.name)
                             when (asset.kind) {
                                 WanxiangPackage.Kind.MODEL -> if (selection.components != null)
@@ -172,7 +191,16 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
                             }
                             true
                         }
-                        if (complete) break
+                        if (complete) {
+                            // No need to retain another origin after this asset was verified.
+                            for (other in preferred.filter { it.url != source.url }) {
+                                val unused = filesFor(other)
+                                if (unused.directory.isDirectory)
+                                    runCatching { unused.locked { unused.removePrivateContent() } }
+                                ensureActive()
+                            }
+                            break
+                        }
                     } catch (missing: MissingAssetDownload) {
                         skipped += WanxiangSkippedAsset(asset.kind, asset.name,
                             if (asset.kind == WanxiangPackage.Kind.EXTRA || source.url == WanxiangSelection.EVO_MODEL_FALLBACK_URL)
@@ -194,8 +222,9 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             if (payload.walkTopDown().none { it.isFile }) {
                 return@withContext complete(noChanges = true)
             }
-            installing = true
             phase("install", applicationContext.getString(R.string.wanxiang_installing), installing = true)
+            ensureActive()
+            installing = true
             // Finishing or rolling back an installation must outlive cancellation of the worker.
             withContext(NonCancellable) {
                 runtime.install(target, id)
@@ -212,17 +241,29 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             throw error
         }
         catch (error: Exception) {
-            if (!installing && error is IOException && error !is InvalidAssetDownload && runAttemptCount < 2) {
+            val temporaryDownloadFailure = !installing &&
+                (foregroundStartDeferred(error) ||
+                    (downloading && error is IOException && error !is InvalidAssetDownload))
+            if (temporaryDownloadFailure && runAttemptCount < BACKGROUND_RETRIES) {
                 keepDownloads = true
-                phase("waiting", applicationContext.getString(R.string.wanxiang_waiting))
+                // WorkManager retains this job and exponentially backs off. The
+                // Activity is not needed, and a stopped foreground service must
+                // not be restarted just to publish a waiting status.
+                val title = applicationContext.getString(R.string.wanxiang_waiting)
+                runCatching { setProgress(phaseData("waiting", title)) }
+                ensureActive()
+                runCatching { manager.notify(notificationId, notification(title, 0, 0, false)) }
                 Result.retry()
             } else {
+                // A manual retry of the same failed selection/target can adopt
+                // these checkpoints even after the automatic retry budget ends.
+                keepDownloads = temporaryDownloadFailure || (downloading && error is DownloadSpaceException)
                 timber.log.Timber.e(error, "Wanxiang update failed (installing=%s)", installing)
                 failure(if (installing) "下载完成，但安装或部署失败：${error.message ?: error.javaClass.simpleName}。请查看实时日志"
                     else (error.message ?: error.javaClass.simpleName))
             }
         } finally {
-            host?.close()
+            runCatching { host?.close() }.onFailure { timber.log.Timber.w(it, "Could not close update host") }
             withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { FileUtil.removeFile(payload).getOrThrow() }
                 if (keepDownloads) keepDownloads = runCatching {
@@ -278,6 +319,8 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
         const val NO_AVAILABLE_ASSETS = "no_available_assets"
         const val SKIPPED = "skipped"
         private const val CHANNEL = "wanxiang-updates"
+        private const val SAME_SOURCE_RETRIES = 2
+        private const val BACKGROUND_RETRIES = 5
         fun kindLabel(kind: WanxiangPackage.Kind) = when (kind) {
             WanxiangPackage.Kind.SCHEME -> R.string.wanxiang_scope_scheme
             WanxiangPackage.Kind.DICTIONARY -> R.string.wanxiang_scope_dictionary

@@ -51,25 +51,29 @@ jobs:
           python3 -m unittest discover -s tools -p test_resolve_evo_sources.py
           python3 ../../shared/tools/test_bundle_wanxiang_scheme.py
           python3 tools/validate-release-version.py --tag "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-      - name: Read the unified locked scheme snapshot
+      - uses: actions/download-artifact@v7
+        with:
+          name: wanxiang-evo-build-snapshot
+          path: platforms/android/.ci/evo-snapshot
+      - name: Read the unified resolved scheme snapshot
         id: scheme
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, re
           from pathlib import Path
-          lock = json.loads(Path("../../shared/manifests/windows-evo-sdk.json").read_text())
+          lock = json.loads(Path(".ci/evo-snapshot/manifest.json").read_text())
           s = lock["scheme"]
           assert s["repository"] == "amzxyz/rime-wanxiang" and s["ref"] == "rime-wanxiang-for-librime-evo"
           assert re.fullmatch(r"[0-9a-f]{40}", s["commit"])
           print("commit=" + s["commit"])
           PY
-      - name: Read the unified locked EVO sources
+      - name: Read the unified resolved EVO sources
         id: evo
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, re
           from pathlib import Path
-          lock = json.loads(Path("../../shared/manifests/windows-evo-sdk.json").read_text())
+          lock = json.loads(Path(".ci/evo-snapshot/manifest.json").read_text())
           for key, repo in (("", "amzxyz/librime-evo"), ("lua_", "amzxyz/librime-evo-lua"),
                             ("octagram_", "amzxyz/librime-evo-octagram")):
               assert lock[key + "repository"] == repo

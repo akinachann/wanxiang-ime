@@ -88,20 +88,23 @@ internal class RimeResourceImportsViewModel(
         }
     }
 
-    fun chooseFile(target: Target) {
+    fun chooseFile(target: Target, replacement: String? = null) {
         saved["resourceImportTarget"] = Json.encodeToString(Target.serializer(), target)
+        saved["resourceImportReplacement"] = replacement
     }
 
-    fun picked(uri: Uri?) {
+    fun picked(uris: List<Uri>) {
         val encoded = saved.get<String>("resourceImportTarget")
+        val replacement = saved.get<String>("resourceImportReplacement")
         saved.remove<String>("resourceImportTarget")
-        if (uri == null || encoded == null || mutable.value.applying) return
+        saved.remove<String>("resourceImportReplacement")
+        if (uris.isEmpty() || encoded == null || mutable.value.applying) return
         val target = Json.decodeFromString<Target>(encoded)
-        execute(target, Action.IMPORT, null, uri)
+        execute(target, Action.IMPORT, replacement, uris)
     }
 
     fun change(target: Target, action: Action, file: String) {
-        if (!mutable.value.busy) execute(target, action, file, null)
+        if (!mutable.value.busy) execute(target, action, file, emptyList())
     }
 
     private fun displayName(uri: Uri): String =
@@ -109,7 +112,7 @@ internal class RimeResourceImportsViewModel(
             if (cursor.moveToFirst()) cursor.getString(0) else null
         } ?: error("无法获取文件名，请使用系统文件选择器")
 
-    private fun execute(target: Target, action: Action, file: String?, uri: Uri?) {
+    private fun execute(target: Target, action: Action, file: String?, uris: List<Uri>) {
         if (mutable.value.applying) return
         loadJob?.cancel()
         loadJob = null
@@ -126,27 +129,35 @@ internal class RimeResourceImportsViewModel(
                     val job = RimeResourceImports.job(root, id)
                     try {
                         check(job.mkdirs())
-                        val actualName = file ?: displayName(requireNotNull(uri))
-                        RimeResourceImports.validateFile(target.kind, actualName)
+                        val files = if (action == Action.IMPORT) {
+                            require(uris.size in 1..RimeResourceImports.MAX_IMPORT_FILES) { "一次最多导入 128 个文件" }
+                            uris.map(::displayName)
+                        } else listOf(requireNotNull(file))
+                        RimeResourceImports.validateSelection(target.kind, files)
+                        if (action == Action.IMPORT && file != null)
+                            require(files.singleOrNull() == file) { "重新导入请选择原文件名" }
+                        val batch = files.size > 1
                         if (action == Action.IMPORT) {
-                            FileUtil.writeAtomically(WanxiangPayload.child(job, "input")) { output ->
-                                requireNotNull(context.contentResolver.openInputStream(requireNotNull(uri))) {
-                                    "无法读取所选文件"
-                                }.use { input ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var total = 0L
-                                    while (true) {
-                                        val n = input.read(buffer)
-                                        if (n < 0) break
-                                        total += n
-                                        require(total <= RimeResourceImports.MAX_IMPORT_BYTES) { "文件超过 512 MiB" }
-                                        output.write(buffer, 0, n)
+                            val buffer = ByteArray(64 * 1024)
+                            for ((index, uri) in uris.withIndex()) {
+                                FileUtil.writeAtomically(RimeResourceImports.importInput(job, index, batch)) { output ->
+                                    requireNotNull(context.contentResolver.openInputStream(uri)) {
+                                        "无法读取所选文件：${files[index]}"
+                                    }.use { input ->
+                                        var total = 0L
+                                        while (true) {
+                                            val n = input.read(buffer)
+                                            if (n < 0) break
+                                            total += n
+                                            require(total <= RimeResourceImports.MAX_IMPORT_BYTES) { "文件超过 512 MiB：${files[index]}" }
+                                            output.write(buffer, 0, n)
+                                        }
+                                        require(total > 0) { "文件为空：${files[index]}" }
                                     }
-                                    require(total > 0) { "文件为空" }
                                 }
                             }
                         }
-                        val request = Request(target, action, actualName)
+                        val request = Request(target, action, files.first(), if (batch) files else emptyList())
                         FileUtil.writeAtomically(WanxiangPayload.child(job, "request.json"),
                             Json.encodeToString(Request.serializer(), request))
                         worker.runOnReady {

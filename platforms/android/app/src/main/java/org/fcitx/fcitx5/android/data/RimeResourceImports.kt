@@ -22,6 +22,7 @@ internal object RimeResourceImports {
     const val DIRECTORY = "resource_imports"
     private const val MANIFEST = "$DIRECTORY/manifest.json"
     const val MAX_IMPORT_BYTES = 512L * 1024 * 1024
+    const val MAX_IMPORT_FILES = 128
     private const val MAX_METADATA = 2 * 1024 * 1024
     private val symbolPattern = Regex("[A-Za-z0-9_-]+")
     private val json = Json { ignoreUnknownKeys = true }
@@ -53,7 +54,27 @@ internal object RimeResourceImports {
         val schemes: List<Scheme>, val manifest: Manifest, val missingAssets: List<Asset> = emptyList())
     @Serializable enum class Action { IMPORT, ATTACH, ENABLE, DISABLE, DELETE, DELETE_ASSET }
     @Serializable data class Target(val profile: String, val path: String, val scheme: String, val symbol: String, val kind: Kind)
-    @Serializable data class Request(val target: Target, val action: Action, val file: String)
+    @Serializable data class Request(val target: Target, val action: Action, val file: String,
+        // An empty list preserves the single-file request and its staging path.
+        val files: List<String> = emptyList())
+
+    fun validateSelection(kind: Kind, files: List<String>) {
+        require(files.size in 1..MAX_IMPORT_FILES) { "一次最多导入 128 个文件" }
+        require(kind != Kind.AUXILIARY || files.size == 1) { "辅助码只能选择一个数据文件" }
+        files.forEach { validateFile(kind, it) }
+        require(files.distinctBy { it.lowercase(Locale.ROOT) }.size == files.size) { "所选文件有重复名称" }
+    }
+
+    private fun requestFiles(request: Request): List<String> {
+        require(request.files.isEmpty() || request.action == Action.IMPORT && request.files.first() == request.file) {
+            "无效的批量资源请求"
+        }
+        return request.files.ifEmpty { listOf(request.file) }.also { validateSelection(request.target.kind, it) }
+    }
+
+    fun importInput(job: File, index: Int, batch: Boolean): File =
+        WanxiangPayload.child(job, if (batch) "input-$index" else "input")
+
 
     private data class Document(val scheme: Scheme, val custom: String, val effective: MappingNode, val source: MappingNode)
 
@@ -333,13 +354,20 @@ internal object RimeResourceImports {
         val owners = docs.filter { doc -> doc.scheme.resources.any { it.kind == target.kind && it.symbol == target.symbol } }
         require(owners.any { it.scheme.id == target.scheme }) { "部署后构建资源已不存在" }
         val data = manifest(user.canonicalFile)
-        val ref = previousReference ?: data.assets.firstOrNull { it.kind == target.kind && it.file == request.file }
-            ?.let(::assetReference) ?: reference(target.kind, request.file)
+        val files = requestFiles(request)
         val expected = request.action in setOf(Action.IMPORT, Action.ATTACH, Action.ENABLE)
+        val references = files.map { file ->
+            val asset = data.assets.firstOrNull { it.kind == target.kind && it.file == file }
+            if (expected) require(asset != null && WanxiangPayload.child(user.canonicalFile, assetPath(asset)).isFile) {
+                "导入资源缺失：$file"
+            }
+            (if (files.size == 1) previousReference else null) ?: asset?.let(::assetReference)
+                ?: reference(target.kind, file)
+        }
         for (owner in owners) {
             val resource = owner.scheme.resources.first { it.kind == target.kind && it.symbol == target.symbol }
-            val actual = refs(yaml, owner.effective, resource)
-            require(if (expected) ref in actual else ref !in actual) {
+            val actual = refs(yaml, owner.effective, resource).toSet()
+            require(references.all { if (expected) it in actual else it !in actual }) {
                 "${owner.scheme.name} 的资源挂载未按预期生效，已取消操作"
             }
         }
@@ -443,7 +471,7 @@ internal object RimeResourceImports {
 
     fun readRequest(job: File): Request {
         val file = WanxiangPayload.child(job, "request.json")
-        require(file.isFile && file.length() <= 16 * 1024)
+        require(file.isFile && file.length() <= 64 * 1024)
         return json.decodeFromString<Request>(file.readText())
     }
 
@@ -456,7 +484,7 @@ internal object RimeResourceImports {
         val root = user.canonicalFile
         val yaml = WanxiangYaml()
         val target = request.target
-        validateFile(target.kind, request.file)
+        val files = requestFiles(request)
         val docs = documents(root, shared.canonicalFile, yaml)
         val old = manifest(root)
         if (request.action == Action.DELETE_ASSET) {
@@ -511,13 +539,23 @@ internal object RimeResourceImports {
             }
         }
         if (imported) {
-            require(assets.none { it.kind == kind && it.file != file && it.file.equals(file, true) }) { "已有仅大小写不同的同名资源" }
-            val source = WanxiangPayload.child(job, "input")
-            require(source.isFile && source.length() in 1..MAX_IMPORT_BYTES) { "导入文件为空或超过 512 MiB" }
-            val asset = Asset(kind, file, assetName(kind, file, source), downloaded = existing?.downloaded == true)
-            stage(assetPath(asset), source)
-            assets.removeAll { it.kind == kind && it.file == file }
-            assets += asset
+            // Validate the entire selection before staging, then create one
+            // payload and one manifest for the maintenance owner's transaction.
+            for ((index, name) in files.withIndex()) {
+                require(assets.none { it.kind == kind && it.file != name && it.file.equals(name, true) }) {
+                    "已有仅大小写不同的同名资源：$name"
+                }
+                val source = importInput(job, index, request.files.isNotEmpty())
+                require(source.isFile && source.length() in 1..MAX_IMPORT_BYTES) { "导入文件为空或超过 512 MiB：$name" }
+                val prior = assets.firstOrNull { it.kind == kind && it.file == name }
+                val asset = Asset(kind, name, assetName(kind, name, source), downloaded = prior?.downloaded == true)
+                require(prior != null || !WanxiangPayload.child(root, assetPath(asset)).exists()) {
+                    "存在未受管理的同名文件：$name"
+                }
+                stage(assetPath(asset), source)
+                assets.removeAll { it.kind == kind && it.file == name }
+                assets += asset
+            }
         } else if (attaching) {
             require(existing != null && WanxiangPayload.child(root, assetPath(existing)).isFile) { "资源文件已不存在，请重新导入" }
         }
@@ -563,13 +601,20 @@ internal object RimeResourceImports {
                 (it.symbol == resource.symbol && attaching || imported && it.file == file) }) {
                 old.bindings.firstOrNull { it.kind == Kind.AUXILIARY && it.symbol == binding.symbol && it.enabled }
                     ?.let(::checkOriginal)
-                val input = if (imported && binding.file == file) WanxiangPayload.child(job, "input")
+                val input = if (imported && binding.file == file) importInput(job, 0, request.files.isNotEmpty())
                     else WanxiangPayload.child(root, relative(kind, binding.file))
                 stage(auxiliaryPath(binding.symbol), input)
             }
         } else {
             when (action) {
-                Action.IMPORT, Action.ATTACH -> {
+                Action.IMPORT -> {
+                    for (name in files) {
+                        val index = bindings.indexOfFirst { sameGroup(it) && it.file == name }
+                        if (index >= 0) bindings[index] = bindings[index].copy(enabled = true)
+                        else bindings += Binding(kind, resource.symbol, name)
+                    }
+                }
+                Action.ATTACH -> {
                     if (current != null) bindings[bindings.indexOf(current)] = current.copy(enabled = true)
                     else bindings += Binding(kind, resource.symbol, file)
                 }

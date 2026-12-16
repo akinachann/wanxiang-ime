@@ -34,6 +34,9 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class WanxiangPathCheck {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", ExactSpelling = true, SetLastError = true)]
+    public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     public static extern uint GetLongPathName(string path, StringBuilder output, uint size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW", ExactSpelling = true)]
@@ -249,6 +252,49 @@ function Wait-TestSyncId([string]$config, [string]$id, [string]$markerPath) {
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Sync ID transaction did not complete: $id"
 }
+# Explicit regex escapes, not embedded control characters: Git for Windows
+# can change literal line endings inside a quoted multiline PowerShell string.
+# Parse exactly one owner field and preserve the original TSV line endings.
+function Get-TestSnapshotOwner([string]$contents, [string]$name) {
+    $headers = [regex]::Matches($contents, '(?m)^#@/user_id\t([^\r\n]*)\r?$')
+    if ($headers.Count -ne 1 -or $headers[0].Groups[1].Value -cnotmatch '^[^\t\r\n]+$') {
+        throw "Invalid snapshot owner header: [$name]; matching headers=$($headers.Count)"
+    }
+    return $headers[0].Groups[1]
+}
+function Assert-TestSnapshotOwner([string]$contents, [string]$expected, [string]$name) {
+    $owner = Get-TestSnapshotOwner $contents $name
+    if ($owner.Value -cne $expected) {
+        throw "Snapshot owner mismatch: [$name]; expected=[$expected]; actual=[$($owner.Value)]"
+    }
+}
+function Set-TestSnapshotOwner([string]$contents, [string]$owner, [string]$name) {
+    $field = Get-TestSnapshotOwner $contents $name
+    return $contents.Remove($field.Index, $field.Length).Insert($field.Index, $owner)
+}
+function Check-SnapshotOwnerAssertions {
+    foreach ($eol in @("`n", "`r`n")) {
+        $snapshot = @("#@/db_type`tuserdb", "#@/user_id`tci-old", "#@/record_count`t1",
+                     "ce shi`t测试`t1`t0`t0`t0`t0", '') -join $eol
+        Assert-TestSnapshotOwner $snapshot 'ci-old' 'fixture'
+        $expected = $snapshot.Replace("#@/user_id`tci-old", "#@/user_id`tci-new")
+        $actual = Set-TestSnapshotOwner $snapshot 'ci-new' 'fixture'
+        if ($actual -cne $expected) { throw 'Snapshot owner assertion changed line endings or records' }
+        Assert-TestSnapshotOwner $actual 'ci-new' 'fixture'
+        foreach ($invalid in @($snapshot.Replace("#@/user_id`tci-old", '# missing'),
+                               ($snapshot + "#@/user_id`tduplicate" + $eol))) {
+            $rejected = $false
+            try { [void](Get-TestSnapshotOwner $invalid 'invalid fixture') }
+            catch { $rejected = $true }
+            if (-not $rejected) { throw 'Missing or duplicate snapshot owner was accepted' }
+        }
+        $rejected = $false
+        try { Assert-TestSnapshotOwner $snapshot 'wrong-id' 'invalid fixture' }
+        catch { $rejected = $true }
+        if (-not $rejected) { throw 'Incorrect snapshot owner was accepted' }
+    }
+    Write-Host 'Verified strict TSV owner assertions with LF and CRLF, preservation and invalid headers.'
+}
 function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $settings = $settingsRef.Value
     $window = $windowRef.Value
@@ -269,9 +315,7 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $snapshots = @{}
     foreach ($file in @(Get-ChildItem -LiteralPath $from -File -Filter '*.userdb.tsv')) {
         $contents = [IO.File]::ReadAllText($file.FullName)
-        if ($contents -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($old) + '?$')) {
-            throw 'Original snapshot owner is not the device ID'
-        }
+        Assert-TestSnapshotOwner $contents $old $file.Name
         $snapshots[$file.Name] = $contents
     }
     if ($snapshots.Count -lt 1) { throw 'No real synced user dictionary to test owner migration' }
@@ -310,9 +354,7 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
             throw 'Renaming the device ID unexpectedly changed sync_dir'
         }
         foreach ($name in $snapshots.Keys) {
-            $expected = [regex]::Replace($snapshots[$name], '(?m)^#@/user_id	[^
-]+',
-                ("#@/user_id" + "`t" + $new))
+            $expected = Set-TestSnapshotOwner $snapshots[$name] $new $name
             if ([IO.File]::ReadAllText((Join-Path $to $name)) -cne $expected) {
                 throw "Renamed snapshot changed more than its owner: $name"
             }
@@ -325,14 +367,10 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
         $exported = Join-Path $scratch $exportName
         $exe = Join-Path $root 'WanxiangDeployer.exe'
         Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
-        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($old) + '\r?$')) {
-            throw 'Renaming the device ID unexpectedly updated the actual local UserDB'
-        }
+        Assert-TestSnapshotOwner ([IO.File]::ReadAllText($exported)) $old "local export before sync: $exportName"
         Run-Silent $exe '/sync'
         Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
-        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($new) + '\r?$')) {
-            throw 'Native sync did not update the actual local UserDB owner'
-        }
+        Assert-TestSnapshotOwner ([IO.File]::ReadAllText($exported)) $new "local export after sync: $exportName"
         if (-not (Test-Path -LiteralPath $stats -PathType Container) -or
             (Test-Path -LiteralPath (Join-Path $to 'stats.userdb.tsv'))) {
             throw 'Statistics database was removed or exported during ID change'
@@ -341,8 +379,9 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
         # these newly synchronized contents except for the owner.
         $syncedSnapshots = @{}
         foreach ($file in @(Get-ChildItem -LiteralPath $to -File -Filter '*.userdb.tsv')) {
-            $syncedSnapshots[$file.Name] = [regex]::Replace([IO.File]::ReadAllText($file.FullName),
-                '(?m)^#@/user_id\t[^\r\n]+', ("#@/user_id" + [char]9 + $old))
+            $contents = [IO.File]::ReadAllText($file.FullName)
+            Assert-TestSnapshotOwner $contents $new $file.Name
+            $syncedSnapshots[$file.Name] = Set-TestSnapshotOwner $contents $old $file.Name
         }
         $replacement = Start-Process -FilePath $exe -ArgumentList '/dict' -PassThru
         $settingsRef.Value = $replacement
@@ -660,7 +699,23 @@ function Check-ResourceManagement {
             if ($compiled.Contains($reference) -ne $expected) { throw "Wrong shared attachment state in $id" }
         }
     }
-    Run-Silent $exe ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '"')
+    $secondFile = 'wanxiang_ci_second_pack.dict.yaml'
+    $secondInput = Join-Path $env:RUNNER_TEMP $secondFile
+    $secondAsset = Join-Path $user "resource_imports/dictionary/$secondFile"
+    $secondReference = 'resource_imports/dictionary/wanxiang_ci_second_pack'
+    [IO.File]::WriteAllText($secondInput, $data.Replace('wanxiang_ci_pack','wanxiang_ci_second_pack').Replace('wanxiangcitest','wanxiangcitesttwo'), [Text.UTF8Encoding]::new($false))
+    # A nonexistent second selection must not publish the valid first file.
+    $missing = Join-Path $env:RUNNER_TEMP ('missing-' + [guid]::NewGuid() + '.dict.yaml')
+    $rejected = Start-Process -FilePath $exe -ArgumentList ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '" "' + $missing + '"') -Wait -PassThru
+    if ($rejected.ExitCode -eq 0 -or (Test-Path -LiteralPath $asset)) { throw 'Invalid batch partially imported a file' }
+    Run-Silent $exe ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '" "' + $secondInput + '"')
+    if ((Get-FileHash -LiteralPath $secondInput).Hash -ne (Get-FileHash -LiteralPath $secondAsset).Hash) {
+        throw 'Second imported dictionary bytes differ'
+    }
+    foreach ($id in @('wanxiang','wanxiang_english')) {
+        $compiled = Get-Content -LiteralPath (Join-Path $build "$id.schema.yaml") -Raw -Encoding utf8
+        if (-not $compiled.Contains($secondReference)) { throw "Second batch dictionary not attached in $id" }
+    }
     if ((Get-FileHash -LiteralPath $input).Hash -ne (Get-FileHash -LiteralPath $asset).Hash) {
         throw 'Imported dictionary bytes differ'
     }
@@ -686,7 +741,10 @@ function Check-ResourceManagement {
         (Test-Path -LiteralPath (Join-Path $user 'resource_imports/.windows-transaction/journal.json'))) {
         throw 'Resource deletion did not finish'
     }
-    Write-Host 'Verified resource manager UI, Android-compatible manifest, shared dictionary import, disable, enable, remove and delete.'
+    Run-Silent $exe ('/resource remove wanxiang dictionary $wanxiang_english ' + $secondFile)
+    Run-Silent $exe "/resource delete dictionary $secondFile"
+    if (Test-Path -LiteralPath $secondAsset) { throw 'Second batch dictionary was not removed' }
+    Write-Host 'Verified atomic multi-file resource import, shared dictionary attachment, disable, enable, remove and delete.'
 }
 function Check-Original {
     if ((Get-ItemPropertyValue $oldReg 'WanxiangCISentinel') -ne $token -or
@@ -742,14 +800,15 @@ $installErrors = @{
     15 = 'Cannot inspect the installation target'
     20 = 'Cannot create the destination or stop the existing service'
     21 = 'Cannot write the ownership marker, binaries, or licenses'
-    22 = 'Cannot stage or replace shared scheme resources'
+    22 = 'Cannot fully remove or extract shared scheme resources'
     23 = 'Cannot write deployment marker, registration, or uninstaller'
     24 = 'TSF setup/registration failed'
     25 = 'Cannot register service autostart'
     26 = 'Cannot create the settings shortcut'
     27 = 'Cannot remove obsolete shortcuts'
     28 = 'Settings, deployment, or another program still holds an installed file'
-    29 = 'Upgrade preflight could not verify or inspect the installed programs'
+    29 = 'Upgrade/uninstall preflight could not verify or inspect the installed programs'
+    30 = 'Cannot unregister the Windows input method'
 }
 function Check-GuiSubsystemAndHeadlessDeployment {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -1118,6 +1177,7 @@ function Run-Silent([string]$exe, [string]$arguments = '/S') {
 }
 try {
     Check-DeploymentCompletionPolling
+    Check-SnapshotOwnerAssertions
     $blocked = Join-Path $env:RUNNER_TEMP 'Wanxiang unsafe destination'
     New-Item -ItemType Directory -Force -Path $blocked | Out-Null
     $sentinel = Join-Path $blocked 'other-product.txt'
@@ -1129,6 +1189,20 @@ try {
         throw "Nonempty destination was not correctly rejected: exit code $($rejected.ExitCode)"
     }
     Write-Host 'Verified unrelated nonempty directory rejected (14).'
+    # A stale registration must never authorize taking over another directory.
+    New-Item -Path $reg -Force | Out-Null
+    try {
+        New-ItemProperty -Path $reg -Name InstallDir -Value $blocked -PropertyType String -Force | Out-Null
+        $rejected = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($rejected.ExitCode -ne 12 -or
+            (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne $token -or
+            (Test-Path (Join-Path $blocked 'wanxiang-install.marker'))) {
+            throw "Unowned registered destination was not correctly rejected: $($rejected.ExitCode)"
+        }
+        Write-Host 'Verified registered but unowned nonempty directory rejected (12).'
+    } finally {
+        Remove-Item -LiteralPath $reg -Recurse -Force
+    }
     Remove-Item -LiteralPath $sentinel -Force
     Remove-Item -LiteralPath $blocked
     # This directory deliberately does not exist: normalization must not
@@ -1207,6 +1281,87 @@ try {
     }
     Write-Host 'Verified locked executable blocks upgrade without changing the deployment marker.'
 
+    # A directory held without FILE_SHARE_DELETE prevents complete removal.
+    # An upgrade must detect it before replacing program binaries or scheme files.
+    $schemeDir = Join-Path $root 'data'
+    $scheme = Join-Path $schemeDir 'wanxiang.schema.yaml'
+    $schemeHash = (Get-FileHash -LiteralPath $scheme).Hash
+    # FILE_LIST_DIRECTORY (0x0001), not FILE_READ_ATTRIBUTES: metadata-only
+    # handles do not enforce the read/write/delete sharing restrictions.
+    $dirLock = [WanxiangPathCheck]::CreateFile($schemeDir, 0x0001, 3, [IntPtr]::Zero,
+        3, 0x02000000, [IntPtr]::Zero)
+    if ($dirLock.IsInvalid) { $dirLock.Dispose(); throw 'Cannot open scheme directory lock fixture' }
+    try {
+        # Self-check the fixture using the same DELETE access as UpgradePreflight.
+        # A successful probe here would mean the fixture does not actually lock
+        # the directory against deletion; never mistake that for an installer bug.
+        $probe = [WanxiangPathCheck]::CreateFile($schemeDir, 0x10000, 7, [IntPtr]::Zero,
+            3, 0x02200000, [IntPtr]::Zero)
+        $canDelete = -not $probe.IsInvalid
+        $probe.Dispose()
+        if ($canDelete) { throw 'Scheme directory lock fixture does not block DELETE access' }
+        $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with locked scheme directory must return 28, got $($blockedUpgrade.ExitCode)"
+        }
+        if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore -or
+            (Get-FileHash -LiteralPath $settingsExe).Hash -ne $exeHashBefore -or
+            (Get-FileHash -LiteralPath $scheme).Hash -ne $schemeHash) {
+            throw 'Blocked scheme upgrade modified the installation'
+        }
+    } finally {
+        $dirLock.Dispose()
+    }
+    Write-Host 'Verified scheme directory lock blocks upgrade before replacement.'
+
+    # A locked descendant must fail before any part of the active scheme is
+    # deleted, not merely when trying to remove its now nonempty root.
+    $obsoleteDir = Join-Path $schemeDir 'wanxiang-ci-obsolete'
+    New-Item -ItemType Directory -Path $obsoleteDir -Force | Out-Null
+    $obsoleteFile = Join-Path $obsoleteDir 'old-only.lua'
+    Set-Content -LiteralPath $obsoleteFile -Value $token
+    $childLock = [IO.File]::Open($obsoleteFile, [IO.FileMode]::Open,
+        [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with locked scheme descendant must return 28, got $($blockedUpgrade.ExitCode)"
+        }
+        if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore -or
+            (Get-FileHash -LiteralPath $settingsExe).Hash -ne $exeHashBefore -or
+            (Get-FileHash -LiteralPath $scheme).Hash -ne $schemeHash) {
+            throw 'Blocked descendant changed the active installation'
+        }
+    } finally {
+        $childLock.Dispose()
+    }
+    Write-Host 'Verified locked scheme descendant prevents destructive upgrade.'
+
+    # Old failed installers can leave data.next / data.previous. Neither is
+    # ever restored or merged. A busy legacy residue must also block cleanup.
+    $stagedDir = Join-Path $root 'data.next'
+    New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null
+    $stagedFile = Join-Path $stagedDir 'wanxiang-ci-stale.txt'
+    Set-Content -LiteralPath $stagedFile -Value $token
+    $stageLock = [IO.File]::Open($stagedFile, [IO.FileMode]::Open,
+        [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with locked legacy scheme residue must return 28, got $($blockedUpgrade.ExitCode)"
+        }
+        if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore -or
+            (Get-FileHash -LiteralPath $scheme).Hash -ne $schemeHash) {
+            throw 'Busy legacy residue changed active scheme or deployment marker'
+        }
+    } finally {
+        $stageLock.Dispose()
+    }
+    $previousDir = Join-Path $root 'data.previous'
+    New-Item -ItemType Directory -Path $previousDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $previousDir 'wanxiang-ci-stale.txt') -Value $token
+    Write-Host 'Verified locked legacy residue blocks upgrade and can be retried.'
+
     # Preflight may have stopped the service during the deliberately failed upgrade.
     # Recover it before exercising a successful upgrade with a live service.
     $start = Start-Process -FilePath (Join-Path $root 'WanxiangServer.exe') -ArgumentList '/start' -PassThru
@@ -1244,6 +1399,11 @@ try {
     Check-InstallRoot
     Check-StartMenu
     Check-Payload
+    if ((Test-Path -LiteralPath $stagedDir) -or (Test-Path -LiteralPath $previousDir) -or
+        (Test-Path -LiteralPath $obsoleteDir)) {
+        throw 'Successful upgrade did not completely remove old shared scheme directories'
+    }
+    Write-Host 'Verified clean data replacement: no old files or backup directories; manifest matches all new files.'
     $updatedService = Wait-ServiceReady $oldService 300
     if ((Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc -le $before) {
         throw 'Upgrade did not automatically refresh the workspace'
@@ -1253,11 +1413,75 @@ try {
     }
     Check-IncompleteGuide $updatedService
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
-    Run-Silent (Join-Path $root 'uninstall.exe')
+    # Reproduce a failed language-profile cleanup. Neither architecture of
+    # the registered system DLL may be removed by the failed attempt.
+    $languageScript = Join-Path $root 'WanxiangLanguageProfile.ps1'
+    $hiddenScript = "$languageScript.ci-hidden"
+    $systemDlls = @((Join-Path $env:WINDIR 'SysWOW64/wanxiang.dll'),
+                    (Join-Path $env:WINDIR 'System32/wanxiang.dll'))
+    $systemHashes = @($systemDlls | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
+    Move-Item -LiteralPath $languageScript -Destination $hiddenScript
+    try {
+        # _?= executes the uninstaller directly so its real failure exit
+        # code, rather than the NSIS self-copy launcher, is observable.
+        $failed = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList "/S _?=$root" -Wait -PassThru
+        if ($failed.ExitCode -ne 30 -or -not (Test-Path $reg)) {
+            throw "Failed unregistration did not preserve installation: $($failed.ExitCode)"
+        }
+        for ($i = 0; $i -lt $systemDlls.Count; $i++) {
+            if ((Get-FileHash -LiteralPath $systemDlls[$i]).Hash -ne $systemHashes[$i]) {
+                throw "Failed language cleanup modified system DLL $($systemDlls[$i])"
+            }
+        }
+        Write-Host 'Verified failed language cleanup retains both TSF libraries and the registration.'
+    } finally {
+        Move-Item -LiteralPath $hiddenScript -Destination $languageScript
+    }
+
+    # An earlier uninstall or external cleanup can leave one system DLL
+    # missing while the other architecture and product registration remain.
+    $missingDll = $systemDlls[0]
+    $savedDll = "$missingDll.ci-$token"
+    Move-Item -LiteralPath $missingDll -Destination $savedDll
+    try {
+        Run-Silent (Join-Path $root 'uninstall.exe')
+        if (Test-Path $reg) { throw 'Uninstall retry did not remove product registration' }
+        Write-Host 'Verified uninstaller falls back to the installed TSF DLL of the missing architecture.'
+    } finally {
+        if (Test-Path $reg) {
+            if (-not (Test-Path -LiteralPath $missingDll)) {
+                Move-Item -LiteralPath $savedDll -Destination $missingDll
+            }
+        } else {
+            Remove-Item -LiteralPath $savedDll -Force -ErrorAction SilentlyContinue
+        }
+    }
     Check-Original
     if (Test-Path $reg) { throw 'Product registration remains after uninstall' }
     if (Test-Path -LiteralPath $startMenu) { throw 'Start menu folder remains after uninstall' }
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Uninstall removed user data' }
+    # Recreate the residual registry state of a manually deleted install.
+    # Use a new nonexistent custom path so this also verifies that a stale
+    # registration is repaired in place rather than falling back to Program Files.
+    $root = Join-Path $env:ProgramFiles "Wanxiang CI Recovery $token"
+    if (Test-Path -LiteralPath $root) { throw 'Recovery directory unexpectedly exists' }
+    New-Item -Path $reg -Force | Out-Null
+    New-ItemProperty -Path $reg -Name InstallDir -Value $root -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $reg -Name WanxiangRoot -Value $root -PropertyType String -Force | Out-Null
+    Run-Silent $Installer
+    Check-InstallRoot
+    Check-StartMenu
+    [void](Wait-ServiceReady 0 300)
+    if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) {
+        throw 'Recovery installation removed user data'
+    }
+    Run-Silent (Join-Path $root 'uninstall.exe')
+    if (Test-Path $reg) { throw 'Product registration remains after recovery uninstall' }
+    Check-Original
+    if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) {
+        throw 'Recovery uninstall removed user data'
+    }
+    Write-Host 'Verified reinstall over missing registered directory, live input and preservation of user data.'
     Write-Host 'Install, redeploy, reinstall, uninstall and original namespace isolation passed.'
 } finally {
     # Remove just the test sentinels, not existing input-method data.

@@ -10,7 +10,8 @@ on:
       - 'shared/brand/**'
       - 'shared/tools/test_brand_assets.py'
       - 'shared/windows/**'
-      - 'shared/manifests/windows-evo-sdk.json'
+      - 'shared/tools/resolve-windows-evo-sdk.py'
+      - 'shared/tools/test_resolve_windows_evo_sdk.py'
       - 'shared/tools/bundle-wanxiang-scheme.py'
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'shared/manifests/wanxiang-scheme.json'
@@ -23,6 +24,9 @@ on:
       source_sha:
         type: string
         required: true
+      use_release_snapshot:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -71,10 +75,26 @@ jobs:
           "VERSION_PATCH=$patch" >> $env:GITHUB_ENV
           "WEASEL_VERSION=$version" >> $env:GITHUB_ENV
           "WEASEL_BUILD=0" >> $env:GITHUB_ENV
-      - name: Read locked scheme commit
+      - name: Test EVO nightly resolution
+        run: |
+          python -m unittest discover -s ../../shared/tools -p test_resolve_windows_evo_sdk.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Resolve latest published main SDK and scheme
+        if: inputs.use_release_snapshot != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python ../../shared/tools/resolve-windows-evo-sdk.py --output .ci/evo-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@v7
+        if: inputs.use_release_snapshot == true
+        with:
+          name: wanxiang-evo-build-snapshot
+          path: platforms/windows/.ci/evo-sdk
+      - name: Read resolved scheme commit
         id: sources
         run: |
-          $m = Get-Content ../../shared/manifests/windows-evo-sdk.json -Raw | ConvertFrom-Json
+          $m = Get-Content .ci/evo-sdk/manifest.json -Raw | ConvertFrom-Json
           if ($m.scheme.repository -ne 'amzxyz/rime-wanxiang' -or $m.scheme.commit -notmatch '^[a-f0-9]{40}$') { throw 'Invalid scheme source' }
           "scheme_commit=$($m.scheme.commit)" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@v7
@@ -100,7 +120,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage EVO SDK and scheme resources
         run: |
-          ./tools/prepare-evo-sdk.ps1
+          ./tools/prepare-evo-sdk.ps1 -SnapshotDir .ci/evo-sdk
           if (Test-Path -LiteralPath output/data) { Remove-Item -LiteralPath output/data -Recurse -Force }
           Expand-Archive -LiteralPath ../../.ci/windows-scheme-bundle/wanxiang.zip -DestinationPath output/data -Force
           Copy-Item ../../.ci/windows-scheme-bundle/manifest.json output/wanxiang-scheme-manifest.json
@@ -167,6 +187,12 @@ jobs:
       - name: Build Windows frontend and NSIS installer against EVO
         run: |
           ./build.bat installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test independent theme customizations
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /MT /Iinclude /Ideps/resource-yaml/include test/TestWanxiangThemeDocument.cpp /Fo"$env:RUNNER_TEMP\TestWanxiangThemeDocument.obj" /Fe"$env:RUNNER_TEMP\TestWanxiangThemeDocument.exe" /link /LIBPATH:deps/resource-yaml/x64/Release/lib yaml-cpp.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\TestWanxiangThemeDocument.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify frontend and engine binaries
         run: |

@@ -1,7 +1,7 @@
 # Install notices for the exact engine archive and the upstream GPL frontend.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$manifest = Get-Content (Join-Path $root '../../shared/manifests/windows-evo-sdk.json') -Raw | ConvertFrom-Json
+$manifest = Get-Content (Join-Path $root 'output/evo-sdk-receipt.json') -Raw | ConvertFrom-Json
 $dir = Join-Path $root 'output/licenses'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 function Get-License([string]$repo,[string]$revision,[string]$name) {
@@ -9,7 +9,7 @@ function Get-License([string]$repo,[string]$revision,[string]$name) {
     $uri = "https://raw.githubusercontent.com/$repo/$revision/LICENSE"
     Invoke-WebRequest -Uri $uri -OutFile (Join-Path $dir $name)
 }
-Get-License $manifest.repository $manifest.commit 'librime-evo-LICENSE.txt'
+Get-License $manifest.repository $manifest.engine_commit 'librime-evo-LICENSE.txt'
 # The upstream batch script writes "echo %plugin% >> version-info.txt".
 # cmd.exe preserves whitespace before the redirection operator.
 [string[]]$lines = @(Get-Content -LiteralPath (Join-Path $root 'output/evo-version-info.txt') -Encoding utf8 |

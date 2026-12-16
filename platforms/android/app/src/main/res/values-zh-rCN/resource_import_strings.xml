@@ -10,6 +10,7 @@
     <string name="resource_import_rewrite_format">请选择原生 .txt 滤镜数据。每行是键、制表符和值；导入后追加至该资源的 files 列表。</string>
     <string name="resource_import_auxiliary_format">请选择原生 .yaml 辅助码数据。一个资源只使用一个源文件，再次导入即覆盖。关闭或删除导入项会恢复原辅助码数据。</string>
     <string name="resource_import_filename_rule">相同文件名会覆盖资源库中的原文件，并更新所有引用；也可以直接从已导入的资源中选择。</string>
+    <string name="resource_import_batch_hint">支持一次选择最多 128 个文件，整批挂载并统一部署。</string>
     <string name="resource_import_shared">此构建资源由 %1$d 个已安装方案共享，挂载状态会一并更新。</string>
     <string name="resource_import_file">导入文件</string>
     <string name="resource_import_existing">从已有资源选择</string>

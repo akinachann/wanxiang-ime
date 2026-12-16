@@ -102,16 +102,6 @@ inline const std::vector<StyleKeyInfo>& GetStyleKeys() {
   };
 
   static const std::vector<StyleKeyInfo> kKeys = {
-      {"style/color_scheme",
-       {"配色方案", "配色方案", "Color scheme"},
-       StyleValueType::Theme,
-       nullptr,
-       0},
-      {"style/color_scheme_dark",
-       {"暗色主题", "暗色主題", "Dark theme"},
-       StyleValueType::Theme,
-       nullptr,
-       0},
       {"style/layout/type",
        {"布局方向", "佈局方向", "Layout direction"},
        StyleValueType::Enum,

@@ -10,6 +10,7 @@
     <string name="resource_import_rewrite_format">Select a native .txt rewrite source, with a key and value separated by a tab on each line. The source is appended to the resource files list.</string>
     <string name="resource_import_auxiliary_format">Select a native .yaml auxiliary-code source. The selected resource has one source file; importing another replaces it. Disabling or deleting the replacement restores the original source.</string>
     <string name="resource_import_filename_rule">Importing the same filename replaces that library file for every attachment. You can also reuse an existing imported file.</string>
+    <string name="resource_import_batch_hint">Select up to 128 files in one operation. All files are attached and deployed together.</string>
     <string name="resource_import_shared">This build resource is shared by %1$d installed schemes. Attachments are kept consistent across them.</string>
     <string name="resource_import_file">Import file</string>
     <string name="resource_import_existing">Choose existing resource</string>

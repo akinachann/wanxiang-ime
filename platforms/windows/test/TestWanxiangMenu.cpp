@@ -2,6 +2,7 @@
 #include <WanxiangRefresh.h>
 #include <WanxiangMaintenance.h>
 #include <WanxiangSyncIdentity.h>
+#include <WanxiangModelResume.h>
 #include <WanxiangUserDictionaries.h>
 #include <fstream>
 #include "../WeaselServer/MaintenanceNotice.h"
@@ -16,6 +17,25 @@
 #include <sstream>
 
 int main() {
+  {
+    using namespace weasel::model_resume;
+    assert(StrongETag(L"\"model-v1\""));
+    assert(!StrongETag(L"W/\"model-v1\""));
+    assert(!StrongETag(L"\"invalid\r\nheader\""));
+    assert(!StrongETag(L""));
+    assert(ValidTail(L"bytes 128-1023/1024", 128, 1024, 896));
+    assert(ValidTail(L"bytes 1023-1023/1024", 1023, 1024, 1));
+    assert(!ValidTail(L"bytes 127-1023/1024", 128, 1024, 897));
+    assert(!ValidTail(L"bytes 128-1024/1025", 128, 1024, 897));
+    assert(!ValidTail(L"bytes 128-1022/1024", 128, 1024, 895));
+    assert(!ValidTail(L"bytes 128-1023/1024", 128, 1024, 895));
+    assert(!ValidTail(L"bytes 128-1023/*", 128, 1024, 896));
+    assert(!ValidTail(L"bytes 0-1023/1024", 0, 1024, 1024));
+    std::uint64_t bytes = 0;
+    assert(Number(L"2147483648", bytes) && bytes == kMaxBytes);
+    assert(!Number(L"2147483649", bytes));
+    assert(!Number(L"9223372036854775807", bytes));
+  }
   // All owned chrome colors are neutral in both modes. Test contrast and
   // the shared settings/menu tokens rather than a hard-coded green swatch.
   const auto gray = [](COLORREF color) {

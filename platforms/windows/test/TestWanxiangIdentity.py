@@ -60,9 +60,25 @@ model_download = center.split("ModelResult DownloadEvoModel(const", 1)[1].split(
 assert model_download.index('L"cnb.cool"') < model_download.index('L"github.com"')
 assert "/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm" in model_download
 assert "/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm" in model_download
-assert model_download.index("if (cancelled())") < model_download.index('L"github.com"')
+assert 'const auto result = resume_mirror ? github() : cnb();' in model_download
+assert 'if (cancelled()) return ModelResult::Cancelled;' in model_download
+assert 'return resume_mirror ? cnb() : github();' in model_download
 assert all("case ModelResult::" + reason + ":" in model_download for reason in ("Network", "Http", "Length", "Format"))
 assert all("case ModelResult::" + reason + ":" not in model_download for reason in ("Success", "Cancelled", "Space", "File"))
+
+transfer = center.split("ModelResult DownloadEvoModelFrom(", 1)[1].split("ModelResult DownloadEvoModel(const", 1)[0]
+assert 'L"Range: bytes="' in transfer and 'If-Range:' in transfer
+assert "status == 416" in transfer and "model_resume::ValidTail" in transfer
+assert "std::ios::app" in transfer and "files.Reset()" in transfer
+assert "progress(static_cast<DWORD>(offset)" in transfer
+start_model = center.split("void UpdateEvoModel()", 1)[1].split("static int SwitchUserDirectory", 1)[0]
+assert "model_worker_ = std::thread" in start_model
+assert "RunJob(" not in start_model and "WithMaintenance(" not in start_model
+install_model = center.split("void TryInstallModel()", 1)[1].split("void UpdateEvoModel()", 1)[0]
+assert "busy_ ||" in install_model and "MaintenanceOperationActive()" in install_model
+assert "WithMaintenance(" in install_model and "MoveFileExW(staged.c_str()" in install_model
+close = center.split("case WM_CLOSE:", 1)[1].split("case WM_DESTROY:", 1)[0]
+assert "ShowWindow(hwnd_, SW_MINIMIZE)" in close and "RequestModelCancel()" not in close
 
 assert 'wizard_ = installing_;' in center
 assert 'OnboardingPending(' not in center
@@ -93,6 +109,17 @@ preflight = (ROOT / "WeaselSetup/UpgradePreflight.h").read_text(encoding="utf-8-
 assert "WM_CLOSE" in preflight
 assert "WaitForSingleObject" in preflight
 assert "TerminateProcess(" not in preflight
+assert "CanRemoveSchemeTree" in preflight and "FILE_ATTRIBUTE_REPARSE_POINT" in preflight
+# Delete the owned tree before extracting the package directly into data.
+# Old staging directories are cleanup-only, never activation/rollback sources.
+assert "MoveSchemeDirectory" not in installer and "MoveFileExW" not in installer
+assert section.index('StrCpy $0 "$INSTDIR\\data"\n  Call RemoveSchemeDirectory') < section.index('SetOutPath "$INSTDIR\\data"\n')
+assert section.index('SetOutPath "$INSTDIR\\data"\n') < section.index('File /r "data\\*.*"')
+assert section.index('File /r "data\\*.*"') < section.index('FileOpen $1 "$INSTDIR\\wanxiang-deployment.marker"')
+assert 'SetOutPath "$INSTDIR\\data.next"' not in section
+assert 'SetOutPath "$INSTDIR\\data.previous"' not in section
+assert 'WanxiangMaintenanceOperationMutex' in section
+
 assert "wanxiang-ime-windows-" in installer
 assert "Software\\Rime" not in installer
 assert 'RMDir /r "$APPDATA' not in installer  # Read-only destination checks are allowed.
@@ -250,3 +277,41 @@ assert "runtime_.find" in schema_view and "&Runtime(schema.id)" not in schema_vi
 refresh = center.split("void RefreshAfterResourceOperation(", 1)[1].split("void ReloadResourceCatalog(", 1)[0]
 assert refresh.index("configurator_.WorkspaceRevision()") < refresh.index("RefreshRuntime()")
 print("Windows product identity, resource encoding and installer isolation verified.")
+
+theme_editor = (ROOT / "WeaselDeployer/UIStyleSettingsDialog.cpp").read_text(encoding="utf-8-sig")
+theme_store = (ROOT / "WeaselDeployer/UIStyleSettings.cpp").read_text(encoding="utf-8-sig")
+assert 'L"新建主题"' in center and 'L"自定义主题"' in center
+assert "Glyph::Edit" in center and "RemoveTheme(id)" in center
+assert "Finish(true)" in theme_editor and "Finish(false)" in theme_editor
+assert "ChooseColorW" in theme_editor
+assert "weasel::theme::Store(root, id, value)" in theme_store
+assert "weasel::theme::RemoveOwnPatch(root, id)" in theme_store
+
+# Custom themes precede bundled themes; code is an alternate editable view.
+theme_page = center.split("void BuildThemes(", 1)[1].split("void SaveThemes(", 1)[0]
+assert "for (bool custom : {true, false})" in theme_page
+theme_header = (ROOT / "WeaselDeployer/UIStyleSettingsDialog.h").read_text(encoding="utf-8-sig")
+assert "bool preview_mode_ = true" in theme_header
+assert "IDC_THEME_PREVIEW, OnTogglePreview" in theme_header
+assert "IDC_THEME_PASTE" not in theme_header and "IDC_THEME_COPY" not in theme_header
+assert "ImportTheme(wtou8(code), rgb_" in theme_editor
+code_load = theme_editor.split("UIStyleSettingsDialog::LoadCodeDraft", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "code == code_snapshot_" in code_load
+assert "PopulateColorSettings()" in code_load and "PopulateStyleKeys()" in code_load
+assert "WriteTheme(" not in code_load and "EndDialog(" not in code_load
+mode = theme_editor.split("UIStyleSettingsDialog::SetPreviewMode", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "code_edit_.ShowWindow(preview ? SW_HIDE : SW_SHOW)" in mode
+assert "preview_ui_->Hide()" in mode and "UpdatePreview()" in mode
+save = theme_editor.split("UIStyleSettingsDialog::Finish", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "!LoadCodeDraft()" in save and save.index("!LoadCodeDraft()") < save.index("ThemeCode(")
+theme_rc = (ROOT / "WeaselDeployer/WeaselDeployer.rc").read_text(encoding="utf-16")
+assert theme_rc.count("IDC_THEME_CODE_TEXT") == 3 and theme_rc.count("IDC_THEME_PREVIEW") == 3
+assert "IDC_THEME_PASTE" not in theme_rc and "IDC_THEME_COPY" not in theme_rc
+
+assert theme_rc.count('IDC_THEME_PREVIEW,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,107,283,72,16') == 3
+assert '"字体设置",IDC_SELECT_FONT,7,283,90,16' in theme_rc
+assert "dis->CtlID == IDC_THEME_PREVIEW" not in theme_editor
+assert "CheckDlgButton(IDC_THEME_PREVIEW, preview ? BST_CHECKED : BST_UNCHECKED)" in mode
+assert "::EnableWindow(GetDlgItem(IDC_SELECT_FONT), preview)" in mode
+toggle = theme_editor.split("UIStyleSettingsDialog::OnTogglePreview", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "CheckDlgButton(IDC_THEME_PREVIEW, preview_mode_ ? BST_CHECKED : BST_UNCHECKED)" in toggle

@@ -85,8 +85,38 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-  android:
+  sources:
     needs: release-please
+    if: needs.release-please.outputs.tag != ''
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Resolve one published main SDK for both platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! command -v 7z >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y p7zip-full
+          fi
+          python3 -m unittest discover -s shared/tools -p test_resolve_windows_evo_sdk.py
+          python3 shared/tools/resolve-windows-evo-sdk.py --output "$RUNNER_TEMP/evo-snapshot"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-evo-build-snapshot
+          path: ${{ runner.temp }}/evo-snapshot/
+          if-no-files-found: error
+          overwrite: true
+
+  android:
+    needs: [release-please, sources]
     if: needs.release-please.outputs.tag != ''
     uses: ./.github/workflows/android-release.yml
     with:
@@ -95,14 +125,15 @@ jobs:
     secrets: inherit
 
   windows:
-    needs: release-please
+    needs: [release-please, sources]
     if: needs.release-please.outputs.tag != ''
     uses: ./.github/workflows/windows-build.yml
     with:
       source_sha: ${{ needs.release-please.outputs.sha }}
+      use_release_snapshot: true
 
   publish:
-    needs: [release-please, android, windows]
+    needs: [release-please, sources, android, windows]
     if: needs.release-please.outputs.tag != ''
     runs-on: ubuntu-22.04
     permissions:
@@ -128,12 +159,16 @@ jobs:
         with:
           name: wanxiang-ime-windows-installer
           path: .ci/release-input/windows
+      - uses: actions/download-artifact@v7
+        with:
+          name: wanxiang-evo-build-snapshot
+          path: .ci/release-input/sources
       - name: Verify packages and prepare unified release
         run: |
           set -euo pipefail
           python3 -m unittest discover -s shared/tools -p 'test_unified_release.py'
           python3 shared/tools/prepare-unified-release.py --tag "$TAG" --source "$SOURCE_SHA" \
-            --repository "$GITHUB_REPOSITORY" --android .ci/release-input/android \
+            --repository "$GITHUB_REPOSITORY" --snapshot .ci/release-input/sources/manifest.json --android .ci/release-input/android \
             --windows .ci/release-input/windows --output .ci/release-dist \
             --notes "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"

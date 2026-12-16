@@ -57,7 +57,8 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
     private val collapsedResources = mutableSetOf<String>()
     private var expansionInitialized = false
     private var current = RimeResourceImportsViewModel.State()
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { model.picked(it) }
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { model.picked(listOfNotNull(it)) }
+    private val multiPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.picked(it) }
 
     private enum class Level { MESSAGE, SCHEME, RESOURCE, FILE }
     private data class Row(
@@ -413,7 +414,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                         menu.add(0, 2, 2, R.string.resource_import_delete)
                         setOnMenuItemClickListener {
                             when (it.itemId) {
-                                1 -> launchFile(selected)
+                                1 -> launchFile(selected, binding.file)
                                 2 -> confirmDelete(selected, binding, entry.title)
                                 3 -> model.change(selected, Action.ENABLE, binding.file)
                             }
@@ -519,6 +520,8 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         val message = buildString {
             append(getString(format))
             append("\n\n").append(getString(R.string.resource_import_filename_rule))
+            if (resource.kind != Kind.AUXILIARY)
+                append("\n\n").append(getString(R.string.resource_import_batch_hint))
             val count = ownerCount(resource)
             if (count > 1) append("\n\n").append(getString(R.string.resource_import_shared, count))
         }
@@ -542,10 +545,11 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         dialog.show()
     }
 
-    private fun launchFile(target: Target) {
+    private fun launchFile(target: Target, replacement: String? = null) {
         if (current.busy) return
-        model.chooseFile(target)
-        picker.launch(arrayOf("*/*"))
+        model.chooseFile(target, replacement)
+        if (target.kind == Kind.AUXILIARY || replacement != null) picker.launch(arrayOf("*/*"))
+        else multiPicker.launch(arrayOf("*/*"))
     }
 
     private fun confirmDelete(target: Target, binding: Binding, name: String) {

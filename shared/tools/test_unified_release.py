@@ -45,6 +45,7 @@ class UnifiedReleaseTest(unittest.TestCase):
             "repository": "amzxyz/librime-evo", "commit": "1"*40,
             "lua_repository": "amzxyz/librime-evo-lua", "lua_commit": "2"*40,
             "octagram_repository": "amzxyz/librime-evo-octagram", "octagram_commit": "3"*40,
+            "assets": [{"arch": "x64", "sha256": "a"*64}, {"arch": "x86", "sha256": "b"*64}],
             "scheme": {"repository": "amzxyz/rime-wanxiang",
                        "ref": "rime-wanxiang-for-librime-evo", "commit": "4"*40},
         }
@@ -59,6 +60,7 @@ class UnifiedReleaseTest(unittest.TestCase):
             "repository": "amzxyz/librime-evo", "commit": "1"*40,
             "lua_repository": "amzxyz/librime-evo-lua", "lua_commit": "2"*40,
             "octagram_repository": "amzxyz/librime-evo-octagram", "octagram_commit": "3"*40,
+            "assets": [{"arch": "x64", "sha256": "a"*64}, {"arch": "x86", "sha256": "b"*64}],
             "scheme": {"repository": "amzxyz/rime-wanxiang",
                        "ref": "rime-wanxiang-for-librime-evo", "commit": "4"*40},
         }

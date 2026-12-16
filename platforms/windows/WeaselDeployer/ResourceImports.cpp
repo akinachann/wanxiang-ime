@@ -1073,6 +1073,27 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
       auto next=old;
       Require(ValidFile(request.kind,request.file),"Invalid resource filename or suffix");
       const auto* existing=FindAsset(old,request.kind,request.file);
+      auto imports=request.imports;
+      Require(imports.empty() || request.action==Action::Import,
+              "Only imports can contain multiple files");
+      if (request.action==Action::Import && imports.empty())
+        imports.push_back({request.file,request.input});
+      if (!imports.empty()) {
+        Require(imports.size()<=kMaxImportFiles && imports.front().file==request.file &&
+                (request.kind!=Kind::Auxiliary || imports.size()==1),
+                "Invalid import batch (auxiliary resources accept one file)");
+        for (size_t i=0;i<imports.size();++i) {
+          const auto& item=imports[i];
+          Require(ValidFile(request.kind,item.file),"Invalid resource filename or suffix: "+item.file);
+          for (size_t j=0;j<i;++j)
+            Require(!CaseEqual(item.file,imports[j].file),"Duplicate import filename: "+item.file);
+          for (const auto& asset : old.assets)
+            Require(asset.kind!=request.kind || asset.file==item.file || !CaseEqual(asset.file,item.file),
+                    "A resource with a case-aliased filename already exists: "+item.file);
+          Require(File(item.input) && fs::file_size(item.input)>0 &&
+                  fs::file_size(item.input)<=kMaxAsset,"Import file is empty or exceeds 512 MiB: "+item.file);
+        }
+      }
       Transaction txn(root);
       std::set<Group> groups;
       std::set<std::string> affected;
@@ -1109,27 +1130,27 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
         groups.insert(target);
         IncludeOwners(docs,target,affected);
         if (importing) {
-          for (const auto& a : old.assets)
-            Require(a.kind!=request.kind || a.file==request.file || !CaseEqual(a.file,request.file),
-                    "A resource with a case-aliased filename already exists");
-          Require(File(request.input) && fs::file_size(request.input)>0 &&
-                  fs::file_size(request.input)<=kMaxAsset,"Import file is empty or exceeds 512 MiB");
-          Asset asset{request.kind,request.file,
-                      AssetName(request.kind,request.file,request.input),
-                      existing && existing->downloaded};
-          auto relative=AssetPath(asset);
-          Require(existing || !File(Child(root,relative)),
-                  "An unmanaged file with this name already exists");
-          txn.StageFile(relative,request.input);
-          erase_asset();
-          next.assets.push_back(asset);
-          // Updating one library file also updates every enabled attachment.
-          for (const auto& b : old.bindings)
-            if (b.kind==request.kind && b.file==request.file && b.enabled) {
-              Group group{b.kind,b.symbol};
-              groups.insert(group);
-              IncludeOwners(docs,group,affected);
-            }
+          // Stage all selected files under the same transaction before editing
+          // any live patch or deploying. A bad later file cannot publish a prefix.
+          for (const auto& item : imports) {
+            const auto* prior=FindAsset(old,request.kind,item.file);
+            Asset asset{request.kind,item.file,AssetName(request.kind,item.file,item.input),
+                        prior && prior->downloaded};
+            auto relative=AssetPath(asset);
+            Require(prior || !File(Child(root,relative)),
+                    "An unmanaged file with this name already exists: "+item.file);
+            txn.StageFile(relative,item.input);
+            next.assets.erase(std::remove_if(next.assets.begin(),next.assets.end(),
+                [&](const Asset& a){return a.kind==request.kind && a.file==item.file;}),next.assets.end());
+            next.assets.push_back(asset);
+            // Updating one library file updates every enabled attachment.
+            for (const auto& b : old.bindings)
+              if (b.kind==request.kind && b.file==item.file && b.enabled) {
+                Group group{b.kind,b.symbol};
+                groups.insert(group);
+                IncludeOwners(docs,group,affected);
+              }
+          }
         } else if (attaching) {
           Require(existing && File(Child(root,AssetPath(*existing))),
                   "Resource file is missing; reimport it");
@@ -1174,12 +1195,19 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
               const auto previous=std::find_if(old.bindings.begin(),old.bindings.end(),
                   [&](const Binding& x){return SameGroup(x,b.kind,b.symbol) && x.enabled;});
               if (previous!=old.bindings.end()) CheckOriginal(root,shared,*previous);
-              const auto input=importing && b.file==request.file ? request.input :
+              const auto input=importing && b.file==request.file ? imports.front().input :
                   Child(root,AssetPath(GetAsset(next,b.kind,b.file)));
               txn.StageFile(AuxPath(b.symbol),input);
             }
         } else {
-          if (attaching) {
+          if (importing) {
+            for (const auto& item : imports) {
+              const auto binding=std::find_if(next.bindings.begin(),next.bindings.end(),
+                  [&](const Binding& b){return SameGroup(b,target.first,target.second) && b.file==item.file;});
+              if (binding!=next.bindings.end()) binding->enabled=true;
+              else next.bindings.push_back({target.first,target.second,item.file,true,false});
+            }
+          } else if (attaching) {
             if (request.action==Action::Enable) Require(has,"Resource attachment changed");
             if (has) found->enabled=true;
             else next.bindings.push_back({target.first,target.second,request.file,true,false});
@@ -1257,8 +1285,8 @@ int RunCli(Configurator& configurator,const std::vector<std::wstring>& args) {
       if (result) std::cerr << error << '\n';
       return result;
     }
-    Require(args.size()==5,
-            "Usage: /resource <import|attach|enable|disable|remove> <scheme> <kind> <symbol> <file>");
+    Require(args.size()>=5 && (command=="import" || args.size()==5),
+            "Usage: /resource <import|attach|enable|disable|remove> <scheme> <kind> <symbol> <file> [more import files]");
     Action action;
     if (command=="import") action=Action::Import;
     else if (command=="attach") action=Action::Attach;
@@ -1268,8 +1296,13 @@ int RunCli(Configurator& configurator,const std::vector<std::wstring>& args) {
     else throw std::runtime_error("Unknown resource action");
     const fs::path input=action==Action::Import?fs::path(args[4]):fs::path{};
     const auto file=action==Action::Import?input.filename().u8string():wtou8(args[4]);
-    const int result=Apply(configurator,{action,ParseKind(wtou8(args[2])),
-        wtou8(args[1]),wtou8(args[3]),file,input},error);
+    Request request{action,ParseKind(wtou8(args[2])),wtou8(args[1]),wtou8(args[3]),file,input};
+    if (action==Action::Import && args.size()>5)
+      for (size_t i=4;i<args.size();++i) {
+        fs::path path(args[i]);
+        request.imports.push_back({path.filename().u8string(),path});
+      }
+    const int result=Apply(configurator,request,error);
     if (result) std::cerr << error << '\n';
     return result;
   } catch (const std::exception& e) {

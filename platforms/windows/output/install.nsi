@@ -33,6 +33,8 @@ Var RegisteredRoot
 Var RootOK
 Var RootFailure
 Var FailureCode
+Var DataFailureDetail
+Var InstallMaintenanceMutex
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "万象拼音"
 VIAddVersionKey /LANG=2052 "CompanyName" "Wanxiang IME"
@@ -117,7 +119,7 @@ Function .onInit
 invalid_registered_root:
   SetErrorLevel $RootFailure
   IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "已有安装目录无法验证（错误 $RootFailure），请检查原安装位置。"
+  MessageBox MB_OK|MB_ICONSTOP "无法安全验证原安装目录（错误 $RootFailure）：$\r$\n$RegisteredRoot$\r$\n请检查目录是否可访问、是否含有其他文件。用户数据未被删除。"
   Abort
 init_done:
 FunctionEnd
@@ -224,7 +226,11 @@ Function ValidateInstallRoot
   StrCmp $RootOK 1 0 validate_done
   StrCmp $RegisteredRoot "" new_root
   Call CheckOwnedRoot
-  Return
+  StrCmp $RootOK 1 validate_done
+  ; A manual removal can leave an entirely missing or empty registered
+  ; directory. Repair in place, but apply every fresh-target safety check.
+  ; Never adopt a populated directory without the ownership marker.
+  StrCmp $INSTDIR $RegisteredRoot 0 validate_done
 new_root:
   ; Never install program files into an existing or future user workspace.
   SetShellVarContext current
@@ -266,6 +272,8 @@ scan_existing:
   FindFirst $1 $2 "$INSTDIR\*"
   IfErrors validate_done
   StrCpy $RootFailure 14
+  StrCmp $RegisteredRoot "" +2
+  StrCpy $RootFailure 12
 scan_root:
   StrCmp $2 "" scan_empty
   StrCmp $2 "." scan_next
@@ -393,7 +401,44 @@ launch_settings_failed:
 launch_settings_done:
 FunctionEnd
 
+; Only installed, owned shared-scheme directories may be passed in $0.
+; The old directory must be completely absent before opening the new one.
+; Bounded retries allow transient scanner locks to clear.
+Function RemoveSchemeDirectory
+  StrCpy $4 0
+remove_scheme_retry:
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 "-1" remove_scheme_missing
+  IntOp $3 $3 & 0x410
+  StrCmp $3 16 0 remove_scheme_not_directory
+  ClearErrors
+  RMDir /r "$0"
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 "-1" remove_scheme_missing remove_scheme_wait
+remove_scheme_missing:
+  StrCmp $2 2 remove_scheme_ok
+  StrCmp $2 3 remove_scheme_ok remove_scheme_wait
+remove_scheme_wait:
+  IntOp $4 $4 + 1
+  IntCmp $4 20 remove_scheme_failed 0 remove_scheme_failed
+  Sleep 250
+  Goto remove_scheme_retry
+remove_scheme_not_directory:
+  StrCpy $DataFailureDetail "方案路径不是普通目录：$0"
+  Goto remove_scheme_report
+remove_scheme_failed:
+  StrCpy $DataFailureDetail "无法完整删除方案目录：$0。请检查目录权限及文件占用后重试。"
+remove_scheme_report:
+  DetailPrint "$DataFailureDetail"
+  Return
+remove_scheme_ok:
+  StrCpy $DataFailureDetail ""
+FunctionEnd
+
 Section "Wanxiang Pinyin"
+  StrCpy $InstallMaintenanceMutex 0
   SetRegView 32
   ; Also validate silent /D installs before touching the destination.
   Call ValidateInstallRoot
@@ -428,16 +473,34 @@ prepare_update:
 update_busy:
   StrCpy $FailureCode 28
   IfSilent install_failed
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置窗口、部署任务或程序文件仍在使用。请关闭设置窗口并等待部署、同步等操作完成，然后重试。安装器不会强制结束进程。" IDRETRY prepare_update
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置窗口、部署任务、程序文件或方案目录仍在使用。请关闭设置窗口并等待部署、同步等操作完成，然后重试。安装器不会强制结束进程。" IDRETRY prepare_update
   SetErrorLevel 28
   Abort
 service_stopped:
+  ; Keep the existing frontend maintenance gate alive while replacing files.
+  ; The old service must already have exited: /q respects this same gate.
+  StrCpy $FailureCode 28
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "WanxiangMaintenanceOperationMutex") p.r0 ?e'
+  Pop $1
+  StrCpy $InstallMaintenanceMutex $0
+  StrCmp $0 0 install_failed
+  StrCmp $1 183 install_failed
   StrCpy $FailureCode 21
+  ClearErrors
   FileOpen $1 "$INSTDIR\${MARKER}" w
   IfErrors install_failed
   FileWrite $1 "WanxiangIME$\r$\n"
   FileClose $1
+  IfErrors install_failed
 
+  ; Record the now-owned location before extracting the large payload, so a
+  ; failed first installation can be retried without rejecting its own files.
+  StrCpy $FailureCode 23
+  ClearErrors
+  WriteRegStr HKLM "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
+  IfErrors install_failed
+
+  StrCpy $FailureCode 21
   SetOverwrite on
   ClearErrors
   File "LICENSE.txt"
@@ -466,35 +529,43 @@ service_stopped:
   IfErrors install_failed
 
   StrCpy $FailureCode 22
-  ; Stage the entire validated scheme, including nested Lua, dicts and Rewrite inputs.
-  ; Only these owned installation directories are replaced; AppData is never removed.
-  SetOutPath "$INSTDIR"
-  IfFileExists "$INSTDIR\data.previous\*.*" 0 no_previous
-  IfFileExists "$INSTDIR\data\*.*" 0 restore_previous
-  RMDir /r "$INSTDIR\data.previous"
-  Goto no_previous
-restore_previous:
-  Rename "$INSTDIR\data.previous" "$INSTDIR\data"
-  IfErrors install_failed
-no_previous:
-  RMDir /r "$INSTDIR\data.next"
+  ; Shared scheme resources are the installer payload, never user data.
+  ; Do not rename, back up, merge or restore any previous scheme. Clear
+  ; residue from older installers first, then remove the entire active tree.
+  ; A deletion failure must stop installation before extracting any new data.
+  StrCpy $DataFailureDetail "无法访问安装目录：$INSTDIR"
   ClearErrors
-  SetOutPath "$INSTDIR\data.next"
+  SetOutPath "$INSTDIR"
+  IfErrors install_failed
+  StrCpy $0 "$INSTDIR\data.next"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  StrCpy $0 "$INSTDIR\data.previous"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  DetailPrint "正在完整清理旧版公共方案…"
+  StrCpy $0 "$INSTDIR\data"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  DetailPrint "正在释放新版公共方案…"
+  ClearErrors
+  SetOutPath "$INSTDIR\data"
+  IfErrors data_extract_failed
   File /r "data\*.*"
-  IfErrors install_failed
+  IfErrors data_extract_failed
+  StrCpy $DataFailureDetail "无法切回安装目录：$INSTDIR"
+  ClearErrors
   SetOutPath "$INSTDIR"
-  IfFileExists "$INSTDIR\data\*.*" 0 swap_data
-  ClearErrors
-  Rename "$INSTDIR\data" "$INSTDIR\data.previous"
-  IfErrors install_failed
-swap_data:
-  ClearErrors
-  Rename "$INSTDIR\data.next" "$INSTDIR\data"
-  IfErrors restore_data
-  RMDir /r "$INSTDIR\data.previous"
+  IfErrors data_extract_failed
   Goto data_ready
-restore_data:
-  Rename "$INSTDIR\data.previous" "$INSTDIR\data"
+data_extract_failed:
+  ; Never leave an incomplete new tree intentionally. If cleanup is blocked,
+  ; the next install must still remove the entire tree before extracting.
+  ClearErrors
+  SetOutPath "$INSTDIR"
+  StrCpy $0 "$INSTDIR\data"
+  Call RemoveSchemeDirectory
+  StrCpy $DataFailureDetail "无法完整释放新方案到 $INSTDIR\data，请检查可用磁盘空间及目录权限。$\r$\n$DataFailureDetail"
   Goto install_failed
 data_ready:
   StrCpy $FailureCode 23
@@ -506,7 +577,6 @@ data_ready:
   FileClose $1
   IfErrors install_failed
   ; Leave a usable uninstaller even if registration fails.
-  WriteRegStr HKLM "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_TITLE}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Wanxiang IME"
@@ -578,10 +648,19 @@ data_ready:
   Goto install_done
 install_failed:
   SetErrorLevel $FailureCode
-  IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "Wanxiang installation failed (error $FailureCode). See the log and retry."
+  IfSilent install_abort
+  StrCmp $FailureCode 22 0 install_generic_error
+  MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 22）。$\r$\n$DataFailureDetail$\r$\n请关闭占用程序后重试。用户数据不会被安装器删除。"
+  Goto install_abort
+install_generic_error:
+  MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 $FailureCode）。请查看安装详情后重试。用户数据不会被安装器删除。"
+install_abort:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
   Abort
 install_done:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
 SectionEnd
 
 Function un.onInit
@@ -597,6 +676,8 @@ Function un.onInit
   StrCmp $RootOK 1 accepted
 reject:
   SetErrorLevel $RootFailure
+  IfSilent +2
+  MessageBox MB_OK|MB_ICONSTOP "无法安全验证卸载目录（错误 $RootFailure）。请使用安装包修复原安装后再卸载，不要手动删除用户数据。"
   Abort
 accepted:
 FunctionEnd
@@ -606,6 +687,7 @@ Section "Uninstall"
   ClearErrors
   ; The installed helper can safely wait for settings and the server, but
   ; cannot probe its own running executable. Use a private temporary copy.
+  StrCpy $FailureCode 29
   InitPluginsDir
   CopyFiles /SILENT "$INSTDIR\WanxiangSetup.exe" "$PLUGINSDIR"
   IfErrors uninstall_failed
@@ -621,6 +703,7 @@ un_busy:
   SetErrorLevel 28
   Abort
 un_prepared:
+  StrCpy $FailureCode 30
   ClearErrors
   ExecWait '"$INSTDIR\WanxiangSetup.exe" /u' $0
   IfErrors uninstall_failed
@@ -659,9 +742,14 @@ un_prepared:
   ; Retain HKCU settings and the entire user data directory.
   Goto uninstall_done
 uninstall_failed:
-  SetErrorLevel 1
-  IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "Could not unregister Wanxiang. No user data has been deleted; retry uninstall."
+  SetErrorLevel $FailureCode
+  IfSilent uninstall_abort
+  StrCmp $FailureCode 29 0 unregister_failed
+  MessageBox MB_OK|MB_ICONSTOP "无法准备卸载（错误 29）。请确认程序文件完整，必要时先使用安装包修复，再重新卸载。用户数据未被删除。"
+  Goto uninstall_abort
+unregister_failed:
+  MessageBox MB_OK|MB_ICONSTOP "无法注销万象拼音的系统输入法注册（错误 30）。请重启 Windows 后重试卸载；若仍失败，请先使用安装包修复后重试。用户数据未被删除。"
+uninstall_abort:
   Abort
 uninstall_done:
 SectionEnd

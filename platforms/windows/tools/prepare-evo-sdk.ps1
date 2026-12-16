@@ -1,9 +1,16 @@
-# Stage only the hash-locked MSVC EVO SDK. No fallback to rime/librime.
+# Stage the verified MSVC EVO nightly snapshot. No fallback to rime/librime.
 [CmdletBinding()]
-param()
+param([string]$SnapshotDir)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$manifestPath = Join-Path $root '../../shared/manifests/windows-evo-sdk.json'
+$cache = Join-Path $root '.ci/evo-sdk'
+if (-not $SnapshotDir) {
+    & python (Join-Path $root '../../shared/tools/resolve-windows-evo-sdk.py') --output $cache
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve latest EVO SDK' }
+} else {
+    $cache = (Resolve-Path -LiteralPath $SnapshotDir).Path
+}
+$manifestPath = Join-Path $cache 'manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 if ($manifest.repository -ne 'amzxyz/librime-evo' -or $manifest.commit -notmatch '^[a-f0-9]{40}$') {
     throw 'Unexpected EVO SDK source'
@@ -11,8 +18,6 @@ if ($manifest.repository -ne 'amzxyz/librime-evo' -or $manifest.commit -notmatch
 if (@($manifest.assets).Count -ne 2 -or (@($manifest.assets.arch | Sort-Object) -join ',') -ne 'x64,x86') {
     throw 'Expected exactly one x64 and one x86 MSVC SDK'
 }
-$cache = Join-Path $root '.ci/evo-sdk'
-New-Item -ItemType Directory -Force -Path $cache | Out-Null
 $receipt = [ordered]@{ engine_commit = $manifest.commit; repository = $manifest.repository; archives = @{}; dlls = @{} }
 $headers = @{}
 $versionInfo = $null
@@ -45,13 +50,7 @@ foreach ($asset in $manifest.assets) {
     }
     $archive = Join-Path $cache $expectedName
     if (-not (Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.sha256) {
-        $url = "https://github.com/$($manifest.repository)/releases/download/$($manifest.tag)/$expectedName"
-        Invoke-WebRequest -Uri $url -OutFile "$archive.pending"
-        if ((Get-FileHash -LiteralPath "$archive.pending" -Algorithm SHA256).Hash -ne $asset.sha256) {
-            Remove-Item -LiteralPath "$archive.pending" -Force
-            throw "SDK checksum mismatch: $arch"
-        }
-        Move-Item -LiteralPath "$archive.pending" -Destination $archive -Force
+        throw "Missing or invalid resolved EVO SDK archive: $expectedName"
     }
     $extract = Join-Path $cache $arch
     if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
@@ -96,4 +95,4 @@ $receipt.octagram_commit = $manifest.octagram_commit
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $cache 'receipt.json') -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $cache 'receipt.json') -Destination (Join-Path $root 'output/evo-sdk-receipt.json') -Force
 $versionInfo | Set-Content -LiteralPath (Join-Path $root 'output/evo-version-info.txt') -Encoding utf8
-Write-Host "Prepared locked EVO SDK $($manifest.commit)"
+Write-Host "Prepared resolved EVO SDK $($manifest.commit)"

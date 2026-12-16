@@ -11,7 +11,9 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
  public:
   enum { IDD = IDD_STYLE_SETTING };
 
-  UIStyleSettingsDialog(UIStyleSettings* settings, bool dark = false);
+  UIStyleSettingsDialog(UIStyleSettings* settings, const std::string& source, bool create);
+  std::string saved_id, saved_code;
+  bool created = false;
   ~UIStyleSettingsDialog();
 
  protected:
@@ -23,8 +25,13 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
   MESSAGE_HANDLER(WM_CLOSE, OnClose)
   COMMAND_ID_HANDLER(IDOK, OnOK)
+  COMMAND_ID_HANDLER(IDCANCEL, OnCancel)
+  COMMAND_ID_HANDLER(IDC_THEME_SAVE_AS, OnSaveAs)
+  COMMAND_ID_HANDLER(IDC_THEME_PREVIEW, OnTogglePreview)
+  COMMAND_ID_HANDLER(IDC_THEME_PICK_COLOR, OnPickColor)
+  COMMAND_HANDLER(IDC_THEME_FORMAT, CBN_SELCHANGE, OnFormatChange)
+  COMMAND_HANDLER(IDC_THEME_COUNT, CBN_SELCHANGE, OnCountChange)
   COMMAND_ID_HANDLER(IDC_SELECT_FONT, OnSelectFont)
-  COMMAND_HANDLER(IDC_COLOR_SCHEME, CBN_SELCHANGE, OnColorSchemeSelChange)
   COMMAND_HANDLER(IDC_COLOR_LIST, LBN_SELCHANGE, OnColorSettingSelChange)
   COMMAND_HANDLER(IDC_SET_COLOR, BN_CLICKED, OnSetColor)
   COMMAND_HANDLER(IDC_STYLE_LIST, LBN_SELCHANGE, OnStyleListSelChange)
@@ -39,7 +46,21 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnOK(WORD, WORD code, HWND, BOOL&);
   LRESULT OnSelectFont(WORD, WORD code, HWND, BOOL&);
-  LRESULT OnColorSchemeSelChange(WORD, WORD, HWND, BOOL&);
+  LRESULT OnCancel(WORD, WORD, HWND, BOOL&);
+  LRESULT OnSaveAs(WORD, WORD, HWND, BOOL&);
+  LRESULT OnTogglePreview(WORD, WORD, HWND, BOOL&);
+  LRESULT OnPickColor(WORD, WORD, HWND, BOOL&);
+  LRESULT OnFormatChange(WORD, WORD, HWND, BOOL&);
+  LRESULT OnCountChange(WORD, WORD, HWND, BOOL&);
+  bool Finish(bool save_as);
+  bool CommitVisualEdits();
+  bool LoadCodeDraft();
+  bool ShowCode();
+  void SetPreviewMode(bool preview);
+  std::string ReadText(int control) const;
+  bool CommitColor();
+  std::string FreshId() const;
+  void SetCandidateCount(int count);
   LRESULT OnColorSettingSelChange(WORD, WORD, HWND, BOOL&);
   LRESULT OnSetColor(WORD, WORD, HWND, BOOL&);
   LRESULT OnStyleListSelChange(WORD, WORD, HWND, BOOL&);
@@ -58,18 +79,21 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   const weasel::StyleKeyInfo* SelectedStyleKey() const;
 
   UIStyleSettings* settings_;
-  bool dark_;
-  bool loaded_;
+  std::string source_;
+  bool create_;
+  bool source_custom_ = false;
+  bool rgb_ = false;
+  bool preview_mode_ = true;
+  std::wstring code_snapshot_;
+  CEdit code_edit_;
   std::vector<ColorSchemeInfo> preset_;
   std::vector<ColorSettingInfo> color_settings_;
-  std::set<std::string> modified_schemes_;
-  std::map<std::string, std::vector<ColorSettingInfo>> original_colors_;
-  std::string original_color_scheme_;
+
   // Baseline values for exposed style keys, captured when the dialog opens;
   // a key is "modified" (marked with "+") while its current value differs.
-  std::map<std::string, std::string> original_style_values_;
+  std::map<std::string, std::string> original_style_values_, current_style_values_;
 
-  CComboBox color_schemes_;
+  CComboBox format_, count_;
   CListBox color_list_;
   CEdit color_value_;
   CButton set_color_;

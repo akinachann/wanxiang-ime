@@ -70,6 +70,7 @@ bool _UpdateUIStyleColor(RimeConfig* config,
                          UIStyle& style,
                          const std::string& color = std::string());
 void _LoadAppOptions(RimeConfig* config, AppOptionsByAppName& app_options);
+static void ApplyThemeStyle(RimeConfig* config, UIStyle& style, const std::string& theme);
 
 void _RefreshTrayIcon(const RimeSessionId session_id,
                       const std::function<void()> _UpdateUICallback) {
@@ -201,18 +202,14 @@ void RimeWithWeaselHandler::InitializeRuntime(bool check_workspace) {
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
-      _UpdateUIStyle(&config, m_ui, true);
-      _UpdateShowNotifications(&config, true);
       m_current_dark_mode = IsUserDarkMode();
-      if (m_current_dark_mode) {
-        const int BUF_SIZE = 255;
-        char buffer[BUF_SIZE + 1] = {0};
-        if (rime_api->config_get_string(&config, "style/color_scheme_dark",
-                                        buffer, BUF_SIZE)) {
-          std::string color_name(buffer);
-          _UpdateUIStyleColor(&config, m_ui->style(), color_name);
-        }
-      }
+      char theme[256] = {};
+      if (m_current_dark_mode)
+        rime_api->config_get_string(&config, "style/color_scheme_dark", theme, sizeof(theme));
+      // Reset the base before loading the new theme, including optional layout keys.
+      m_ui->style() = UIStyle();
+      LoadWeaselUIStyle(&config, m_ui->style(), true, theme);
+      _UpdateShowNotifications(&config, true);
       m_base_style = m_ui->style();
       // Warm up UI resources with finalized style to avoid first-show latency.
       m_ui->Refresh();
@@ -375,17 +372,13 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
-      _UpdateUIStyle(&config, m_ui, true);
       m_current_dark_mode = darkMode;
-      if (darkMode) {
-        const int BUF_SIZE = 255;
-        char buffer[BUF_SIZE + 1] = {0};
-        if (rime_api->config_get_string(&config, "style/color_scheme_dark",
-                                        buffer, BUF_SIZE)) {
-          std::string color_name(buffer);
-          _UpdateUIStyleColor(&config, m_ui->style(), color_name);
-        }
-      }
+      char theme[256] = {};
+      if (m_current_dark_mode)
+        rime_api->config_get_string(&config, "style/color_scheme_dark", theme, sizeof(theme));
+      // Reset the base before loading the new theme, including optional layout keys.
+      m_ui->style() = UIStyle();
+      LoadWeaselUIStyle(&config, m_ui->style(), true, theme);
       m_base_style = m_ui->style();
     }
     rime_api->config_close(&config);
@@ -801,17 +794,27 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
   const auto update_color_scheme = [&]() {
     std::string color_name(buffer);
     RimeConfigIterator preset = {0};
-    if (rime_api->config_begin_map(
-            &preset, &config, ("preset_color_schemes/" + color_name).c_str())) {
-      _UpdateUIStyleColor(&config, style, color_name);
-      rime_api->config_end(&preset);
-    } else {
-      RimeConfig weaselconfig;
-      if (rime_api->config_open("weasel", &weaselconfig)) {
-        _UpdateUIStyleColor(&weaselconfig, style, color_name);
-        rime_api->config_close(&weaselconfig);
+    const bool schema_owns_theme = rime_api->config_begin_map(
+        &preset, &config, ("preset_color_schemes/" + color_name).c_str());
+    if (schema_owns_theme) rime_api->config_end(&preset);
+    RimeConfig weaselconfig = {};
+    if (rime_api->config_open("weasel", &weaselconfig)) {
+      style = UIStyle();
+      if (schema_owns_theme) {
+        // Start from the global style, not the previously selected global theme.
+        LoadWeaselUIStyle(&weaselconfig, style, false);
+        ApplyThemeStyle(&config, style, color_name);
+        _UpdateUIStyleColor(&config, style, color_name);
+      } else {
+        LoadWeaselUIStyle(&weaselconfig, style, true, color_name);
       }
+      rime_api->config_close(&weaselconfig);
+    } else if (schema_owns_theme) {
+      ApplyThemeStyle(&config, style, color_name);
+      _UpdateUIStyleColor(&config, style, color_name);
     }
+    // Explicit schema style keys retain their precedence.
+    LoadWeaselUIStyle(&config, style, false);
   };
   const char* key =
       m_current_dark_mode ? "style/color_scheme_dark" : "style/color_scheme";
@@ -1339,6 +1342,24 @@ void RimeWithWeaselHandler::_UpdateShowNotifications(RimeConfig* config,
   }
 }
 
+// Wanxiang themes may own a style map, in addition to standard Weasel colors.
+// Apply it using the same parser as global style, without mutating the config.
+static void ApplyThemeStyle(RimeConfig* config, UIStyle& style,
+                            const std::string& theme) {
+  if (theme.empty()) return;
+  const auto path = "preset_color_schemes/" + theme + "/style";
+  RimeConfigIterator map = {};
+  if (!rime_api->config_begin_map(&map, config, path.c_str())) return;
+  rime_api->config_end(&map);
+  RimeConfig local = {}, item = {};
+  if (rime_api->config_get_item(config, path.c_str(), &item) &&
+      rime_api->config_init(&local) &&
+      rime_api->config_set_item(&local, "style", &item))
+    LoadWeaselUIStyle(&local, style, false);
+  if (local.ptr) rime_api->config_close(&local);
+  if (item.ptr) rime_api->config_close(&item);
+}
+
 // Load style parameters from `config` into `style`. When `initialize` is true,
 // unset values are replaced with defaults; otherwise existing values are kept.
 // A non-empty `color_scheme` selects that scheme instead of the active one.
@@ -1570,8 +1591,11 @@ void LoadWeaselUIStyle(RimeConfig* config,
   char buffer[BUF_SIZE + 1] = {0};
   if ((initialize && rime_api->config_get_string(config, "style/color_scheme",
                                                  buffer, BUF_SIZE)) ||
-      !color_scheme.empty())
-    _UpdateUIStyleColor(config, style, color_scheme);
+      !color_scheme.empty()) {
+    const std::string selected = color_scheme.empty() ? buffer : color_scheme;
+    ApplyThemeStyle(config, style, selected);
+    _UpdateUIStyleColor(config, style, selected);
+  }
 }
 
 static void _UpdateUIStyle(RimeConfig* config, UI* ui, bool initialize) {

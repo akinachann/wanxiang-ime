@@ -83,7 +83,8 @@ class HostsDownloadWorker internal constructor(context: Context, parameters: Wor
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            val retry = e is IOException && e !is InvalidAssetDownload && runAttemptCount < MAX_RETRIES
+            val retry = (foregroundStartDeferred(e) ||
+                (e is IOException && e !is InvalidAssetDownload)) && runAttemptCount < MAX_RETRIES
             if (retry) Result.retry()
             else {
                 runCatching { files.tryLocked { publisher.removePending(files); files.removePrivateContent() } }
