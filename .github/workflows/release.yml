@@ -55,7 +55,9 @@ jobs:
           set -euo pipefail
           TAG="$TAG_INPUT"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          test "$is_draft" = true
           git fetch origin --tags refs/heads/wanxiang:refs/remotes/origin/wanxiang
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
           if [[ -n "$SOURCE_SHA_INPUT" ]]; then
@@ -152,7 +154,9 @@ jobs:
       - name: Publish complete release after both platforms pass
         run: |
           set -euo pipefail
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          test "$is_draft" = true
           version=${TAG#v}
           dist=.ci/release-dist
           # Explicit public asset allowlist; receipts remain in workflow artifacts.

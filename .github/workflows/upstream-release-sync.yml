@@ -80,14 +80,15 @@ jobs:
             exit 0
           fi
 
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            is_draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
-            if [[ "$is_draft" == true ]]; then
+          existing_is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          if [[ -n "$existing_is_draft" ]]; then
+            if [[ "$existing_is_draft" == true ]]; then
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               echo "Draft $tag already exists. Retry it with the formal release workflow using retry_tag=$tag." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            echo "::error::Release $tag already exists but is not the latest published Fork version."
+            echo "::error::Release $tag already exists and is not a draft."
             exit 1
           fi
 
