@@ -208,7 +208,7 @@ def run(args):
                 print(f'Testing {label} fresh process {trial + 1}', flush=True)
                 adb('shell', 'am', 'force-stop', host)
                 adb('shell', 'pm', 'clear', host)
-                for other in ('wanxiang.pinyin.ime.debug', 'wanxiang.pinyin.ime', 'com.amzxyz.wanxiang.ime.debug', 'io.github.sandyyur.rime.direct', 'com.amzxyz.wanxiang.ime'):
+                for other in ('wanxiang.pinyin.ime.debug', 'wanxiang.pinyin.ime', 'wanxiang.pinyin.ime.fork', 'com.amzxyz.wanxiang.ime.debug', 'io.github.sandyyur.rime.direct', 'com.amzxyz.wanxiang.ime'):
                     adb('shell', 'am', 'force-stop', other)
                 adb('shell', 'am', 'force-stop', package)
                 adb('logcat', '-c')

@@ -159,6 +159,13 @@ CONVENTIONAL = re.compile(r"^([a-z]+)(?:\(([^)]+)\))?!?:\s+(.+)$")
 MAINTENANCE_TYPES = {"ci", "build", "docs", "test", "chore", "style"}
 MAINTENANCE_SCOPES = {"ci", "build", "docs", "test", "release", "deps"}
 NOTE_METADATA = {"version.txt", "CHANGELOG.md", ".release-please-manifest.json"}
+UPSTREAM_REPOS = {
+    "core": ("librime-evo", "内核更新"),
+    "lua": ("librime-evo-lua", "插件更新"),
+    "octagram": ("librime-evo-octagram", "插件更新"),
+    "scheme": ("rime-wanxiang", "方案更新"),
+}
+COMPARE_PAGE_SIZE = 100
 
 
 def note_path(path):
@@ -199,6 +206,89 @@ def note_entry(subject, files):
     return "maintenance", title
 
 
+def compare_source_commits(repo, old, new):
+    """Read the exact, paginated range between two packaged upstream SHAs."""
+    if not SHA.fullmatch(old) or not SHA.fullmatch(new) or old == new:
+        raise ValueError("Invalid upstream comparison range")
+    fields = r'{status, total_commits, ahead_by, commits: [.commits[] | {sha, subject: (.commit.message | split("\n")[0]), parents: (.parents | length)}]}'
+    commits, seen = [], set()
+    expected = None
+    for page in range(1, 10001):
+        endpoint = f"repos/amzxyz/{repo}/compare/{old}...{new}?per_page={COMPARE_PAGE_SIZE}&page={page}"
+        data = json.loads(run("gh", "api", endpoint, "--jq", fields))
+        status, total = data["status"], data["total_commits"]
+        if (status not in {"ahead", "behind", "diverged", "identical"}
+                or not isinstance(total, int) or total < 0 or total != data["ahead_by"]):
+            raise ValueError(f"Invalid upstream comparison response: {repo}")
+        if expected is None:
+            expected = (status, total)
+        elif expected != (status, total):
+            raise ValueError(f"Upstream comparison changed while paging: {repo}")
+        for commit in data["commits"]:
+            sha = commit["sha"]
+            if not SHA.fullmatch(sha) or sha in seen:
+                raise ValueError(f"Invalid or duplicate upstream commit: {repo}")
+            seen.add(sha)
+            commits.append(commit)
+        if len(commits) == total:
+            return status, list(reversed(commits))
+        if len(commits) > total or not data["commits"]:
+            raise ValueError(f"Incomplete upstream comparison: {repo}")
+    raise ValueError(f"Too many upstream comparison pages: {repo}")
+
+
+def upstream_notes(current, previous):
+    """Show changed upstreams only; keep provenance for every packaged source."""
+    groups = {"内核更新": [], "插件更新": [], "方案更新": []}
+    maintenance, links, missing = [], [], []
+    for key, (repo, group) in UPSTREAM_REPOS.items():
+        sha = current[key]
+        url = f"https://github.com/amzxyz/{repo}"
+        old = previous.get(key)
+        if old is not None and not SHA.fullmatch(old):
+            raise ValueError(f"Invalid previous upstream SHA: {repo}")
+        if not old or old == sha:
+            links.append(f"[{repo} {sha[:8]}]({url}/commit/{sha})")
+            if not old:
+                missing.append(repo)
+            continue
+
+        comparison = f"{url}/compare/{old}...{sha}"
+        links.append(f"[{repo} {old[:8]} → {sha[:8]}]({comparison})")
+        status, commits = compare_source_commits(repo, old, sha)
+        entries = []
+        maintenance_count = 0
+        for commit in commits:
+            if commit["parents"] > 1:
+                continue
+            subject = commit["subject"].strip() or "（无提交标题）"
+            match = CONVENTIONAL.fullmatch(subject)
+            kind, scope, title = match.groups() if match else ("", "", subject)
+            entry = f"{markdown_text(title)} ([{commit['sha'][:8]}]({url}/commit/{commit['sha']}))"
+            if kind in MAINTENANCE_TYPES or scope in MAINTENANCE_SCOPES:
+                maintenance.append(f"- {repo}: {entry}")
+                maintenance_count += 1
+            else:
+                entries.append(f"  - {entry}")
+        # A changed SHA can be a rollback or a rewritten branch, not a forward update.
+        # Never present removed commits as new features.
+        block = [f"- [{repo} {old[:8]} → {sha[:8]}]({comparison})"]
+        if status in {"behind", "diverged"}:
+            block.append("  - 上游历史非快进变更，完整差异见对比链接。")
+        if entries:
+            block.extend(entries[:25])
+            if len(entries) > 25:
+                block.append(f"  - 其余 {len(entries) - 25} 项改动见完整对比。")
+        elif maintenance_count:
+            block.append("  - 无独立功能改动，构建与维护项见下方折叠记录。")
+        elif commits:
+            block.append("  - 此区间仅包含合并提交，完整差异见对比链接。")
+        else:
+            block.append("  - 无新增提交，完整差异见对比链接。")
+        groups[group].extend(block)
+    return groups, maintenance, links, missing
+
+
 def notes(repository, tag, target, previous_tag, manifest, previous=None):
     base = f"https://github.com/{repository}"
     grouped = {p: [] for p in (*PLATFORMS, "common", "maintenance")}
@@ -237,23 +327,20 @@ def notes(repository, tag, target, previous_tag, manifest, previous=None):
     if grouped["common"]:
         rows += ["**公共变更**", "", *limited(grouped["common"]), ""]
 
+    upstream, maintenance, links, missing = upstream_notes(
+        manifest["sources"], (previous or {}).get("sources", {}))
+    for group, entries in upstream.items():
+        if entries:
+            rows += [f"**{group}**", "", *entries, ""]
+    grouped["maintenance"].extend(maintenance)
     if grouped["maintenance"]:
         rows += ["<details>", f"<summary>构建与维护（{len(grouped['maintenance'])} 项）</summary>",
                  "", *limited(grouped["maintenance"]), "", "</details>", ""]
 
     rows += ["**内核与方案来源**", ""]
-    repos = {"core": "librime-evo", "lua": "librime-evo-lua",
-             "octagram": "librime-evo-octagram", "scheme": "rime-wanxiang"}
-    links = []
-    for key, repo in repos.items():
-        sha = manifest["sources"][key]
-        source_url = f"https://github.com/amzxyz/{repo}"
-        old_sha = (previous or {}).get("sources", {}).get(key)
-        if old_sha and SHA.fullmatch(old_sha) and old_sha != sha:
-            links.append(f"[{repo} {old_sha[:8]} → {sha[:8]}]({source_url}/compare/{old_sha}...{sha})")
-        else:
-            links.append(f"[{repo} {sha[:8]}]({source_url}/commit/{sha})")
     rows += [" · ".join(links), ""]
+    if missing:
+        rows += ["缺少上次发行的来源记录，无法列出以下仓库的增量日志：" + "、".join(missing) + "。", ""]
     if previous_tag:
         rows += [f"[完整提交记录]({base}/compare/{previous_tag}...{tag})", ""]
     for platform in PLATFORMS:

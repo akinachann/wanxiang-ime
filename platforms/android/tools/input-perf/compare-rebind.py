@@ -9,7 +9,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--apks', type=Path, required=True)
 parser.add_argument('--fixture', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
-parser.add_argument("--package", choices=["wanxiang.pinyin.ime", "com.amzxyz.wanxiang.ime", "io.github.sandyyur.rime.direct"], default="wanxiang.pinyin.ime", help="Select the APK application ID; legacy IDs remain available for archived APKs")
+parser.add_argument("--package", choices=["wanxiang.pinyin.ime.fork", "wanxiang.pinyin.ime", "com.amzxyz.wanxiang.ime", "io.github.sandyyur.rime.direct"], default="wanxiang.pinyin.ime.fork", help="Select the APK application ID; legacy IDs remain available for archived APKs")
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 package = args.package

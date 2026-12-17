@@ -22,7 +22,7 @@ git fetch --no-tags origin \
 git merge-base --is-ancestor "$before" "$release"
 git merge-base --is-ancestor "$release" origin/wanxiang
 
-# Release Please updates both files. Ordinary source pushes do not trigger a merge.
+# Official release synchronization updates both version metadata files.
 if git diff --quiet "$before" "$release" -- version.txt ||
    git diff --quiet "$before" "$release" -- .release-please-manifest.json; then
   report 'No release version change; dev synchronization skipped.'
@@ -30,7 +30,8 @@ if git diff --quiet "$before" "$release" -- version.txt ||
 fi
 old_version=$(git show "$before:version.txt" | tr -d '\r\n')
 version=$(git show "$release:version.txt" | tr -d '\r\n')
-manifest=$(git show "$release:.release-please-manifest.json" | jq -er '.["."]')
+manifest=$(git show "$release:.release-please-manifest.json" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["."])')
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$manifest" == "$version" && "$old_version" != "$version" ]]
 
 if git merge-base --is-ancestor "$release" origin/dev; then

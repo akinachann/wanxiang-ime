@@ -4,6 +4,7 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.InputMethodSubMode
 
@@ -83,4 +84,20 @@ internal class KeyboardInputLifecycleTracker {
     }
 
     private fun InputMethodEntry.identity() = Identity(uniqueName, schemaId, subMode)
+}
+
+/** Tracks actual Rime language changes, independently of the selected keyboard layout. */
+internal class KeyboardLanguageModeTracker {
+    private var lastAsciiMode: Boolean? = null
+
+    fun onInputMethodUpdate(ime: InputMethodEntry): Boolean {
+        // Startup/deployment can publish a placeholder without a selected schema.
+        if (ime.uniqueName != DirectRimeInputMethodEntryCache.IME_ID || ime.schemaId.isBlank()) {
+            return false
+        }
+        val asciiMode = ime.subMode.name == DirectRimeInputMethodEntryCache.LATIN_MODE_NAME
+        val changed = lastAsciiMode?.let { it != asciiMode } ?: false
+        lastAsciiMode = asciiMode
+        return changed
+    }
 }

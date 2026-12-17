@@ -599,13 +599,13 @@ void testMaintenanceAndAbi() {
     a.data_size = offsetof(RimeApi, change_page) - sizeof(a.data_size);
 #endif
     Engine engine(&a); engine.start("shared", "user", "1.2.3-test");
-    CHECK(f.appName == "rime.wanxiang.pinyin.ime" && f.distribution == "wanxiang.pinyin.ime" && f.version == "1.2.3-test");
+    CHECK(f.appName == "rime.wanxiang.pinyin.ime" && f.distribution == "wanxiang-ime-android" && f.version == "1.2.3-test");
     auto result = engine.begin(1, "editor"); CHECK(result.tabs.empty() && f.freedTabs == 0);
     f.failDeploy = true; CHECK(!engine.deploy());
     CHECK(engine.begin(2, "editor").gate == DeployFailed);
     CHECK(engine.key(2, 'a', 0, false).handled && f.keys == 0);
     f.failDeploy = false; CHECK(engine.deploy());
-    CHECK(f.appName == "rime.wanxiang.pinyin.ime" && f.distribution == "wanxiang.pinyin.ime" && f.version == "1.2.3-test");
+    CHECK(f.appName == "rime.wanxiang.pinyin.ime" && f.distribution == "wanxiang-ime-android" && f.version == "1.2.3-test");
     CHECK(engine.begin(3, "editor").gate == Ready);
     CHECK(f.setups == 1 && f.initialized == 3 && f.finalized == 2);
     f.failLaunch = true; CHECK(!engine.deploy());
@@ -1121,6 +1121,45 @@ void testSessionReuseAndEditorIsolation() {
     CHECK(engine.begin(12, "editor.two").gate == Ready && f.created == 9);
     engine.stop();
 }
+void testEditorContext() {
+    f = {};
+    auto a = api();
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    static std::optional<std::string> before, after;
+    static uint64_t editorId;
+    static int captures, clears;
+    before.reset(); after.reset(); editorId = 0; captures = clears = 0;
+    a.set_editor_context = [](RimeSessionId, const RimeEditorContext* editor) -> Bool {
+        if (!editor) { ++clears; return true; }
+        ++captures;
+        editorId = editor->id;
+        before = editor->text_before.str
+            ? std::make_optional(std::string(editor->text_before.str, editor->text_before.length)) : std::nullopt;
+        after = editor->text_after.str
+            ? std::make_optional(std::string(editor->text_after.str, editor->text_after.length)) : std::nullopt;
+        return true;
+    };
+#endif
+    Engine engine(&a);
+    CHECK(engine.start("shared", "user"));
+    CHECK(engine.begin(1, "editor").gate == Ready);
+    CHECK(!engine.setEditorContext(0, 91, "stale", {}, 1));
+    CHECK(engine.setEditorContext(1, 92, "", "😀", 1));
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    CHECK(captures == 1 && editorId == 92 && before == "" && after == "😀");
+#endif
+    CHECK(engine.begin(2, "editor").gate == Ready);
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    CHECK(clears == 1);
+#endif
+    CHECK(!engine.setEditorContext(1, 92, "stale", {}, 1));
+    CHECK(engine.begin(3, "editor", true).gate == Ready);
+    CHECK(engine.setEditorContext(3, 93, "private", "private", 2));
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    CHECK(captures == 2 && editorId == 93 && !before && !after);
+#endif
+    engine.stop();
+}
 void testDeploymentPreservesGeneratedConfig() {
     namespace fs = std::filesystem;
     const TemporaryDirectory temporary;
@@ -1353,6 +1392,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) { std::cerr << "usage: engine-test [--statistics]\n"; return 2; }
+        testEditorContext();
         testInputContract(); testCodeChoiceDetails(); testCodeChoiceSecondLayer(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

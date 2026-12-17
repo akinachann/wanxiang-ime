@@ -1,17 +1,29 @@
-name: "正式发行入口｜版本 PR 与安卓、Windows 同步发布"
+name: "正式发行入口｜Android APK 发布"
 
 on:
-  push:
-    branches: [wanxiang]
-    paths-ignore:
-      - '**/*.md'
-      - '**/*.mdx'
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+      base_sha:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       retry_tag:
-        description: 'Retry an existing draft release (e.g. v0.1.23); empty updates release PR'
+        description: 'Retry an existing draft release (e.g. v0.1.28)'
+        type: string
+        required: true
+      base_sha:
+        description: 'Previous wanxiang SHA for dev synchronization (normally supplied by automation)'
         type: string
         required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,93 +33,97 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-dev:
-    name: 同步正式发行提交到 dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wanxiang'
+  target:
+    name: 验证预先创建的草稿发行
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          token: ${{ github.token }}
-          persist-credentials: true
-      - name: Test release synchronization
-        run: python3 -m unittest discover -s shared/tools -p test_sync_release_to_dev.py
-      - name: Synchronize merged release version
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          RELEASE_SHA: ${{ github.sha }}
-        run: bash shared/tools/sync-release-to-dev.sh "$BEFORE_SHA" "$RELEASE_SHA"
-
-  release-please:
-    if: github.ref == 'refs/heads/wanxiang'
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
     outputs:
       tag: ${{ steps.target.outputs.tag }}
       sha: ${{ steps.target.outputs.sha }}
     steps:
-      - name: Maintain the single release PR
-        id: rp
-        if: github.event_name == 'push' || inputs.retry_tag == ''
-        uses: googleapis/release-please-action@v5
-        with:
-          token: ${{ github.token }}
-          target-branch: wanxiang
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
       - uses: actions/checkout@v7
-        if: steps.rp.outputs.release_created == 'true' || inputs.retry_tag != ''
         with:
-          ref: wanxiang
+          ref: ${{ inputs.source_sha || 'wanxiang' }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the release commit
+      - name: Verify the release tag and source commit
         id: target
-        if: steps.rp.outputs.release_created == 'true' || inputs.retry_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.retry_tag || steps.rp.outputs.tag_name }}
+          TAG_INPUT: ${{ inputs.release_tag || inputs.retry_tag }}
+          SOURCE_SHA_INPUT: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
+          TAG="$TAG_INPUT"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          if [[ "$is_draft" != true ]]; then
+            echo "::error::Expected draft release $TAG; the API returned ${is_draft:-no matching release}."
+            exit 1
+          fi
           git fetch origin --tags refs/heads/wanxiang:refs/remotes/origin/wanxiang
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          if [[ -n "$SOURCE_SHA_INPUT" ]]; then
+            test "$sha" = "$SOURCE_SHA_INPUT"
+          fi
           git merge-base --is-ancestor "$sha" origin/wanxiang
           test "$(git show "$sha:version.txt" | tr -d '\r\n')" = "${TAG#v}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   sources:
-    needs: release-please
-    if: needs.release-please.outputs.tag != ''
+    needs: target
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: ${{ needs.target.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Resolve one published main SDK for both platforms
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Resolve Android build source snapshot
         run: |
           set -euo pipefail
-          if ! command -v 7z >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y p7zip-full
-          fi
-          python3 -m unittest discover -s shared/tools -p test_resolve_windows_evo_sdk.py
-          python3 shared/tools/resolve-windows-evo-sdk.py --output "$RUNNER_TEMP/evo-snapshot"
+          python3 -m unittest discover -s platforms/android/tools -p test_resolve_evo_sources.py
+          mkdir -p "$RUNNER_TEMP/evo-snapshot"
+          python3 platforms/android/tools/resolve-evo-sources.py \
+            --output "$RUNNER_TEMP/evo-sources.env" --summary "$GITHUB_STEP_SUMMARY"
+          scheme_commit=$(python3 shared/tools/bundle-wanxiang-scheme.py --resolve)
+          python3 - "$RUNNER_TEMP/evo-sources.env" "$RUNNER_TEMP/evo-snapshot/manifest.json" "$scheme_commit" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          values = {}
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+              key, value = line.split("=", 1)
+              if key in values or not re.fullmatch(r"[0-9a-f]{40}", value):
+                  raise ValueError(f"Invalid EVO source entry: {line}")
+              values[key] = value
+          if set(values) != {"commit", "lua_commit", "octagram_commit"}:
+              raise ValueError("Incomplete EVO source snapshot")
+          scheme_commit = sys.argv[3]
+          if not re.fullmatch(r"[0-9a-f]{40}", scheme_commit):
+              raise ValueError("Invalid Wanxiang scheme commit")
+          manifest = {
+              "repository": "amzxyz/librime-evo",
+              "commit": values["commit"],
+              "lua_repository": "amzxyz/librime-evo-lua",
+              "lua_commit": values["lua_commit"],
+              "octagram_repository": "amzxyz/librime-evo-octagram",
+              "octagram_commit": values["octagram_commit"],
+              "scheme": {
+                  "repository": "amzxyz/rime-wanxiang",
+                  "ref": "rime-wanxiang-for-librime-evo",
+                  "commit": scheme_commit,
+              },
+          }
+          Path(sys.argv[2]).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: wanxiang-evo-build-snapshot
@@ -116,36 +132,26 @@ jobs:
           overwrite: true
 
   android:
-    needs: [release-please, sources]
-    if: needs.release-please.outputs.tag != ''
+    needs: [target, sources]
     uses: ./.github/workflows/android-release.yml
     with:
-      source_sha: ${{ needs.release-please.outputs.sha }}
-      release_tag: ${{ needs.release-please.outputs.tag }}
+      source_sha: ${{ needs.target.outputs.sha }}
+      release_tag: ${{ needs.target.outputs.tag }}
     secrets: inherit
 
-  windows:
-    needs: [release-please, sources]
-    if: needs.release-please.outputs.tag != ''
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      source_sha: ${{ needs.release-please.outputs.sha }}
-      use_release_snapshot: true
-
   publish:
-    needs: [release-please, sources, android, windows]
-    if: needs.release-please.outputs.tag != ''
+    needs: [target, android]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.release-please.outputs.tag }}
-      SOURCE_SHA: ${{ needs.release-please.outputs.sha }}
+      TAG: ${{ needs.target.outputs.tag }}
+      SOURCE_SHA: ${{ needs.target.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: ${{ needs.target.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -155,33 +161,85 @@ jobs:
         with:
           name: wanxiang-android-official
           path: .ci/release-input/android
-      - uses: actions/download-artifact@v7
-        with:
-          name: wanxiang-ime-windows-installer
-          path: .ci/release-input/windows
-      - uses: actions/download-artifact@v7
-        with:
-          name: wanxiang-evo-build-snapshot
-          path: .ci/release-input/sources
-      - name: Verify packages and prepare unified release
+      - name: Verify Android packages and prepare release assets
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s shared/tools -p 'test_unified_release.py'
-          python3 shared/tools/prepare-unified-release.py --tag "$TAG" --source "$SOURCE_SHA" \
-            --repository "$GITHUB_REPOSITORY" --snapshot .ci/release-input/sources/manifest.json --android .ci/release-input/android \
-            --windows .ci/release-input/windows --output .ci/release-dist \
-            --notes "$RUNNER_TEMP/release-notes.md"
-          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish complete release after both platforms pass
+          android=.ci/release-input/android
+          version=${TAG#v}
+          test "$(cat "$android/version.txt")" = "$version"
+          expected_apks=$(printf 'wanxiang-%s-arm64-v8a.apk\nwanxiang-%s-x86_64.apk\n' "$version" "$version" | sort)
+          actual_apks=$(cd "$android" && printf '%s\n' wanxiang-*.apk | sort)
+          test "$actual_apks" = "$expected_apks"
+          checksum_names=$(cd "$android" && awk '{print $2}' SHA256SUMS.txt | sort)
+          test "$checksum_names" = "$expected_apks"
+          (cd "$android" && sha256sum --check SHA256SUMS.txt)
+          dist=.ci/release-dist
+          mkdir -p "$dist"
+          cp "$android"/wanxiang-*.apk "$android/SHA256SUMS.txt" "$dist/"
+          python3 - "$android" "$dist" "$version" "$SOURCE_SHA" <<'PY'
+          import hashlib
+          import json
+          import shutil
+          import sys
+          from pathlib import Path
+
+          source, output = map(Path, sys.argv[1:3])
+          version, source_commit = sys.argv[3:]
+          packages = {}
+          for apk in sorted(source.glob("wanxiang-*.apk")):
+              destination = output / apk.name
+              shutil.copyfile(apk, destination)
+              with destination.open("rb") as stream:
+                  checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+              packages[apk.name] = {
+                  "sha256": checksum,
+                  "size": destination.stat().st_size,
+              }
+          manifest = {
+              "schema_version": 1,
+              "version": version,
+              "source_commit": source_commit,
+              "platform": "android",
+              "application_id": "wanxiang.pinyin.ime.fork",
+              "evo": json.loads((source / "evo-release.lock.json").read_text(encoding="utf-8")),
+              "scheme": json.loads((source / "wanxiang-scheme-manifest.json").read_text(encoding="utf-8")),
+              "packages": packages,
+          }
+          (output / "release-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Publish Android Release after APK verification
         run: |
           set -euo pipefail
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          test "$is_draft" = true
           version=${TAG#v}
           dist=.ci/release-dist
-          # Explicit public asset allowlist; receipts remain in workflow artifacts.
           gh release upload "$TAG" \
             "$dist/wanxiang-$version-arm64-v8a.apk" \
             "$dist/wanxiang-$version-x86_64.apk" \
-            "$dist/wanxiang-ime-windows-$version-installer.exe" \
             "$dist/SHA256SUMS.txt" "$dist/release-manifest.json" --clobber
-          gh release edit "$TAG" --title "万象拼音 $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest
+          gh release edit "$TAG" --title "万象拼音 $TAG" --draft=false --latest
+
+  sync-dev:
+    name: 同步正式发行提交到 dev
+    needs: [target, publish]
+    if: success() && inputs.base_sha != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          fetch-depth: 0
+          token: ${{ github.token }}
+          persist-credentials: true
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s shared/tools -p test_sync_release_to_dev.py
+      - name: Synchronize merged release version
+        env:
+          BEFORE_SHA: ${{ inputs.base_sha }}
+          RELEASE_SHA: ${{ needs.target.outputs.sha }}
+        run: bash shared/tools/sync-release-to-dev.sh "$BEFORE_SHA" "$RELEASE_SHA"

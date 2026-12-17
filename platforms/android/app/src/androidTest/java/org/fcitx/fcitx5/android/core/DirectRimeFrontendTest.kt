@@ -537,7 +537,8 @@ engine:
         File(directory, "lua").mkdirs()
         File(directory, "lua/redeploy_probe.lua").writeText("""
 local label = "$label"
-local software = rime_api.get_distribution_code_name() .. " " .. rime_api.get_distribution_version()
+local software = rime_api.get_distribution_name() .. " " .. rime_api.get_distribution_code_name()
+    .. " " .. rime_api.get_distribution_version()
 return function(input, env)
   for candidate in input:iter() do
     local result = ShadowCandidate(candidate, candidate.type, candidate.text, label .. ":" .. software)
@@ -557,8 +558,8 @@ end
                 sendKey('n', KeyState.Virtual.state); sendKey('i', KeyState.Virtual.state)
                 val words = getCandidates(0, 10)
                 assertEquals(listOf("你", "泥", "拟", "逆"), words.map { it.text })
-                assertTrue("Lua must see the new source and the APK's Chinese distribution/version",
-                    words.all { it.comment == "$label:万象拼音 ${BuildConfig.VERSION_NAME}" })
+                assertTrue("Lua must see the new source, distribution name, platform code and APK version",
+                    words.all { it.comment == "$label:万象拼音 wanxiang-ime-android ${BuildConfig.VERSION_NAME}" })
                 assertTrue(selectGlobal(0))
             }
             assertEquals("你", withTimeout(10_000) { commits.receive() })

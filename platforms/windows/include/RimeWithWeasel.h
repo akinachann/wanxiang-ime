@@ -64,6 +64,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual bool ChangePage(bool backward, WeaselSessionId ipc_id, EatLine eat);
   virtual void FocusIn(DWORD param, WeaselSessionId ipc_id);
   virtual void FocusOut(DWORD param, WeaselSessionId ipc_id);
+  void SetEditorContext(WeaselSessionId ipc_id,
+                        const weasel::EditorContext* context) override;
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
   bool StartMaintenance() override;
   bool EndMaintenance() override;

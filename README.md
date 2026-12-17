@@ -6,16 +6,22 @@
 
 ## 平台与版本
 
-| 平台 | 系统要求 | 正式发行架构 | 源码 |
+| 平台 | 系统要求 | 支持架构 | 源码 |
 | --- | --- | --- | --- |
 | Android | Android 9 及以上 | arm64-v8a、x86_64 | [Android](platforms/android/) |
 | Windows | Windows 10 / 11 | x86、x64 | [Windows](platforms/windows/) |
 
-两个平台统一使用 [version.txt](version.txt) 中的发行版本号，独立开发和测试，统一发布正式版。相同的发行版本号不代表两个平台均有功能更新，具体变更以发布说明为准。
+两个平台统一使用 [version.txt](version.txt) 中的发行版本号，独立开发和测试。相同的发行版本号不代表两个平台均有功能更新，具体变更以发布说明为准。
 
-- [正式版下载](https://github.com/amzxyz/wanxiang-ime/releases)
-- [开发测试版](https://github.com/amzxyz/wanxiang-ime/actions)
+方案可以用 `rime_api.get_distribution_code_name()` 区分前端。Android 上报 `wanxiang-ime-android`，Windows 上报 `wanxiang-ime-windows`。旧版分别上报 `wanxiang.pinyin.ime` 和 `wanxiang-ime`。新平台统一使用 `wanxiang-ime-<平台小写名>`，应用包名和用户目录保持独立。
+
+- [正式版下载](https://github.com/akinachann/wanxiang-ime/releases)
+- [开发测试版](https://github.com/akinachann/wanxiang-ime/actions)
 - [万象拼音使用文档](https://amzxyz.github.io/)
+
+本 Fork 的 Android Release 包名为 `wanxiang.pinyin.ime.fork`，可与上游正式版并行安装。
+
+本 Fork 当前正式发行仅提供 Android APK，不构建或发布 Windows 安装包。
 
 ## 万象更新
 

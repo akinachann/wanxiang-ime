@@ -42,6 +42,8 @@ enum WEASEL_IPC_COMMAND {
 #define WM_WEASEL_SERVICE_NOTIFY (WEASEL_IPC_LAST_COMMAND + 200)
 
 namespace weasel {
+struct EditorContext;
+
 // FocusIn's previously unused client capability word carries keyboard state.
 constexpr DWORD CLIENT_CAPS_LOCK_ON = 1;
 
@@ -74,6 +76,8 @@ struct RequestHandler {
                                EatLine eat) {
     return FALSE;
   }
+  virtual void SetEditorContext(DWORD session_id,
+                                const EditorContext* context) {}
   virtual void CommitComposition(DWORD session_id) {}
   virtual void ClearComposition(DWORD session_id) {}
   virtual void SelectCandidateOnCurrentPage(size_t index, DWORD session_id) {}
@@ -136,7 +140,8 @@ class Client {
   // 测试连接
   bool Echo();
   // 请求服务处理按键消息
-  bool ProcessKeyEvent(KeyEvent const& keyEvent);
+  bool ProcessKeyEvent(KeyEvent const& keyEvent,
+                       const EditorContext* context = nullptr);
   // 上屏正在編輯的文字
   bool CommitComposition();
   // 清除正在編輯的文字

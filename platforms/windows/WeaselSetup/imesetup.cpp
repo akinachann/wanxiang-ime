@@ -37,6 +37,9 @@ BOOL copy_file(const std::wstring& src, const std::wstring& dest) {
 BOOL delete_file(const std::wstring& file) {
   BOOL ret = DeleteFile(file.c_str());
   if (!ret) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+      return TRUE;
     for (int i = 0; i < 10; ++i) {
       std::wstring old = file + L".old." + std::to_wstring(i);
       if (MoveFileEx(file.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -312,9 +315,28 @@ int uninstall_ime_file(const std::wstring& ext,
   GetSystemDirectoryW(path, _countof(path));
   std::wstring imePath(path);
   imePath += L"\\wanxiang" + ext;
-  if (func)
-    retval += func(imePath, false, false, false, profile, silent);
-  delete_file(imePath);
+  // Keep each library available until its unregistration actually succeeds.
+  // If a previous attempt already removed the system copy, use the installed
+  // copy of the same architecture to unregister our own TSF/COM identifiers.
+  // This also repairs an externally removed system DLL without ignoring
+  // unrelated errors such as access denied.
+  const std::wstring directory = module_directory();
+  const auto unregister_and_remove = [&](const std::wstring& system_path,
+                                         const wchar_t* installed_name,
+                                         bool native, bool arm32) -> int {
+    std::wstring unregister_path = system_path;
+    if (GetFileAttributesW(system_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      const DWORD error = GetLastError();
+      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+        return 1;
+      if (directory.empty()) return 1;
+      unregister_path = directory + L"\\" + installed_name + ext;
+    }
+    if (func && func(unregister_path, false, native, arm32, profile, silent))
+      return 1;
+    return delete_file(system_path) ? 0 : 1;
+  };
+  retval += unregister_and_remove(imePath, L"wanxiang", false, false);
   if (is_wow64()) {
     PVOID OldValue = NULL;
     if (Wow64DisableWow64FsRedirection(&OldValue) == FALSE) {
@@ -323,15 +345,14 @@ int uninstall_ime_file(const std::wstring& ext,
       return 1;
     }
 
-    if (func)
-      retval += func(imePath, false, true, false, profile, silent);
-    if (is_arm64_machine()) {
+    const bool arm64 = is_arm64_machine();
+    retval += unregister_and_remove(
+        imePath, arm64 ? L"wanxiangARM64X" : L"wanxiangx64", true, false);
+    if (arm64) {
       WCHAR sysarm32[MAX_PATH];
       if (get_wow_arm32_system_dir(sysarm32, _countof(sysarm32)) > 0) {
         std::wstring imePathARM32 = std::wstring(sysarm32) + L"\\wanxiang" + ext;
-        if (func)
-          retval += func(imePathARM32, false, true, true, profile, silent);
-        delete_file(imePathARM32);
+        retval += unregister_and_remove(imePathARM32, L"wanxiangARM", true, true);
       }
 
       std::wstring imePathX64 = imePath;
@@ -343,7 +364,6 @@ int uninstall_ime_file(const std::wstring& ext,
       delete_file(imePathARM64);
     }
 
-    delete_file(imePath);
     if (Wow64RevertWow64FsRedirection(OldValue) == FALSE) {
       MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRRECOVERFSREDIRECT,
                             IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
@@ -562,10 +582,11 @@ int uninstall(bool silent) {
     RegCloseKey(hKey);
   }
 
+  // If per-user language cleanup fails, leave the registered libraries intact
+  // so a retry can still unregister them. Do not partially remove the IME.
   if (update_user_language_profile(profile, true) !=
-      user_language_profile_result::updated) {
-    retval++;
-  }
+      user_language_profile_result::updated)
+    return 1;
 
   // IMM/.ime support removed; only uninstall TSF/.dll
   retval +=

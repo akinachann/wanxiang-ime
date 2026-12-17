@@ -1,6 +1,6 @@
 # 万象拼音 ASR 语音输入 AIDL 接入说明
 
-本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。正式宿主应用 ID 为 `wanxiang.pinyin.ime`，Debug 为 `wanxiang.pinyin.ime.debug`。主程序只查询当前宿主 ID 对应的 Action，不再扫描旧宿主 ID；AIDL 接口包名保持不变。
+本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。Fork Release 宿主应用 ID 为 `wanxiang.pinyin.ime.fork`，Debug 为 `wanxiang.pinyin.ime.debug`。Release 与 Debug 使用各自的 Provider Action；AIDL 接口包名保持不变。
 
 ## 1. 协议文件（必须保持包名）
 
@@ -17,8 +17,10 @@
 
 主程序会按以下 Action 查询可绑定 Service（见 `VoiceInputProviderManager`）：
 
-- `wanxiang.pinyin.ime.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT`
 - `wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.plugin.VOICE_INPUT`（Debug 兼容 Action）
 
 其中后缀来自 `VoiceInputIpc.SERVICE_ACTION_SUFFIX`。
 
@@ -29,8 +31,10 @@
     android:name=".YourVoiceInputService"
     android:exported="true">
     <intent-filter>
-        <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT" />
         <action android:name="wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
     </intent-filter>
 </service>
 ```
@@ -63,6 +67,7 @@
 2. `onSessionEnded()`
 
 `onVolumeLevel(rms)` 为可选 UI 级别提示（0..32767）。
+`message` 应为便于用户理解的英文文本。
 
 ## 6. 参数键（`VoiceInputIpc.ConfigKeys`）
 
@@ -107,3 +112,21 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 无上述声明或无令牌的旧浮窗通道不再用于直接上屏；AIDL 连接失败时报告连接失败，
 用户可以重新开启或更新语音插件。正常的 AIDL 语音插件不需要添加该 metadata。
 
+## 9. 内置兼容“说点啥”
+
+万象还内置 `builtin:asrkb-speech` Provider，将 IME 已采集的 PCM 音频转发到“说点啥”的公开 Binder 服务；录音、编辑器会话绑定、partial composing text 和最终提交仍由万象现有语音管理器处理。当前探测组件为：
+
+- `com.brycewg.asrkb.pro/com.brycewg.asrkb.api.ExternalSpeechService`
+- `com.brycewg.asrkb/com.brycewg.asrkb.api.ExternalSpeechService`
+
+适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在“说点啥”开启外部 AIDL 联动并安装提供上述服务组件的版本；若服务未安装，该 Provider 不会出现在语音输入选项中。当该服务可用时，若原有“首选语音输入”指向“说点啥”自身的键盘服务，万象会将该旧选择迁移为内置 PCM AIDL Provider，避免继续启动外部键盘流程。
+
+云端识别收尾可能超过普通插件的 3 秒等待时间，因此该 Provider 使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
+
+## 10. Fork 上游 Release 同步与发行
+
+Fork 的 `.github/workflows/upstream-release-sync.yml` 每日 02:17 UTC（北京时间 10:17）检查上游最新正式 Release，也可从 Actions 手动运行。发现新版本时，工作流将上游 Release 内容以 squash commit 同步到 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建和验证 Android 正式 APK；校验通过后只发布 Android APK、校验和及发行清单，不构建或发布 Windows 安装包。已有草稿不会被每日任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
+
+自动发行需要在 Fork 仓库 Actions secrets 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`。工作流仅在同步、发布任务中申请 `contents: write`；无需开放 Actions 创建 PR 的权限，也无需启用全仓库的 PR 创建权限。
+
+若当前设备上的 Debug 包由另一把测试密钥签名，可手动运行 Debug 工作流并将 `debug_application_id_suffix` 设为 `parallel`，生成包名为 `wanxiang.pinyin.ime.debug.parallel` 的并行安装包，不会替换原包或其数据。并行包使用独立偏好设置，因此可验证 AIDL 会话，但不能验证旧安装偏好迁移。

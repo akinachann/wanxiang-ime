@@ -382,6 +382,7 @@ object VoiceInputProviderManager {
 
     fun listProviders(context: Context = appContext): List<VoiceInputProviderInfo> {
         JsVoiceProviders.install()
+        AsrkbVoiceInputProvider.install(context)
         val registered = VoiceInputProviderRegistry.all().map {
             VoiceInputProviderInfo(
                 id = it.id,
@@ -437,11 +438,11 @@ object VoiceInputProviderManager {
      */
     fun isProviderId(id: String): Boolean {
         if (id.startsWith(ID_PREFIX)) return true
-        if (VoiceInputProviderRegistry.get(id) != null) return true
         // 进程内插件（JS 宿主）只有 install 之后才出现在注册表里。这里先装再认：
         // 冷启动时语音按钮的可见性判断会先于任何 listProviders 调用执行，
         // 少了这一步，用户选了 JS 引擎却看不到麦克风按钮。
         JsVoiceProviders.install()
+        AsrkbVoiceInputProvider.install()
         return VoiceInputProviderRegistry.get(id) != null
     }
 
@@ -571,6 +572,7 @@ object VoiceInputProviderManager {
     ) {
         logI("start requested id=$id")
         JsVoiceProviders.install()
+        AsrkbVoiceInputProvider.install()
         onStatus(appContext.getString(org.fcitx.fcitx5.android.R.string.voice_status_connecting))
         tlogI("Starting voice input provider: $id")
 
@@ -1406,11 +1408,12 @@ object VoiceInputProviderManager {
             logW("no IME service context: finish watchdog not armed")
             return
         }
-        // 进程内 JS 插件自带更长的收尾预算（flash 模式要把音频 POST 到云端）；IPC 插件仍用 3s。
-        val budget = if (activeProvider is org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider) {
-            org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider.FINISH_WATCHDOG_MS
-        } else {
-            FINISH_WATCHDOG_MS
+        // JS and built-in speech adapters may need longer finalization budgets; other providers use 3s.
+        val budget = when {
+            activeProvider is org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider ->
+                org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider.FINISH_WATCHDOG_MS
+            activeProviderId == AsrkbVoiceInputProvider.ID -> AsrkbVoiceInputProvider.FINISH_WATCHDOG_MS
+            else -> FINISH_WATCHDOG_MS
         }
         finishWatchdogJob?.cancel()
         finishWatchdogJob = service.lifecycleScope.launch {

@@ -109,6 +109,17 @@ preflight = (ROOT / "WeaselSetup/UpgradePreflight.h").read_text(encoding="utf-8-
 assert "WM_CLOSE" in preflight
 assert "WaitForSingleObject" in preflight
 assert "TerminateProcess(" not in preflight
+assert "CanRemoveSchemeTree" in preflight and "FILE_ATTRIBUTE_REPARSE_POINT" in preflight
+# Delete the owned tree before extracting the package directly into data.
+# Old staging directories are cleanup-only, never activation/rollback sources.
+assert "MoveSchemeDirectory" not in installer and "MoveFileExW" not in installer
+assert section.index('StrCpy $0 "$INSTDIR\\data"\n  Call RemoveSchemeDirectory') < section.index('SetOutPath "$INSTDIR\\data"\n')
+assert section.index('SetOutPath "$INSTDIR\\data"\n') < section.index('File /r "data\\*.*"')
+assert section.index('File /r "data\\*.*"') < section.index('FileOpen $1 "$INSTDIR\\wanxiang-deployment.marker"')
+assert 'SetOutPath "$INSTDIR\\data.next"' not in section
+assert 'SetOutPath "$INSTDIR\\data.previous"' not in section
+assert 'WanxiangMaintenanceOperationMutex' in section
+
 assert "wanxiang-ime-windows-" in installer
 assert "Software\\Rime" not in installer
 assert 'RMDir /r "$APPDATA' not in installer  # Read-only destination checks are allowed.

@@ -188,6 +188,7 @@ class DirectRimeBackend(context: Context) : InputEngine {
     private var activeUid = -1
     private var flags = CapabilityFlags.DefaultFlags
     private var appliedNoLearning: Boolean? = null
+    private var appliedEditorContext: InputEditorContext? = null
     private var bindingKeys = 0
     private var bindingSelections = 0
     private var pagingMode = 1
@@ -448,6 +449,7 @@ class DirectRimeBackend(context: Context) : InputEngine {
         flags = target.flags
         val startedAt = SystemClock.elapsedRealtime()
         val noLearning = directBootMode || flags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL
+        appliedEditorContext = null
         // Native binding restores Rime's schema/options and can do synchronous I/O.
         // Keep it and the first status read at interactive priority, including failure paths.
         val details = interactivePriority.run {
@@ -494,6 +496,7 @@ class DirectRimeBackend(context: Context) : InputEngine {
         snapshot?.let { if (started) Native.end(it.generation) }
         snapshot = null
         appliedNoLearning = null
+        appliedEditorContext = null
         forwardedKeys.clear()
         statusHints.clear()
         val batch = publicationState.clearBinding(generation)
@@ -624,6 +627,7 @@ class DirectRimeBackend(context: Context) : InputEngine {
         // Rime can commit on a release too (for example a schema's release binding).
         // Only DOWN produces a key counter, but either half may carry commit metadata.
         val statisticsSource = currentCoroutineContext()[InputStatisticsSource]
+        val editorContext = currentCoroutineContext()[InputEditorContext]
         val diagnosticTask = if (BuildConfig.INPUT_DIAGNOSTICS)
             currentCoroutineContext()[InputDiagnostics.ServiceTask] else null
         if (maintenance) return
@@ -639,7 +643,22 @@ class DirectRimeBackend(context: Context) : InputEngine {
             val collectStatistics = !bypass && shouldCollectStatistics(statisticsSource, previous)
             val wallTime = if (collectStatistics) System.currentTimeMillis() else 0L
             val monotonicTime = if (collectStatistics) SystemClock.elapsedRealtime() else 0L
-            val result = if (bypass) null else interactivePriority.run { Native.key(expected, sym, states.toInt(), up, collectStatistics) }
+            val result = if (bypass) null else interactivePriority.run {
+                if (editorContext != null && editorContext.generation == expected &&
+                    appliedEditorContext !== editorContext) {
+                    val privateEditor = directBootMode ||
+                        flags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL
+                    if (Native.setEditorContext(
+                            expected, editorContext.id,
+                            editorContext.before.takeUnless { privateEditor },
+                            editorContext.after.takeUnless { privateEditor },
+                            editorContext.selection.ordinal,
+                        )) {
+                        appliedEditorContext = editorContext
+                    }
+                }
+                Native.key(expected, sym, states.toInt(), up, collectStatistics)
+            }
             val nativeAt = if (BuildConfig.INPUT_DIAGNOSTICS) SystemClock.elapsedRealtimeNanos() else 0L
             if (result != null) {
                 val statistics = if (collectStatistics) statisticsFromResult(statisticsSource!!, previous!!, result, wallTime, monotonicTime) else null

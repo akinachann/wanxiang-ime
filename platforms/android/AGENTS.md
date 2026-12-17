@@ -4,7 +4,7 @@
 
 ## 项目与入口
 
-架构为 Kotlin → 单一 owner → JNI → librime-evo，仅 debug/release 两种构建类型，无产品 flavor。正式应用 ID 为 `wanxiang.pinyin.ime`，Debug 为 `wanxiang.pinyin.ime.debug`。现有 Java/Kotlin 命名空间、JNI、AIDL、兼容类名与布局字段保留；不得将这些接口标识当作应用 ID 批量替换。不恢复旧 Fcitx 原生后端或后端开关。
+架构为 Kotlin → 单一 owner → JNI → librime-evo，仅 debug/release 两种构建类型，无产品 flavor。Fork Release 应用 ID 为 `wanxiang.pinyin.ime.fork`，Debug 为 `wanxiang.pinyin.ime.debug`，以便与上游 Release 并装。现有 Java/Kotlin 命名空间、JNI、AIDL、兼容类名与布局字段保留；不得将这些接口标识当作应用 ID 批量替换。不恢复旧 Fcitx 原生后端或后端开关。
 
 | 位置 | 内容 |
 | --- | --- |
@@ -67,7 +67,7 @@ python3 tools/check-junit-results.py
 
 按改动选择测试类。Windows 用 `gradlew.bat` 和 Python；无 Bash 时以 `./gradlew.bat prepareRimeSdk` 准备。非空 `BUILD_ABI` 优先于 `-PbuildABI`，均未设则构建全部 ABI。
 
-上述无 SDK 参数的命令用于基础依赖／本地验证；实际 EVO Debug 构建按 `native/README.md` 与 `.github/workflows/android-debug.yml` 生成并传入 `-PlocalRimeSdkDir`。Release CI 在 prepare 阶段读取跨平台共享的 EVO 源码锁，并为每个构建 job 生成同一快照的 `native/evo-release.lock.json`；必须传入与该快照匹配的 `-PreleaseEvoSdkDir`，禁止回退旧内核。保留 `.debug` 后缀。`dev` 推送以及从 `dev` 或 `wanxiang` 手动触发的 Debug 与 Release 共用固定签名。PR 和其他分支的检查构建使用测试签名。根目录 `version.txt` 为唯一产品版本来源，Android Gradle 直接读取，`Versions.kt` 仅维护工具链参数和版本码算法；正式标签及版本码须通过 CI 校验。`inputDiagnostics` 与用户统计独立。
+上述无 SDK 参数的命令用于基础依赖／本地验证；实际 EVO Debug 构建按 `native/README.md` 与 `.github/workflows/android-debug.yml` 生成并传入 `-PlocalRimeSdkDir`。Release CI 在 prepare 阶段读取跨平台共享的 EVO 源码锁，并为每个构建 job 生成同一快照的 `native/evo-release.lock.json`；必须传入与该快照匹配的 `-PreleaseEvoSdkDir`，禁止回退旧内核。Debug 保留 `.debug` 后缀；正式发行由 `.github/workflows/upstream-release-sync.yml` 监测上游 Release 并调用 `.github/workflows/release.yml`，需配置长期 Release 签名 secrets。PR 和其他分支的检查构建使用测试签名。根目录 `version.txt` 为唯一产品版本来源，Android Gradle 直接读取，`Versions.kt` 仅维护工具链参数和版本码算法；正式标签及版本码须通过 CI 校验。`inputDiagnostics` 与用户统计独立。
 
 EVO CI 源码快照文件约束本次正式内置引擎，过渡依赖归档锁仅校验依赖来源。运行时变体沿 `RimeEngineStore`／`DirectRimeEngineOperations` 的授权、来源校验、profile 绑定与进程重启／回退路径处理。
 

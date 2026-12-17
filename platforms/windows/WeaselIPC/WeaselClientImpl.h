@@ -19,7 +19,7 @@ class ClientImpl {
   bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
                             const std::vector<std::string>& values);
   bool Echo();
-  bool ProcessKeyEvent(KeyEvent const& keyEvent);
+  bool ProcessKeyEvent(KeyEvent const& keyEvent, const EditorContext* context);
   bool CommitComposition();
   bool ClearComposition();
   bool SelectCandidateOnCurrentPage(size_t index);

@@ -293,6 +293,15 @@ extern "C" JNIEXPORT jobject JNICALL JNI_METHOD(key)(JNIEnv* env, jobject, jlong
     try { return snapshot(env, instance().key(generation, sym, mask, release, statistics)); }
     catch (const std::exception& e) { error(env, e); return nullptr; }
 }
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(setEditorContext)(JNIEnv* env, jobject, jlong generation,
+                                                                  jlong id, jstring before, jstring after,
+                                                                  jint selection) {
+    try {
+        const auto textBefore = before ? std::make_optional(string(env, before)) : std::nullopt;
+        const auto textAfter = after ? std::make_optional(string(env, after)) : std::nullopt;
+        return instance().setEditorContext(generation, static_cast<uint64_t>(id), textBefore, textAfter, selection);
+    } catch (const std::exception& e) { error(env, e); return false; }
+}
 extern "C" JNIEXPORT jobject JNICALL JNI_METHOD(action)(JNIEnv* env, jobject, jlong generation, jlong revision, jint action, jint index, jstring value, jboolean statistics) {
     try { return snapshot(env, instance().action(generation, revision, action, index, string(env, value), statistics)); }
     catch (const std::exception& e) { error(env, e); return nullptr; }

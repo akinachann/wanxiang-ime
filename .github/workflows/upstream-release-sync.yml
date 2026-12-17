@@ -1,0 +1,181 @@
+name: "上游 Release 同步｜构建并发布 Android"
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional upstream release tag to process (e.g. v0.1.28)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wanxiang-upstream-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: 同步上游正式发行并创建 Fork 草稿
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      should_release: ${{ steps.sync.outputs.should_release }}
+      source_sha: ${{ steps.sync.outputs.source_sha }}
+      release_tag: ${{ steps.sync.outputs.release_tag }}
+      base_sha: ${{ steps.sync.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: wanxiang
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Sync the latest upstream release
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$TAG_INPUT" ]]; then
+            [[ "$TAG_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            upstream_release=$(gh api "repos/amzxyz/wanxiang-ime/releases/tags/$TAG_INPUT")
+          else
+            upstream_release=$(gh api repos/amzxyz/wanxiang-ime/releases/latest)
+          fi
+          tag=$(jq -er '.tag_name' <<< "$upstream_release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(jq -r '.draft' <<< "$upstream_release")" = false
+          test "$(jq -r '.prerelease' <<< "$upstream_release")" = false
+          version=${tag#v}
+
+          latest_fork_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+            python3 -c '
+          import re, sys
+          tags = [line.strip() for line in sys.stdin if line.strip()]
+          pattern = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+          versions = [(tuple(map(int, pattern.fullmatch(tag).groups())), tag)
+                      for tag in tags if pattern.fullmatch(tag)]
+          print(max(versions)[1] if versions else "")
+          ')
+          is_newer=$(python3 - "$tag" "$latest_fork_tag" <<'PY'
+          import re, sys
+          pattern = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+          current = tuple(map(int, pattern.fullmatch(sys.argv[1]).groups()))
+          latest = pattern.fullmatch(sys.argv[2]) if sys.argv[2] else None
+          previous = tuple(map(int, latest.groups())) if latest else None
+          print("true" if previous is None or current > previous else "false")
+          PY
+          )
+          if [[ "$is_newer" != true ]]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream $tag is not newer than the latest published Fork release ${latest_fork_tag:-none}; no build was started." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          existing_is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          if [[ -n "$existing_is_draft" ]]; then
+            if [[ "$existing_is_draft" == true ]]; then
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "Draft $tag already exists. Retry it with the formal release workflow using retry_tag=$tag." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Release $tag already exists and is not a draft."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/amzxyz/wanxiang-ime.git
+          git fetch --no-tags upstream "refs/tags/$tag:refs/upstream-release/$tag"
+          upstream_sha=$(git rev-parse "refs/upstream-release/$tag^{commit}")
+          base_sha=$(git rev-parse HEAD)
+
+          if ! git merge-base --is-ancestor "$upstream_sha" "$base_sha"; then
+            if ! git merge --squash "$upstream_sha"; then
+              conflicts=$(git diff --name-only --diff-filter=U)
+              if [[ -z "$conflicts" ]]; then
+                echo "::error::Upstream $tag could not be merged. No remote changes were made."
+                git status --short
+                exit 1
+              fi
+              while IFS= read -r path; do
+                case "$path" in
+                  .github/workflows/release.yml|README.md|docs/windows/migration.md|.release-please-manifest.json|version.txt) ;;
+                  *)
+                    echo "::error::Unexpected upstream conflict in $path. No remote changes were made."
+                    git status --short
+                    exit 1
+                    ;;
+                esac
+              done <<< "$conflicts"
+              echo "Resolving reviewed Fork/release-owned conflicts while retaining other upstream changes: $conflicts" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            git checkout "$upstream_sha" -- README.md docs/windows/migration.md .release-please-manifest.json version.txt
+          fi
+
+          git checkout "$base_sha" -- .github/workflows/release.yml
+          python3 -m unittest discover -s shared/tools -p test_prepare_fork_release_readme.py
+          python3 shared/tools/prepare_fork_release_readme.py README.md
+          git add .github/workflows/release.yml README.md docs/windows/migration.md .release-please-manifest.json version.txt
+          if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
+            echo "::error::Upstream $tag has unresolved conflicts. No remote changes were made."
+            git status --short
+            exit 1
+          fi
+
+          test "$(tr -d '\r\n' < version.txt)" = "$version"
+          test "$(jq -er '.["."]' .release-please-manifest.json)" = "$version"
+          grep -Fq 'applicationIdSuffix = ".fork"' platforms/android/app/build.gradle.kts
+          grep -Fq 'wanxiang.pinyin.ime.fork' .github/workflows/android-release.yml
+          grep -Fq 'wanxiang.pinyin.ime.fork.plugin' platforms/android/app/src/main/AndroidManifest.xml
+          grep -Fq 'builtin:asrkb-speech' platforms/android/app/src/main/java/org/fcitx/fcitx5/android/input/voice/AsrkbVoiceInputProvider.kt
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(sync): sync upstream $tag release"
+          fi
+          source_sha=$(git rev-parse HEAD)
+          if [[ "$source_sha" != "$base_sha" ]]; then
+            git push origin HEAD:refs/heads/wanxiang
+          fi
+
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            git fetch --no-tags origin "refs/tags/$tag:refs/fork-release/$tag"
+            fork_tag_sha=$(git rev-parse "refs/fork-release/$tag^{commit}")
+            test "$fork_tag_sha" = "$source_sha"
+          else
+            git tag -a "$tag" "$source_sha" -m "Wanxiang IME $tag"
+            git push origin "refs/tags/$tag"
+          fi
+
+          notes_file="$RUNNER_TEMP/upstream-release-notes.md"
+          jq -r '.body // ""' <<< "$upstream_release" > "$notes_file"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$source_sha" \
+            --title "万象拼音 $tag" --draft --notes-file "$notes_file"
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "Synced upstream $tag as $source_sha and created the Fork draft release." >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: 构建并发布 Android Release
+    needs: sync
+    if: needs.sync.outputs.should_release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      source_sha: ${{ needs.sync.outputs.source_sha }}
+      release_tag: ${{ needs.sync.outputs.release_tag }}
+      base_sha: ${{ needs.sync.outputs.base_sha }}
+    secrets: inherit

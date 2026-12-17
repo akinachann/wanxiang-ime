@@ -15,6 +15,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -387,6 +389,50 @@ class TextKeyboardLabelsTest {
         }
     }
 
+    @Test fun builtinCompactAlphabetKeysSendUppercaseOnce() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = context.assets.open("bundled/default_keyboard_layout.json").bufferedReader().use {
+            Json.parseToJsonElement(it.readText()).jsonObject["default"]!!.jsonObject
+        }
+        for (id in listOf("wanxiang_14key", "wanxiang_17key", "wanxiang_zrm_18keys")) {
+            val rows = root[id]!!.jsonObject["default"]!!.jsonArray
+            val keyDef = rows.flatMap { it.jsonArray }.first {
+                it.jsonObject["type"]?.jsonPrimitive?.content == "AlphabetKey" &&
+                    it.jsonObject["sharedLetters"] != null
+            }.jsonObject
+            val expected = keyDef["main"]!!.jsonPrimitive.content
+            val preview = JsonObject(mapOf("default" to JsonArray(listOf(JsonArray(listOf(keyDef))))))
+            keyboard(preview) { keyboard ->
+                val sent = mutableListOf<Pair<String, Boolean>>()
+                keyboard.keyActionListener = KeyActionListener { action, _ ->
+                    (action as? KeyAction.FcitxKeyAction)?.let { sent.add(it.act to it.states.shift) }
+                }
+                val key = keyboard.allViews.filterIsInstance<AltTextKeyView>().first()
+                keyboard.caps()
+                key.performClick()
+                key.performClick()
+                assertEquals(id, listOf(expected.uppercase() to true, expected.lowercase() to false), sent)
+            }
+        }
+    }
+
+    @Test fun sharedLetterTapUsesShiftOnlyForFirstLetterAndKeepsLock() = keyboard(sharedLayout) { keyboard ->
+        val key = keyboard.allViews.filterIsInstance<AltTextKeyView>().first()
+        val sent = mutableListOf<Pair<String, Boolean>>()
+        keyboard.keyActionListener = KeyActionListener { action, _ ->
+            (action as? KeyAction.FcitxKeyAction)?.let { sent.add(it.act to it.states.shift) }
+        }
+        keyboard.caps()
+        key.performClick()
+        key.performClick()
+        ReflectionHelpers.callInstanceMethod<Unit>(keyboard, "onAction",
+            ClassParameter.from(KeyAction::class.java, KeyAction.CapsAction(true)),
+            ClassParameter.from(KeyActionListener.Source::class.java, KeyActionListener.Source.Keyboard))
+        key.performClick()
+        key.performClick()
+        assertEquals(listOf("Q" to true, "q" to false, "Q" to true, "Q" to true), sent)
+    }
+
     @Test fun sharedLetterFlicksSendOneKeyAndKeepTapAndVerticalSwipe() = keyboard(sharedLayout) { keyboard ->
         val key = keyboard.allViews.filterIsInstance<AltTextKeyView>().first()
         val density = key.resources.displayMetrics.density
@@ -438,6 +484,11 @@ class TextKeyboardLabelsTest {
             stroke(24f, 4f, cancelled = true)
             stroke(0f, 0f, sendMove = false) { keyboard.onCompositionStateChanged(true) }
             assertEquals(listOf("q", "w", "q", "!", "x"), sent)
+            keyboard.onCompositionStateChanged(false)
+            keyboard.caps()
+            stroke(24f, 4f, sendMove = false)
+            stroke(24f, 4f, sendMove = false)
+            assertEquals(listOf("q", "w", "q", "!", "x", "W", "w"), sent)
         } finally {
             swipe.setValue(previous)
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED

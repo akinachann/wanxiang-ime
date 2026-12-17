@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "WeaselClientImpl.h"
+#include <EditorContextWire.h>
 #include <RuntimeSettingsWire.h>
 #include <StringAlgorithm.hpp>
 
@@ -56,7 +57,8 @@ void ClientImpl::ShutdownServer() {
   _SendMessage(WEASEL_IPC_SHUTDOWN_SERVER, 0, 0);
 }
 
-bool ClientImpl::ProcessKeyEvent(KeyEvent const& keyEvent) {
+bool ClientImpl::ProcessKeyEvent(KeyEvent const& keyEvent,
+                                 const EditorContext* context) {
   if (!_Active())
     return false;
 
@@ -67,6 +69,8 @@ bool ClientImpl::ProcessKeyEvent(KeyEvent const& keyEvent) {
     if (::GetKeyState(VK_CAPITAL) & 1)
       event.mask |= ibus::LOCK_MASK;
   }
+  if (context)
+    channel << EncodeEditorContext(*context);
   LRESULT ret =
       _SendMessage(WEASEL_IPC_PROCESS_KEY_EVENT, event, session_id);
   return ret != 0;
@@ -252,8 +256,9 @@ void Client::ShutdownServer() {
   m_pImpl->ShutdownServer();
 }
 
-bool Client::ProcessKeyEvent(KeyEvent const& keyEvent) {
-  return m_pImpl->ProcessKeyEvent(keyEvent);
+bool Client::ProcessKeyEvent(KeyEvent const& keyEvent,
+                             const EditorContext* context) {
+  return m_pImpl->ProcessKeyEvent(keyEvent, context);
 }
 
 bool Client::CommitComposition() {
