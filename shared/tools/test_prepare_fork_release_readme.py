@@ -6,6 +6,7 @@ from prepare_fork_release_readme import (
     FORK_PLATFORM_HEADER,
     FORK_RELEASE_NOTE,
     FORK_RELEASES,
+    LEGACY_PACKAGE_NOTE,
     PACKAGE_NOTE,
     UPSTREAM_PLATFORM_HEADER,
     UPSTREAM_RELEASE_NOTE,
@@ -38,6 +39,12 @@ class PrepareForkReadmeTest(unittest.TestCase):
     def test_is_idempotent(self):
         result = prepare(UPSTREAM_README)
         self.assertEqual(prepare(result), result)
+        self.assertIn("wanxiang.pinyin.ime.aidl", result)
+
+    def test_migrates_legacy_package_note(self):
+        result = prepare(UPSTREAM_README + LEGACY_PACKAGE_NOTE + "\n")
+        self.assertIn(PACKAGE_NOTE, result)
+        self.assertNotIn(LEGACY_PACKAGE_NOTE, result)
 
     def test_rejects_unrecognized_upstream_readme(self):
         with self.assertRaises(ValueError):

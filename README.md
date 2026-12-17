@@ -19,7 +19,7 @@
 - [开发测试版](https://github.com/akinachann/wanxiang-ime/actions)
 - [万象拼音使用文档](https://amzxyz.github.io/)
 
-本 Fork 的 Android Release 包名为 `wanxiang.pinyin.ime.fork`，可与上游正式版并行安装。
+本 Fork 的 Android Release 包名为 `wanxiang.pinyin.ime.aidl`，可与上游正式版并行安装。
 
 本 Fork 当前正式发行仅提供 Android APK，不构建或发布 Windows 安装包。
 

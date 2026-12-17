@@ -42,13 +42,13 @@
             <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
         </intent>
         <intent>
-            <action android:name="wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT" />
+            <action android:name="wanxiang.pinyin.ime.aidl.plugin.VOICE_INPUT" />
         </intent>
         <intent>
             <action android:name="wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT" />
         </intent>
         <intent>
-            <action android:name="wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT" />
+            <action android:name="wanxiang.pinyin.ime.aidl.debug.plugin.VOICE_INPUT" />
         </intent>
         <intent>
             <action android:name="android.view.InputMethod" />
