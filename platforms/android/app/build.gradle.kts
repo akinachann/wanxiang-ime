@@ -47,7 +47,7 @@ android {
 
     buildTypes {
         release {
-            applicationIdSuffix = ".fork"
+            applicationIdSuffix = ".aidl"
             resValue("mipmap", "app_icon", "@mipmap/ic_launcher")
             resValue("mipmap", "app_icon_round", "@mipmap/ic_launcher_round")
             resValue("string", "app_name", "万象拼音")

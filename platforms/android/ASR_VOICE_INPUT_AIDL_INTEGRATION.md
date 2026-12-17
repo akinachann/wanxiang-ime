@@ -1,6 +1,6 @@
 # 万象拼音 ASR 语音输入 AIDL 接入说明
 
-本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。Fork Release 宿主应用 ID 为 `wanxiang.pinyin.ime.fork`，Debug 为 `wanxiang.pinyin.ime.debug`。Release 与 Debug 使用各自的 Provider Action；AIDL 接口包名保持不变。
+本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。Fork Release 宿主应用 ID 为 `wanxiang.pinyin.ime.aidl`，Debug 为 `wanxiang.pinyin.ime.debug`。Release 与 Debug 使用各自的 Provider Action；AIDL 接口包名保持不变。
 
 ## 1. 协议文件（必须保持包名）
 
@@ -17,8 +17,8 @@
 
 主程序会按以下 Action 查询可绑定 Service（见 `VoiceInputProviderManager`）：
 
-- `wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT`
-- `wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.aidl.plugin.VOICE_INPUT`
+- `wanxiang.pinyin.ime.aidl.debug.plugin.VOICE_INPUT`
 - `wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT`
 - `wanxiang.pinyin.ime.plugin.VOICE_INPUT`（Debug 兼容 Action）
 
@@ -31,8 +31,8 @@
     android:name=".YourVoiceInputService"
     android:exported="true">
     <intent-filter>
-        <action android:name="wanxiang.pinyin.ime.fork.plugin.VOICE_INPUT" />
-        <action android:name="wanxiang.pinyin.ime.fork.debug.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.aidl.plugin.VOICE_INPUT" />
+        <action android:name="wanxiang.pinyin.ime.aidl.debug.plugin.VOICE_INPUT" />
         <action android:name="wanxiang.pinyin.ime.debug.plugin.VOICE_INPUT" />
         <action android:name="wanxiang.pinyin.ime.plugin.VOICE_INPUT" />
     </intent-filter>
