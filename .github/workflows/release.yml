@@ -200,7 +200,7 @@ jobs:
               "version": version,
               "source_commit": source_commit,
               "platform": "android",
-              "application_id": "wanxiang.pinyin.ime.fork",
+              "application_id": "wanxiang.pinyin.ime.aidl",
               "evo": json.loads((source / "evo-release.lock.json").read_text(encoding="utf-8")),
               "scheme": json.loads((source / "wanxiang-scheme-manifest.json").read_text(encoding="utf-8")),
               "packages": packages,
