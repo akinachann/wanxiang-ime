@@ -24,6 +24,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   if (ok) {
     compositionEnded = false;
     if (!commit.empty()) {
+      _InvalidateEditorContext(false);
       // For auto-selecting, commit and preedit can both exist.
       // Commit the old TSF composition. If Rime immediately has a new
       // preedit (top-word input), _EndComposition() drops the local pointer

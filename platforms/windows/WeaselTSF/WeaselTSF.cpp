@@ -198,6 +198,7 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   return S_OK;
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
+  _InvalidateEditorContext(true);
   _AbortComposition();
   return S_OK;
 }
@@ -239,6 +240,7 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
 }
 
 void WeaselTSF::_Reconnect() {
+  _InvalidateEditorContext(true);
   m_client.Disconnect();
   if (!m_client.Connect(NULL)) return;
   m_client.StartSession();

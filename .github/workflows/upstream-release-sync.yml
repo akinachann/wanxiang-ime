@@ -2,7 +2,7 @@ name: "上游 Release 同步｜构建并发布 Android"
 
 on:
   schedule:
-    - cron: '17 2 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -109,7 +109,7 @@ jobs:
               fi
               while IFS= read -r path; do
                 case "$path" in
-                  .github/workflows/release.yml|README.md) ;;
+                  .github/workflows/release.yml|README.md|docs/windows/migration.md|.release-please-manifest.json|version.txt) ;;
                   *)
                     echo "::error::Unexpected upstream conflict in $path. No remote changes were made."
                     git status --short
@@ -117,15 +117,15 @@ jobs:
                     ;;
                 esac
               done <<< "$conflicts"
-              echo "Resolving expected Fork-owned files while retaining other upstream changes: $conflicts" >> "$GITHUB_STEP_SUMMARY"
+              echo "Resolving reviewed Fork/release-owned conflicts while retaining other upstream changes: $conflicts" >> "$GITHUB_STEP_SUMMARY"
             fi
-            git checkout "$upstream_sha" -- README.md
+            git checkout "$upstream_sha" -- README.md docs/windows/migration.md .release-please-manifest.json version.txt
           fi
 
           git checkout "$base_sha" -- .github/workflows/release.yml
           python3 -m unittest discover -s shared/tools -p test_prepare_fork_release_readme.py
           python3 shared/tools/prepare_fork_release_readme.py README.md
-          git add .github/workflows/release.yml README.md
+          git add .github/workflows/release.yml README.md docs/windows/migration.md .release-please-manifest.json version.txt
           if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
             echo "::error::Upstream $tag has unresolved conflicts. No remote changes were made."
             git status --short

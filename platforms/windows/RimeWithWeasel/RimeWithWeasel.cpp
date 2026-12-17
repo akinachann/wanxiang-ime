@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include <EditorContextWire.h>
 #include <InputModeIcon.h>
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
@@ -398,6 +399,48 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
   m_ui->style() = get_session_status(m_active_session).style;
 }
 
+void RimeWithWeaselHandler::SetEditorContext(WeaselSessionId ipc_id,
+                                             const EditorContext* context) {
+#ifdef RIME_EVO_EDITOR_CONTEXT
+  if (m_disabled || !RIME_API_AVAILABLE(rime_api, set_editor_context))
+    return;
+  const auto session = m_session_status_map.find(ipc_id);
+  if (session == m_session_status_map.end() || !session->second.session_id)
+    return;
+  if (!context) {
+    rime_api->set_editor_context(session->second.session_id, nullptr);
+    return;
+  }
+  const auto to_utf8 = [](const std::optional<std::wstring>& text)
+      -> std::optional<std::string> {
+    if (!text)
+      return std::nullopt;
+    if (text->empty())
+      return std::string();
+    char buffer[RIME_EDITOR_CONTEXT_MAX_BYTES];
+    const int length = WideCharToMultiByte(
+        CP_UTF8, 0, text->data(), static_cast<int>(text->size()), buffer,
+        static_cast<int>(sizeof(buffer)), nullptr, nullptr);
+    if (!length)
+      return std::nullopt;
+    return std::string(buffer, length);
+  };
+  const auto before = to_utf8(context->before);
+  const auto after = to_utf8(context->after);
+  RIME_STRUCT(RimeEditorContext, editor);
+  editor.id = context->id;
+  if (before)
+    editor.text_before = {before->data(), before->size()};
+  if (after)
+    editor.text_after = {after->data(), after->size()};
+  editor.selection = static_cast<RimeEditorSelection>(context->selection);
+  rime_api->set_editor_context(session->second.session_id, &editor);
+#else
+  (void)ipc_id;
+  (void)context;
+#endif
+}
+
 BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
                                             WeaselSessionId ipc_id,
                                             EatLine eat) {
@@ -505,6 +548,7 @@ void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
+  SetEditorContext(ipc_id, nullptr);
   if (!m_disabled && RIME_API_AVAILABLE(rime_api, cleanup_stale_sessions))
     rime_api->cleanup_stale_sessions();
 }

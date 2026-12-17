@@ -158,6 +158,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\TestRuntimeSettingsWire.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test editor context IPC
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /Iinclude test/TestEditorContextWire.cpp /Fo"$env:RUNNER_TEMP\TestEditorContextWire.obj" /Fe"$env:RUNNER_TEMP\TestEditorContextWire.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\TestEditorContextWire.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test native deployment recovery
         run: |
           cl.exe /nologo /std:c++17 /EHsc /Iinclude test/TestWanxiangDeployment.cpp /Fo"$env:RUNNER_TEMP\TestWanxiangDeployment.obj" /Fe"$env:RUNNER_TEMP\TestWanxiangDeployment.exe"

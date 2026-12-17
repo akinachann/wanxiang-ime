@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Globals.h"
+#include <EditorContextWire.h>
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
 
@@ -174,7 +175,13 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   BOOL _InitKeyEventSink();
   void _UninitKeyEventSink();
-  void _ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten);
+  void _ProcessKeyEvent(ITfContext* context,
+                        WPARAM wParam,
+                        LPARAM lParam,
+                        BOOL* pfEaten);
+  std::optional<weasel::EditorContext> _CaptureEditorContext(
+      ITfContext* context);
+  void _InvalidateEditorContext(bool discontinuity);
 
   BOOL _InitPreservedKey();
   void _UninitPreservedKey();
@@ -205,6 +212,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   DWORD _dwThreadMgrEventSinkCookie;
 
   com_ptr<ITfContext> _pTextEditSinkContext;
+  com_ptr<ITfContext> _editorContextSource;
+  uint64_t _editorContextId = 0;
+  bool _editorContextDirty = true;
   DWORD _dwTextEditSinkCookie, _dwTextLayoutSinkCookie;
   BYTE _lpbKeyState[256];
   BOOL _fTestKeyDownPending, _fTestKeyUpPending;

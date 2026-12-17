@@ -18,6 +18,8 @@
 
 Windows CI 在每次运行时从 [EVO 主分支最新已发布的夜版](https://github.com/amzxyz/librime-evo/releases/tag/latest) 解析并下载 x86/x64 SDK，验证归档 SHA-256、内核与实际插件来源，不再提交固定 SDK 版本。正式发行两端共用同一次解析的构建快照。方案和 Android 一样解析 EVO 专用分支，并复用白名单与文件哈希校验。旧 librime 和 plum 子模块已移除；不再支持传统 OpenCC / 旧预设安装路径。上游原始 `output/data/weasel.yaml` 不再随源码维护，构建时导入万象专用方案中的 `weasel.yaml` 与其他资源。
 
+TSF 在编辑焦点、光标或正文改变后刷新插入位置的文本片段。新快照随下一次按键发送，服务端在处理该按键前交给支持 `RIME_EVO_EDITOR_CONTEXT` 的内核。发布时使用提供该接口的 SDK 锁定版本，旧 SDK 仍可正常输入。
+
 MSBuild + NSIS 是当前构建方式。CI 与本地构建从根目录 version.txt 读取产品版本；生成双架构安装器和 SHA-256 清单，上传 Actions artifacts。先验证 GUI 产品标识、安装、部署、重复安装和卸载；不要在未验证的机器上覆盖正式输入法。实际输入、候选、学习、同步及 ARM64 仍需独立验收。统一正式 Release 复用相同构建流程，须等待 Android 与 Windows 全部通过。DLM 模型不随首次安装器分发。首次安装后从开始菜单启动万象服务，或重新登录；避免安装器以管理员权限启动常驻输入服务。
 
 开发机使用 Visual Studio 2022 C++、Boost 1.84.0、Python 3.12、7-Zip、NSIS。参考根目录 .github/workflows/windows-build.yml 的资源准备步骤；在 `platforms/windows` 下运行 `build.bat installer`。需先准备锁定 SDK、方案和许可文件，并设置 WANXIANG_EVO_SDK=1。旧 Xmake 与传统安装脚本不再是产品构建入口。

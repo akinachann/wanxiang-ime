@@ -49,6 +49,7 @@ import androidx.autofill.inline.common.TextViewStyle
 import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import androidx.core.view.updateLayoutParams
+import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import androidx.lifecycle.lifecycleScope
@@ -57,6 +58,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
@@ -72,6 +74,7 @@ import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.FormattedText
+import org.fcitx.fcitx5.android.core.InputEditorContext
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.InputStatisticsSource
 import org.fcitx.fcitx5.android.core.Key
@@ -354,6 +357,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var capabilityFlags = CapabilityFlags.DefaultFlags
 
     private val selection = CursorTracker()
+    private val editorContextReader = Dispatchers.IO.limitedParallelism(1)
+    private var editorContextRead: Job? = null
+    private var editorContextId = 0L
+    private var editorContext: InputEditorContext? = null
 
     /**
      * 万象退格保护的 Android 应用层实现（持按住序列，直到手指抬起）。
@@ -407,6 +414,89 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
+    }
+
+    private fun invalidateEditorContext(discontinuity: Boolean = true) {
+        if (discontinuity) editorContextId++
+        editorContextRead?.cancel()
+        editorContextRead = null
+        editorContext = null
+    }
+
+    // Read a settled caret before the next key starts composing. A key arriving
+    // earlier can still capture immediately, without waiting for a frame or IPC.
+    private fun prefetchEditorContext() {
+        if (editorContext != null || editorContextRead?.isActive == true || !editorSession.isActive ||
+            composing.isNotEmpty() || currentInputEditorInfo?.isTypeNull() != false) return
+        val generation = FcitxDaemon.currentInputSession
+        val id = editorContextId
+        editorContextRead = lifecycleScope.launch {
+            awaitFrame()
+            if (editorContext == null && id == editorContextId && generation == FcitxDaemon.currentInputSession &&
+                composing.isEmpty()) {
+                captureEditorContext(generation)
+            }
+        }
+    }
+
+    private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
+        editorContext?.takeIf { it.generation == generation }?.let { return it }
+        val privateEditor = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
+            org.fcitx.fcitx5.android.FcitxApplication.getInstance().isDirectBootMode ||
+            jsAppInputConnection != null
+        val (start, end) = selection.latest
+        val kind = when {
+            privateEditor || start < 0 || end < 0 -> InputEditorContext.Selection.Unknown
+            start == end -> InputEditorContext.Selection.Caret
+            else -> InputEditorContext.Selection.Range
+        }
+        val connection = currentInputConnection.takeUnless { privateEditor || composing.isNotEmpty() }
+        val window = 32 // UTF-16 code units per side, well within the core's UTF-8 limit.
+        fun beforeText(text: CharSequence?) =
+            text?.takeLast(window)?.toString()?.takeUnless { start > 0 && it.isEmpty() }
+        val before = when {
+            connection == null -> null
+            start == 0 -> ""
+            initial != null -> beforeText(EditorInfoCompat.getInitialTextBeforeCursor(initial, window, 0))
+            else -> null
+        }
+        val after = initial?.takeIf { connection != null }?.let {
+            EditorInfoCompat.getInitialTextAfterCursor(it, window, 0)?.take(window)?.toString()
+        }
+        val captured = InputEditorContext(generation, editorContextId, before, after, kind)
+        editorContext = captured
+        if (connection != null && (before == null || after == null)) {
+            // Some editors block on surrounding-text IPC. The next key can use
+            // the known boundary or an unknown snapshot while the read runs.
+            editorContextRead = lifecycleScope.launch {
+                val text = withContext(editorContextReader) {
+                    try {
+                        val surroundings = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            kind == InputEditorContext.Selection.Caret) {
+                            connection.getSurroundingText(window, window, 0)
+                        } else null
+                        if (surroundings != null) {
+                            val content = surroundings.text
+                            val left = minOf(surroundings.selectionStart, surroundings.selectionEnd)
+                            val right = maxOf(surroundings.selectionStart, surroundings.selectionEnd)
+                            beforeText(content.subSequence(0, left)) to
+                                content.subSequence(right, content.length).take(window).toString()
+                        } else {
+                            (before ?: beforeText(connection.getTextBeforeCursor(window, 0))) to
+                                (after ?: connection.getTextAfterCursor(window, 0)?.take(window)?.toString())
+                        }
+                    } catch (_: RuntimeException) {
+                        null
+                    }
+                }
+                if (text != null && editorContext === captured && generation == FcitxDaemon.currentInputSession &&
+                    composing.isEmpty() && selection.latest.rangeEquals(start, end)) {
+                    editorContext = InputEditorContext(generation, captured.id, before ?: text.first,
+                        after ?: text.second, kind)
+                }
+            }
+        }
+        return captured
     }
 
     private fun updateStatusIcon(entry: InputMethodEntry = fcitx.runImmediately { inputMethodEntryCached }) {
@@ -636,12 +726,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         bindOnKeyDemand()
         val ticket = FcitxDaemon.captureInputKey() ?: return Job().apply { complete() }
         val statisticsSource = captureStatisticsSource(ticket.generation)
+        val editorSource = if (category == "key") captureEditorContext(ticket.generation) else null
+        val inputSources = (statisticsSource ?: EmptyCoroutineContext) + (editorSource ?: EmptyCoroutineContext)
         return postFcitxJob(category, fcitx.interactiveDispatcher) {
             if (FcitxDaemon.canDeliverInputKey(ticket)) {
-                if (statisticsSource == null) block()
+                if (inputSources == EmptyCoroutineContext) block()
                 else {
                     val api = this
-                    withContext(statisticsSource) { block(api) }
+                    withContext(inputSources) { block(api) }
                 }
             }
         }.also { job -> job.invokeOnCompletion { FcitxDaemon.releaseInputKey(ticket) } }
@@ -972,11 +1064,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 backspaceBoundaryGuard.onCommit()
                 val mainEditor = jsAppInputConnection == null
                 val requestResult = androidx.tracing.trace("rime.direct.commit") {
-                    dispatchCommitText(event.data.text, event.data.cursor)
+                    dispatchCommitText(event.data.text, event.data.cursor, fromRime = true)
                 }
                 recordStatisticsCommit(event, mainEditor && requestResult == CommitRequestResult.REQUEST_ACCEPTED)
-                if (requestResult == CommitRequestResult.NO_CONNECTION || requestResult == CommitRequestResult.REQUEST_REJECTED)
+                if (requestResult == CommitRequestResult.NO_CONNECTION || requestResult == CommitRequestResult.REQUEST_REJECTED) {
+                    invalidateEditorContext()
                     Logx.w(LogTag.RimeInputQueue, "commit_request_failed generation=${event.inputSession} result=$requestResult")
+                }
                 if (startedAt != 0L) Logx.i(LogTag.RimeInputTiming,
                     "commit generation=${event.inputSession} ordinal=$ordinal event_wait_us=${if (event.commitProducedNanos > 0) (startedAt - event.commitProducedNanos) / 1000 else -1} service_commit_us=${(SystemClock.elapsedRealtimeNanos() - startedAt) / 1000} request_result=$requestResult")
             }
@@ -1084,6 +1178,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun handleDeleteSurrounding(before: Int, after: Int) {
         val ic = currentInputConnection ?: return
+        invalidateEditorContext()
         if (jsAppInputConnection == null && before > 0) {
             selection.predictOffset(-before)
         }
@@ -1145,6 +1240,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun handleBackspaceDirectly() {
         if (jsAppInputConnection != null) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL); return }
         val ic = currentInputConnection ?: return
+        invalidateEditorContext()
         val editorInfo = currentInputEditorInfo
         val isTypeNull = editorInfo.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         val lastSelection = selection.latest
@@ -1201,6 +1297,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun handleArrowKey(keyCode: Int) {
         if (jsAppInputConnection != null) { sendDownUpKeyEvents(keyCode); return }
+        invalidateEditorContext()
         val ic = currentInputConnection ?: run {
             sendDownUpKeyEvents(keyCode)
             return
@@ -1262,11 +1359,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     // connection: the old editor might already have sent the same text.
     private enum class CommitRequestResult { NO_CONNECTION, REQUEST_ACCEPTED, REQUEST_REJECTED }
 
-    private fun dispatchCommitText(text: String, cursor: Int): CommitRequestResult {
+    private fun dispatchCommitText(text: String, cursor: Int, fromRime: Boolean = false): CommitRequestResult {
         jsAppInputConnection?.let {
             return if (it.commitText(text, 1)) CommitRequestResult.REQUEST_ACCEPTED else CommitRequestResult.REQUEST_REJECTED
         }
         val ic = currentInputConnection ?: return CommitRequestResult.NO_CONNECTION
+        invalidateEditorContext(discontinuity = !fromRime)
         var accepted = false
         // when composing text equals commit content, finish composing text as-is
         if (composing.isNotEmpty() && composingText.toString() == text) {
@@ -1428,6 +1526,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
         val lastSelection = selection.latest
         if (lastSelection.isEmpty()) return
+        invalidateEditorContext()
         selection.predict(lastSelection.start)
         currentInputConnection?.commitText("", 1)
     }
@@ -1463,6 +1562,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             val start = max(lastSelection.start + offsetStart, 0)
             val end = max(lastSelection.end + offsetEnd, 0)
             if (start > end) return
+            invalidateEditorContext()
             selection.predict(start, end)
             it.setSelection(start, end)
         }
@@ -1475,6 +1575,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
         val lastSelection = selection.latest
         if (lastSelection.isEmpty()) return
+        invalidateEditorContext()
         val end = lastSelection.end
         selection.predict(end)
         currentInputConnection?.setSelection(end, end)
@@ -2130,6 +2231,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun stopClipboardSearch() { ClipboardSearchController.stop() }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        invalidateEditorContext()
         statisticsStore?.endSession()
         jsAppDismiss?.invoke()
         anchorPosition.fill(0f)
@@ -2149,6 +2251,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             resetComposingState()
             val flags = CapabilityFlags.fromEditorInfo(attribute)
             capabilityFlags = flags
+            captureEditorContext(engineGeneration, attribute)
             inputDeviceManager.notifyOnStartInput(attribute)
             Timber.d("onStartInput: initialSel=${selection.current}, restarting=$restarting")
             val isNullType = attribute.isTypeNull()
@@ -2177,6 +2280,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         try {
             val inputSessionGeneration = this.inputSessionGeneration
             Timber.d("onStartInputView: restarting=$restarting")
+            // A hidden keyboard may return without a new onStartInput.
+            prefetchEditorContext()
             MainService.startSyncService(this, "ime-start-input-view", imeSyncActive = true)
             ensurePreferredVoiceInputProviderAvailable()
             postFcitxSessionJob(inputSessionGeneration) {
@@ -2248,6 +2353,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             candidatesEnd,
             cursorUpdateIndex
         )
+        if (newSelStart >= 0 && newSelStart == newSelEnd && candidatesStart < 0 &&
+            selection.latest.rangeEquals(newSelStart, newSelEnd)) {
+            prefetchEditorContext()
+        }
         inputView?.updateSelection(newSelStart, newSelEnd)
     }
 
@@ -2340,6 +2449,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else {
             // cursor update can't match any prediction: it's treated as a user input
             selection.resetTo(newSelStart, newSelEnd)
+            if (newSelStart != newSelEnd || composing.isEmpty() || !composing.contains(newSelStart)) {
+                invalidateEditorContext()
+            }
         }
         // skip selection range update, we only care about selection cursor (zero width) here
         if (newSelStart != newSelEnd) return
@@ -2523,6 +2635,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        invalidateEditorContext()
         statisticsStore?.endSession()
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         macroInput.cancelAll()
@@ -2548,6 +2661,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
+        invalidateEditorContext()
         jsAppDismiss?.invoke()
         editorSession.end()
         endEditorWork()
@@ -2563,6 +2677,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onUnbindInput() {
+        invalidateEditorContext()
         jsAppDismiss?.invoke()
         editorSession.end()
         endEditorWork()
@@ -2606,7 +2721,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     internal var jsAppInputConnection: android.view.inputmethod.InputConnection? = null
         set(value) {
-            if (field !== value) statisticsStore?.endSession()
+            if (field !== value) {
+                statisticsStore?.endSession()
+                invalidateEditorContext()
+            }
             field = value
         }
     internal var jsAppDismiss: (() -> Unit)? = null

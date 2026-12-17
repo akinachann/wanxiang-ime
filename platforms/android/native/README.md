@@ -12,4 +12,6 @@ Debug CI 在每次运行开始时解析 librime-evo、librime-evo-lua、librime-
 
 使用内置日志的 EVO SDK 在清单中标记 `logging_backend: builtin`，构建、校验和链接均按这一配置处理。旧 SDK 沿用 `libspdlog.a`。
 
+提供 `RIME_EVO_EDITOR_CONTEXT` 的 SDK 可接收编辑位置两侧的短文本和选区状态。输入服务在光标移动或重新显示键盘时预读插入位置，同一帧内连续移动只取最后的位置。按键先到时直接沿用按键采集流程，不等待预读。引擎 owner 在处理按键前应用最新快照。读取慢的编辑器先使用已知位置或未知状态，常规组字复用已取得的快照。密码及禁止个性化学习的输入框只传未知状态。旧 SDK 使用内核原有的上屏历史判断英文空格。
+
 内置正式方案仅来自 `amzxyz/rime-wanxiang` 的 `rime-wanxiang-for-librime-evo` 分支。无共享预设子模块，不分发旧 OpenCC 数据。`native/empty-workspace/default.yaml` 仅提供空 `schema_list`，用于 Direct Boot 和主动创建的空工作目录，不是另一套方案。用户仍可导入自己的方案或授权兼容的引擎 APK。

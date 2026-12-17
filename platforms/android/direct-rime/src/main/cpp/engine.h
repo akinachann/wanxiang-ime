@@ -55,6 +55,8 @@ public:
     Snapshot begin(int64_t generation, const std::string& program, bool noLearning = false);
     Snapshot end(int64_t generation);
     Snapshot key(int64_t generation, int sym, int mask, bool release, bool statistics = false);
+    bool setEditorContext(int64_t generation, uint64_t id, const std::optional<std::string>& before,
+                          const std::optional<std::string>& after, int selection);
     // Candidate/tab indices belong to a particular snapshot, never a later composition.
     Snapshot action(int64_t generation, int64_t revision, int action, int index,
                     const std::string& value, bool statistics = false);

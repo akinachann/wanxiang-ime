@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "WeaselServerImpl.h"
+#include <EditorContextWire.h>
 #include <RuntimeSettingsWire.h>
 #include <mutex>
 #include <chrono>
@@ -340,6 +341,16 @@ DWORD ServerImpl::OnKeyEvent(WEASEL_IPC_COMMAND uMsg,
   if (!m_pRequestHandler /* || !m_pSharedMemory*/)
     return 0;
 
+  const size_t bytes = channel->ReceivedBodyBytes();
+  if (bytes) {
+    const auto context =
+        bytes % sizeof(wchar_t) == 0
+            ? DecodeEditorContext(std::wstring_view(
+                  reinterpret_cast<const wchar_t*>(channel->ReceivedBody()),
+                  bytes / sizeof(wchar_t)))
+            : std::nullopt;
+    m_pRequestHandler->SetEditorContext(lParam, context ? &*context : nullptr);
+  }
   auto eat = [this](std::wstring& msg) -> bool {
     *channel << msg;
     return true;

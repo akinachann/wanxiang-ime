@@ -129,6 +129,7 @@ internal object Native {
     external fun operationTiming(): LongArray
     external fun end(generation: Long): Snapshot
     external fun key(generation: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean = false): Snapshot
+    external fun setEditorContext(generation: Long, id: Long, before: String?, after: String?, selection: Int): Boolean
     external fun action(generation: Long, revision: Long, action: Int, index: Int, value: String, statistics: Boolean = false): Snapshot
     /** Controls further filtering of a code selected through the frontend. */
     external fun setCodeChoiceSecondLayer(enabled: Boolean): Boolean

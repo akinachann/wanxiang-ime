@@ -8,9 +8,22 @@ FORK_ACTIONS = "https://github.com/akinachann/wanxiang-ime/actions"
 PACKAGE_NOTE = "本 Fork 的 Android Release 包名为 `wanxiang.pinyin.ime.fork`，可与上游正式版并行安装。"
 ANDROID_ONLY_NOTE = "本 Fork 当前正式发行仅提供 Android APK，不构建或发布 Windows 安装包。"
 DOC_LINK = "- [万象拼音使用文档](https://amzxyz.github.io/)"
+UPSTREAM_PLATFORM_HEADER = "| 平台 | 系统要求 | 正式发行架构 | 源码 |"
+FORK_PLATFORM_HEADER = "| 平台 | 系统要求 | 支持架构 | 源码 |"
+UPSTREAM_RELEASE_NOTE = "两个平台统一使用 [version.txt](version.txt) 中的发行版本号，独立开发和测试，统一发布正式版。相同的发行版本号不代表两个平台均有功能更新，具体变更以发布说明为准。"
+FORK_RELEASE_NOTE = "两个平台统一使用 [version.txt](version.txt) 中的发行版本号，独立开发和测试。相同的发行版本号不代表两个平台均有功能更新，具体变更以发布说明为准。"
 
 
 def prepare(text):
+    for upstream, fork, description in (
+        (UPSTREAM_PLATFORM_HEADER, FORK_PLATFORM_HEADER, "platform header"),
+        (UPSTREAM_RELEASE_NOTE, FORK_RELEASE_NOTE, "unified release note"),
+    ):
+        if upstream in text:
+            text = text.replace(upstream, fork, 1)
+        elif fork not in text:
+            raise ValueError(f"README is missing the upstream or Fork {description}")
+
     for kind, destination in (("releases", FORK_RELEASES), ("actions", FORK_ACTIONS)):
         upstream = f"https://github.com/amzxyz/wanxiang-ime/{kind}"
         if upstream in text:

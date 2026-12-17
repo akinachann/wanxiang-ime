@@ -104,9 +104,12 @@ class UnifiedReleaseTest(unittest.TestCase):
             "core": "1"*40, "lua": "2"*40, "octagram": "3"*40, "scheme": "4"*40,
         }, **release.change_status("0.1.24", {"android": "a"*64, "windows": "b"*64})}
         previous = {"sources": {**manifest["sources"], "core": "5"*40}}
-        with patch.object(release, "run", side_effect=git):
+        upstream_commits = [{"sha": "6"*40, "subject": "fix: 内核输入修复", "parents": 1}]
+        with patch.object(release, "run", side_effect=git), \
+                patch.object(release, "compare_source_commits", return_value=("ahead", upstream_commits)) as compare:
             body = release.notes("amzxyz/wanxiang-ime", "v0.1.24", "f"*40,
                                  "v0.1.23", manifest, previous)
+        compare.assert_called_once_with("librime-evo", "5"*40, "1"*40)
         android, windows = body.split("### Windows")
         self.assertIn("安卓改动", android)
         self.assertNotIn("设置中心", android)
@@ -120,6 +123,89 @@ class UnifiedReleaseTest(unittest.TestCase):
         self.assertIn("<!-- wanxiang-ime-android-last-changed: v0.1.24 -->", body)
         self.assertIn("<!-- wanxiang-ime-windows-last-changed: v0.1.24 -->", body)
         self.assertIn("55555555 → 11111111", body)
+        self.assertIn("**内核更新**", body)
+        self.assertIn("内核输入修复", body)
+        self.assertNotIn("**插件更新**", body)
+        self.assertNotIn("**方案更新**", body)
+
+    def test_compare_source_reads_all_pages_and_orders_newest_first(self):
+        commits = [{"sha": f"{n:040x}", "subject": f"fix: {n}", "parents": 1} for n in range(1, 102)]
+        responses = [json.dumps({"status": "ahead", "total_commits": 101, "ahead_by": 101,
+                                 "commits": batch}) for batch in (commits[:100], commits[100:])]
+        with patch.object(release, "run", side_effect=responses) as api:
+            status, result = release.compare_source_commits("librime-evo", "a"*40, "b"*40)
+        self.assertEqual(status, "ahead")
+        self.assertEqual(result, list(reversed(commits)))
+        self.assertEqual(api.call_count, 2)
+        self.assertIn(f"repos/amzxyz/librime-evo/compare/{'a'*40}...{'b'*40}?per_page=100&page=1", api.call_args_list[0].args)
+        self.assertIn("page=2", api.call_args_list[1].args[2])
+
+    def test_compare_rejects_truncated_or_duplicate_pages(self):
+        commit = {"sha": "1"*40, "subject": "fix: 示例", "parents": 1}
+        def page(commits):
+            return json.dumps({"status": "ahead", "total_commits": 2, "ahead_by": 2, "commits": commits})
+        for second in ([], [commit]):
+            with self.subTest(second=second), patch.object(release, "run", side_effect=[page([commit]), page(second)]):
+                with self.assertRaises(ValueError):
+                    release.compare_source_commits("librime-evo", "a"*40, "b"*40)
+
+    def test_upstream_groups_use_exact_shas_and_keep_maintenance_separate(self):
+        current = {"core": "1"*40, "lua": "2"*40, "octagram": "3"*40, "scheme": "4"*40}
+        previous = {k: "a"*40 for k in current}
+        def compare(repo, old, new):
+            self.assertEqual(old, "a"*40)
+            key = next(k for k, (name, _) in release.UPSTREAM_REPOS.items() if name == repo)
+            self.assertEqual(new, current[key])
+            return "ahead", [
+                {"sha": "b"*40, "subject": f"fix: {key} 更新 [详情] <tag> @user", "parents": 1},
+                {"sha": "c"*40, "subject": f"ci: {key} 构建", "parents": 1},
+                {"sha": "d"*40, "subject": "Merge branch", "parents": 2},
+            ]
+        with patch.object(release, "compare_source_commits", side_effect=compare) as query:
+            groups, maintenance, links, missing = release.upstream_notes(current, previous)
+        self.assertEqual(query.call_count, 4)
+        self.assertIn("core 更新", "\n".join(groups["内核更新"]))
+        self.assertIn("lua 更新", "\n".join(groups["插件更新"]))
+        self.assertIn("octagram 更新", "\n".join(groups["插件更新"]))
+        self.assertIn("scheme 更新", "\n".join(groups["方案更新"]))
+        self.assertIn(r"\[详情\] &lt;tag&gt; &#64;user", "\n".join(groups["方案更新"]))
+        self.assertNotIn("Merge branch", str(groups))
+        self.assertNotIn("构建", str(groups))
+        self.assertEqual(len(maintenance), 4)
+        self.assertEqual(len(links), 4)
+        self.assertEqual(missing, [])
+
+    def test_unchanged_and_first_release_do_not_fetch_arbitrary_history(self):
+        current = {k: "1"*40 for k in release.UPSTREAM_REPOS}
+        with patch.object(release, "compare_source_commits") as compare:
+            groups, maintenance, links, missing = release.upstream_notes(current, current)
+            self.assertFalse(any(groups.values()))
+            self.assertFalse(maintenance)
+            self.assertFalse(missing)
+            groups, maintenance, links, missing = release.upstream_notes(current, {})
+            self.assertFalse(any(groups.values()))
+            self.assertEqual(len(links), 4)
+            self.assertEqual(len(missing), 4)
+            compare.assert_not_called()
+
+    def test_upstream_rollback_and_large_range_are_explicit(self):
+        current = {k: "1"*40 for k in release.UPSTREAM_REPOS}
+        previous = {**current, "core": "2"*40}
+        with patch.object(release, "compare_source_commits", return_value=("behind", [])):
+            groups, _, _, _ = release.upstream_notes(current, previous)
+        self.assertIn("非快进变更", "\n".join(groups["内核更新"]))
+        self.assertIn("无新增提交", "\n".join(groups["内核更新"]))
+        commits = [{"sha": f"{n:040x}", "subject": f"fix: 改动 {n}", "parents": 1} for n in range(32)]
+        with patch.object(release, "compare_source_commits", return_value=("ahead", commits)):
+            groups, _, _, _ = release.upstream_notes(current, previous)
+        self.assertIn("其余 7 项改动见完整对比", "\n".join(groups["内核更新"]))
+
+    def test_upstream_comparison_failure_blocks_incomplete_release_notes(self):
+        current = {k: "1"*40 for k in release.UPSTREAM_REPOS}
+        previous = {**current, "scheme": "2"*40}
+        with patch.object(release, "compare_source_commits", side_effect=ValueError("incomplete")):
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                release.upstream_notes(current, previous)
 
     def test_public_assets_exclude_internal_receipts(self):
         with tempfile.TemporaryDirectory() as tmp:
