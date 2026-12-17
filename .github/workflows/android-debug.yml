@@ -33,7 +33,10 @@ on:
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
+      - 'shared/tools/test_upstream_release_sync.py'
       - '.github/workflows/android-debug.yml'
+      - '.github/workflows/upstream-release-sync.yml'
+      - '.github/workflows/release.yml'
       - '!**/*.md'
       - '!**/*.mdx'
   pull_request:
@@ -50,7 +53,10 @@ on:
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
+      - 'shared/tools/test_upstream_release_sync.py'
       - '.github/workflows/android-debug.yml'
+      - '.github/workflows/upstream-release-sync.yml'
+      - '.github/workflows/release.yml'
       - '!**/*.md'
       - '!**/*.mdx'
   workflow_dispatch:
@@ -137,6 +143,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p test_validate_release_version.py
       - run: python3 tools/validate-release-version.py
       - run: python3 -m unittest discover -s ../../shared/tools -p test_unified_release.py
+      - run: python3 -m unittest discover -s ../../shared/tools -p test_upstream_release_sync.py
       - run: python3 -m unittest discover -s tools -p test_resolve_evo_sources.py
       - run: python3 -m unittest discover -s tools -p test_generate_release_notes.py
       - run: python3 ../../shared/tools/test_bundle_wanxiang_scheme.py

@@ -34,6 +34,8 @@ jobs:
           ref: wanxiang
           fetch-depth: 0
           persist-credentials: true
+      - name: Test upstream merge and Fork identity guards
+        run: python3 -m unittest discover -s shared/tools -p test_upstream_release_sync.py
       - name: Sync the latest upstream release
         id: sync
         env:
@@ -100,7 +102,9 @@ jobs:
           base_sha=$(git rev-parse HEAD)
 
           if ! git merge-base --is-ancestor "$upstream_sha" "$base_sha"; then
-            if ! git merge --squash "$upstream_sha"; then
+            # Record upstream as the second parent so the next release merges from
+            # the previous upstream tag instead of repeatedly using an older base.
+            if ! git merge --no-ff --no-commit "$upstream_sha"; then
               conflicts=$(git diff --name-only --diff-filter=U)
               if [[ -z "$conflicts" ]]; then
                 echo "::error::Upstream $tag could not be merged. No remote changes were made."
@@ -134,12 +138,12 @@ jobs:
 
           test "$(tr -d '\r\n' < version.txt)" = "$version"
           test "$(jq -er '.["."]' .release-please-manifest.json)" = "$version"
-          grep -Fq 'applicationIdSuffix = ".fork"' platforms/android/app/build.gradle.kts
-          grep -Fq 'wanxiang.pinyin.ime.fork' .github/workflows/android-release.yml
-          grep -Fq 'wanxiang.pinyin.ime.fork.plugin' platforms/android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".aidl"' platforms/android/app/build.gradle.kts
+          grep -Fq 'wanxiang.pinyin.ime.aidl' .github/workflows/android-release.yml
+          grep -Fq 'wanxiang.pinyin.ime.aidl.plugin' platforms/android/app/src/main/AndroidManifest.xml
           grep -Fq 'builtin:asrkb-speech' platforms/android/app/src/main/java/org/fcitx/fcitx5/android/input/voice/AsrkbVoiceInputProvider.kt
 
-          if ! git diff --cached --quiet; then
+          if git rev-parse -q --verify MERGE_HEAD >/dev/null || ! git diff --cached --quiet; then
             git commit -m "chore(sync): sync upstream $tag release"
           fi
           source_sha=$(git rev-parse HEAD)
