@@ -103,9 +103,9 @@ jobs:
           base_sha=$(git rev-parse HEAD)
 
           if ! git merge-base --is-ancestor "$upstream_sha" "$base_sha"; then
-            # Record upstream as the second parent so the next release merges from
-            # the previous upstream tag instead of repeatedly using an older base.
-            if ! git merge --no-ff --no-commit "$upstream_sha"; then
+            # Keep a single Fork parent. A true merge would introduce upstream
+            # commits that modify Windows CI, which this GitHub App token cannot push.
+            if ! git merge --squash "$upstream_sha"; then
               conflicts=$(git diff --name-only --diff-filter=U)
               if [[ -z "$conflicts" ]]; then
                 echo "::error::Upstream $tag could not be merged. No remote changes were made."
@@ -120,23 +120,27 @@ jobs:
             fi
           fi
 
-          # Windows source and its development CI follow upstream. The conflict
-          # resolver and merge already stage them, including upstream deletions.
+          # Windows source follows upstream. Keep both workflow files Fork-owned:
+          # GITHUB_TOKEN cannot push workflow edits without workflow permission.
           # This Fork publishes Android only and retains its own release workflow.
-          git checkout "$base_sha" -- .github/workflows/release.yml
+          git checkout "$base_sha" -- \
+            .github/workflows/release.yml .github/workflows/windows-build.yml
           python3 -m unittest discover -s shared/tools -p test_prepare_fork_release_readme.py
           python3 shared/tools/prepare_fork_release_readme.py README.md
-          git add .github/workflows/release.yml README.md
+          git add .github/workflows/release.yml .github/workflows/windows-build.yml README.md
           if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
             echo "::error::Upstream $tag has unresolved conflicts. No remote changes were made."
             git status --short
             exit 1
           fi
-          if git rev-parse -q --verify MERGE_HEAD >/dev/null && \
-             ! git diff --cached --quiet "$upstream_sha" -- \
-               .github/workflows/windows-build.yml platforms/windows; then
-            echo "::error::Windows source or CI differs from upstream after conflict resolution. No remote changes were made."
-            git diff --cached --stat "$upstream_sha" -- .github/workflows/windows-build.yml platforms/windows
+          if ! git diff --cached --quiet "$upstream_sha" -- platforms/windows; then
+            echo "::error::Windows source differs from upstream after conflict resolution. No remote changes were made."
+            git diff --cached --stat "$upstream_sha" -- platforms/windows
+            exit 1
+          fi
+          if ! git diff --cached --quiet "$base_sha" -- \
+            .github/workflows/release.yml .github/workflows/windows-build.yml; then
+            echo "::error::Fork-owned workflow changed during upstream sync. No remote changes were made."
             exit 1
           fi
 
@@ -147,7 +151,7 @@ jobs:
           grep -Fq 'wanxiang.pinyin.ime.aidl.plugin' platforms/android/app/src/main/AndroidManifest.xml
           grep -Fq 'builtin:asrkb-speech' platforms/android/app/src/main/java/org/fcitx/fcitx5/android/input/voice/AsrkbVoiceInputProvider.kt
 
-          if git rev-parse -q --verify MERGE_HEAD >/dev/null || ! git diff --cached --quiet; then
+          if ! git diff --cached --quiet; then
             git commit -m "chore(sync): sync upstream $tag release"
           fi
           source_sha=$(git rev-parse HEAD)

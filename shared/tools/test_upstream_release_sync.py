@@ -19,16 +19,13 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
     def setUp(self):
         self.workflow = SYNC_WORKFLOW.read_text(encoding='utf-8')
 
-    def test_workflow_uses_real_merge_instead_of_squash(self):
-        self.assertIn('git merge --no-ff --no-commit "$upstream_sha"', self.workflow)
-        self.assertNotIn('git merge --squash', self.workflow)
-        self.assertIn(
-            'if git rev-parse -q --verify MERGE_HEAD >/dev/null || '
-            '! git diff --cached --quiet; then',
-            self.workflow,
-        )
+    def test_workflow_uses_single_parent_squash_merge(self):
+        self.assertIn('git merge --squash "$upstream_sha"', self.workflow)
+        self.assertNotIn('git merge --no-ff --no-commit', self.workflow)
+        self.assertIn('if ! git diff --cached --quiet; then', self.workflow)
+        self.assertNotIn('git rev-parse -q --verify MERGE_HEAD', self.workflow)
 
-    def test_real_merge_records_upstream_without_tree_changes(self):
+    def test_squash_merge_excludes_upstream_workflow_history(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             self.git(repo, 'init', '--initial-branch=wanxiang')
@@ -45,15 +42,16 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             upstream = self.git(repo, 'rev-parse', 'HEAD')
 
             self.git(repo, 'switch', 'wanxiang')
-            self.git(repo, 'cherry-pick', '--no-commit', 'upstream')
-            self.git(repo, 'commit', '-m', 'fork snapshot')
+            (repo / 'fork.txt').write_text('Fork change\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'Fork change')
             fork = self.git(repo, 'rev-parse', 'HEAD')
             self.assertNotEqual(fork, upstream)
             self.assertNotEqual(subprocess.run(
                 ['git', 'merge-base', '--is-ancestor', 'upstream', 'HEAD'], cwd=repo,
             ).returncode, 0)
 
-            self.git(repo, 'merge', '--no-ff', '--no-commit', 'upstream')
+            self.git(repo, 'merge', '--squash', 'upstream')
             merge_pending = subprocess.run(
                 ['git', 'rev-parse', '-q', '--verify', 'MERGE_HEAD'],
                 cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -61,31 +59,42 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             cached_diff = subprocess.run(
                 ['git', 'diff', '--cached', '--quiet'], cwd=repo,
             ).returncode
-            self.assertTrue(merge_pending)
-            self.assertEqual(cached_diff, 0)
-            if merge_pending or cached_diff != 0:
+            self.assertFalse(merge_pending)
+            self.assertNotEqual(cached_diff, 0)
+            if cached_diff != 0:
                 self.git(repo, 'commit', '-m', 'sync upstream release')
             parents = self.git(repo, 'rev-list', '--parents', '-1', 'HEAD').split()
-            self.assertEqual(parents[1:], [fork, upstream])
-            self.assertEqual(self.git(repo, 'merge-base', 'HEAD', 'upstream'), upstream)
+            self.assertEqual(parents[1:], [fork])
+            self.assertNotEqual(subprocess.run(
+                ['git', 'merge-base', '--is-ancestor', 'upstream', 'HEAD'], cwd=repo,
+            ).returncode, 0)
 
     def test_known_conflicts_have_deterministic_owners(self):
         resolver = CONFLICT_RESOLVER.read_text(encoding='utf-8')
-        self.assertIn("'.github/workflows/windows-build.yml',", resolver)
+        self.assertIn(
+            "FORK_OWNED = {\n    '.github/workflows/release.yml',\n"
+            "    # GITHUB_TOKEN cannot push upstream workflow edits without workflow scope.\n"
+            "    '.github/workflows/windows-build.yml',\n}",
+            resolver,
+        )
         self.assertIn("'platforms/windows/'", resolver)
         self.assertIn(
             'python3 shared/tools/resolve_upstream_release_conflict.py',
             self.workflow,
         )
         self.assertIn(
-            'git checkout "$base_sha" -- .github/workflows/release.yml', self.workflow,
+            '.github/workflows/release.yml .github/workflows/windows-build.yml', self.workflow,
         )
         self.assertIn(
             '! git diff --cached --quiet "$upstream_sha" --', self.workflow,
         )
-        self.assertIn('.github/workflows/windows-build.yml platforms/windows', self.workflow)
+        self.assertIn('git diff --cached --quiet "$upstream_sha" --', self.workflow)
+        self.assertIn('git diff --cached --quiet "$base_sha" --', self.workflow)
         self.assertNotIn('git checkout "$upstream_sha" --', self.workflow)
-        self.assertIn('git add .github/workflows/release.yml README.md', self.workflow)
+        self.assertIn(
+            'git add .github/workflows/release.yml .github/workflows/windows-build.yml README.md',
+            self.workflow,
+        )
 
     def test_windows_modify_delete_and_nested_add_add_follow_upstream(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,7 +110,6 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             windows_ci.write_text('base CI\n', encoding='utf-8')
             self.git(repo, 'add', '.')
             self.git(repo, 'commit', '-m', 'base')
-            base = self.git(repo, 'rev-parse', 'HEAD')
 
             self.git(repo, 'switch', '-c', 'upstream')
             deleted.unlink()
@@ -120,6 +128,7 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             nested.write_text('Fork addition\n', encoding='utf-8')
             self.git(repo, 'add', '.')
             self.git(repo, 'commit', '-m', 'Fork Windows changes')
+            fork = self.git(repo, 'rev-parse', 'HEAD')
             merge = subprocess.run(
                 ['git', 'merge', '--no-ff', '--no-commit', upstream],
                 cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -132,11 +141,11 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
                 '.github/workflows/windows-build.yml',
             ):
                 result = subprocess.run(
-                    [sys.executable, str(CONFLICT_RESOLVER), base, upstream, path], cwd=repo,
+                    [sys.executable, str(CONFLICT_RESOLVER), fork, upstream, path], cwd=repo,
                 )
                 self.assertEqual(result.returncode, 0)
             self.assertFalse(deleted.exists())
-            self.assertFalse(windows_ci.exists())
+            self.assertEqual(windows_ci.read_text(encoding='utf-8'), 'Fork CI modification\n')
             self.assertEqual(nested.read_text(encoding='utf-8'), 'upstream\n')
             self.assertEqual(self.git(repo, 'diff', '--name-only', '--diff-filter=U'), '')
             self.assertEqual(
