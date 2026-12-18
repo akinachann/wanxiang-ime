@@ -7,9 +7,16 @@
 #include "SettingsRuntimeSummary.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
+#include "InlineFontPreview.h"
+#include <RimeWithWeasel.h>
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WanxiangAppearance.h>
+#include <WanxiangAppDiscovery.h>
+#include <WanxiangAppOptions.h>
+#include <WanxiangGeneralSettings.h>
+#include <WanxiangGeneralRegistry.h>
+#include <WanxiangThemePersistence.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangServiceControl.h>
 #include <WanxiangSyncResult.h>
@@ -66,13 +73,16 @@ constexpr UINT kJobDone = WM_APP + 51;
 constexpr UINT kDeployStage = WM_APP + 52;
 constexpr UINT kModelProgress = WM_APP + 55;
 constexpr UINT kModelDownloadDone = WM_APP + 56;
+constexpr UINT kPageRebuildWake = WM_APP + 58;
+static_assert(kPageRebuildWake != kActivateWanxiangSettings &&
+              kPageRebuildWake != kRequestBackgroundMaintenance);
 constexpr UINT_PTR kModelInstallTimer = 8;
 constexpr UINT_PTR kUserDictionaryRefreshTimer = 7;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
-enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
+enum class Page { Prepare, Deploy, Theme, CandidateStyle, General, Schemas, Applications, Dictionaries, WanxiangUpdate, Data, About };
 enum class DictionaryView { Resources, UserWords, Library };
-enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, ThemeAction, Preview, Disclosure, RuntimeSummary };
+enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, ThemeAction, Preview, FontPreview, Disclosure, RuntimeSummary };
 enum class StatusKind { Info, Busy, Success, Error };
 enum class ModelPhase { Idle, Downloading, Cancelling, Ready, Installing };
 enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
@@ -281,8 +291,10 @@ std::wstring PickPath(HWND owner, bool folder, bool save = false,
     dialog->SetTitle(folder_title.empty() ? L"选择包含输入方案及配套资源的文件夹" : folder_title.c_str());
   } else {
     const bool snapshot = resource_filter.empty();
+    if (!folder_title.empty()) dialog->SetTitle(folder_title.c_str());
     const COMDLG_FILTERSPEC filters[] = {
-        {snapshot ? L"EVO 用户词典快照" : L"构建资源文件",
+        {snapshot ? L"EVO 用户词典快照" :
+         resource_filter == L"*.exe" ? L"应用程序" : L"构建资源文件",
          snapshot ? L"*.userdb.tsv" : resource_filter.c_str()},
         {L"所有文件", L"*.*"}};
     dialog->SetFileTypes(snapshot ? 1 : _countof(filters), filters);
@@ -738,8 +750,11 @@ struct PageIcon {
 Glyph PageGlyph(Page page) {
   switch (page) {
     case Page::Theme: return Glyph::Palette;
+    case Page::CandidateStyle: return Glyph::Sliders;
+    case Page::General: return Glyph::Sliders;
     case Page::Prepare:
     case Page::Schemas: return Glyph::Keyboard;
+    case Page::Applications: return Glyph::Sliders;
     case Page::Dictionaries: return Glyph::Book;
     case Page::Deploy: return Glyph::Package;
     case Page::WanxiangUpdate: return Glyph::Download;
@@ -865,6 +880,9 @@ class SettingsCenter {
         TranslateMessage(&message);
         DispatchMessageW(&message);
       }
+      // Outside DispatchMessage/IsDialogMessage: native combo/listbox code
+      // has returned, including any nested popup message loop.
+      FlushDeferredPageRebuild();
       HWND focus = GetFocus();
       if (focus && focus != previous_focus && IsWindow(page_hwnd_))
         EnsureFocusVisible(focus);
@@ -993,10 +1011,11 @@ class SettingsCenter {
   int Px(int logical) const { return MulDiv(logical, dpi_, 96); }
   int Logical(int pixels) const { return MulDiv(pixels, 96, dpi_); }
   static constexpr int kNav = 186, kHeader = 58, kFooter = 66, kMargin = 24;
-  const std::array<Page, 6> nav_pages_ = {
-      Page::Theme, Page::Schemas, Page::Dictionaries, Page::WanxiangUpdate, Page::Data, Page::About};
-  const std::array<const wchar_t*, 6> nav_titles_ = {
-      L"主题", L"输入方案", L"词库管理", L"万象更新", L"数据管理", L"关于"};
+  const std::array<Page, 8> nav_pages_ = {
+      Page::Theme, Page::General, Page::Schemas, Page::Applications, Page::Dictionaries,
+      Page::WanxiangUpdate, Page::Data, Page::About};
+  const std::array<const wchar_t*, 8> nav_titles_ = {
+      L"主题", L"通用设置", L"输入方案", L"应用偏好", L"词库管理", L"万象更新", L"数据管理", L"关于"};
 
   void Fonts() {
     const HFONT old_font = font_, old_small = small_, old_title = title_, old_section = section_;
@@ -1025,6 +1044,8 @@ class SettingsCenter {
     for (HWND child : nav_)
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HWND child : dictionary_nav_)
+      if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    for (HWND child : theme_nav_)
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HWND child : {deploy_, primary_, back_, cancel_})
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
@@ -1382,7 +1403,8 @@ class SettingsCenter {
       case WM_UPDATEUISTATE:
       case CB_SETCURSEL:
       case CB_SHOWDROPDOWN:
-        // A selection notification may synchronously rebuild the page.
+        // Selection-driven rebuilds are deferred until the native control
+        // has returned to the settings message loop.
         if (IsWindow(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
         break;
     }
@@ -1402,6 +1424,7 @@ class SettingsCenter {
       SendMessageW(child, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option.c_str()));
     SendMessageW(child, CB_SETCURSEL, selected, 0);
     EnableWindow(child, enabled);
+    combo_controls_.insert(child);
     actions_[child] = [change = std::move(change)](WORD code, HWND ctl) {
       InvalidateRect(ctl, nullptr, FALSE);
       if (code == CBN_SELCHANGE)
@@ -1462,9 +1485,16 @@ class SettingsCenter {
       nav_[i] = Button(hwnd_, nav_titles_[i], ButtonKind::Navigation,
                        [this, target] {
                          if (target == Page::Dictionaries) ToggleDictionaryMenu();
+                         else if (target == Page::Theme) ToggleThemeMenu();
                          else Navigate(target);
                        }, target);
       // Create the children directly after their parent in native tab order.
+      if (target == Page::Theme) {
+        theme_nav_[0] = Button(hwnd_, L"配色", ButtonKind::NavigationChild,
+            [this] { Navigate(Page::Theme); }, Page::Theme, 0, Glyph::Palette);
+        theme_nav_[1] = Button(hwnd_, L"候选样式", ButtonKind::NavigationChild,
+            [this] { Navigate(Page::CandidateStyle); }, Page::CandidateStyle, 0, Glyph::Sliders);
+      }
       if (target == Page::Dictionaries) {
         dictionary_nav_[0] = Button(hwnd_, L"词库导入", ButtonKind::NavigationChild,
             [this] { OpenDictionaryView(DictionaryView::Resources); },
@@ -1498,8 +1528,6 @@ class SettingsCenter {
     GetClientRect(hwnd_, &area);
     const int w = Logical(area.right), h = Logical(area.bottom);
     Place(page_hwnd_, kNav, kHeader, w - kNav, (std::max)(1, h - kHeader - kFooter));
-    Place(deploy_, w - 216, h - 49, 82, 34);
-    Place(cancel_, w - 126, h - 49, 108, 34);
     // Height changes only require scrolling; defer rebuilding during a resize
     // gesture or a core operation, then restore the focused control.
     if (busy_ || sizing_ || PageWidth() == built_width_) {
@@ -1551,7 +1579,14 @@ class SettingsCenter {
     KillTimer(hwnd_, kUserDictionaryRefreshTimer);
     dictionary_combo_ = nullptr;
     dictionary_buttons_.clear();
+    app_search_ = app_list_ = app_detail_ = app_path_ = app_custom_name_ =
+        app_custom_state_ = app_custom_list_ = app_custom_add_ = app_custom_remove_ = nullptr;
+    app_custom_keys_.clear();
+    app_option_controls_.clear();
     runtime_summary_buttons_.clear();
+    font_preview_hwnd_ = nullptr;
+    font_expression_edits_ = {};
+    combo_controls_.clear();
     for (const auto& child : children_) {
       RemoveTip(child.window);
       actions_.erase(child.window);
@@ -1596,8 +1631,31 @@ class SettingsCenter {
     InvalidateRect(page_hwnd_, nullptr, FALSE);
   }
 
+  void DeferPageRebuild() {
+    if (page_rebuild_pending_) return;
+    page_rebuild_pending_ = true;
+    // Wake GetMessage even when the notification came from SendMessage on
+    // another thread. The wake handler itself must never destroy controls.
+    PostMessageW(hwnd_, kPageRebuildWake, 0, 0);
+  }
+
+  void FlushDeferredPageRebuild() {
+    if (!page_rebuild_pending_ || combo_change_depth_ ||
+        !IsWindow(hwnd_) || !IsWindow(page_hwnd_)) return;
+    // Arrow navigation can emit several CBN_SELCHANGE notifications while
+    // the list is open. Keep it alive until its selection is committed/closed.
+    for (HWND combo : combo_controls_)
+      if (SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0)) return;
+    RebuildLayout();
+  }
+
   void BuildPage() {
     if (!page_hwnd_) return;
+    if (combo_change_depth_) {
+      DeferPageRebuild();
+      return;
+    }
+    page_rebuild_pending_ = false;
     const int old_scroll = scroll_;
     SendMessageW(page_hwnd_, WM_SETREDRAW, FALSE, 0);
     ClearPage();
@@ -1609,6 +1667,9 @@ class SettingsCenter {
       case Page::Schemas: BuildSchemas(width, y); break;
       case Page::Deploy: BuildDeploy(width, y); break;
       case Page::Theme: BuildThemes(width, y); break;
+      case Page::CandidateStyle: BuildCandidateStyle(width, y); break;
+      case Page::General: BuildGeneral(width, y); break;
+      case Page::Applications: BuildApplications(width, y); break;
       case Page::Dictionaries: BuildDictionaries(width, y); break;
       case Page::WanxiangUpdate: BuildWanxiangUpdate(width, y); break;
       case Page::Data: BuildData(width, y); break;
@@ -1639,17 +1700,25 @@ class SettingsCenter {
 
   void LayoutNavigation(int height) {
     const bool expanded = !wizard_ && dictionary_expanded_;
-    // Reserve room for eight normal rows, even when collapsed; expanding
-    // the group never changes row heights or truncates the final entries.
-    const int count = wizard_ ? 4 : 8;
+    const bool theme_expanded = !wizard_ && theme_expanded_;
+    const int count = wizard_ ? 4 : static_cast<int>(nav_.size() +
+        (expanded ? dictionary_nav_.size() : 0) + (theme_expanded ? theme_nav_.size() : 0));
     const int step = (std::clamp)((height - kHeader - kFooter - 18) / count, 24, 44);
     int y = kHeader + 9;
     dictionary_branch_ = {};
+    theme_branch_ = {};
     for (size_t i = 0; i < nav_.size(); ++i) {
       if (wizard_ && i >= 4) break;
       Place(nav_[i], 12, y, kNav - 24, step - 4);
       y += step;
-      if (i == 2 && expanded) {
+      if (nav_pages_[i] == Page::Theme && theme_expanded) {
+        theme_branch_ = RECT{25, y + 2, 26, y + step * 2 - 6};
+        for (HWND child : theme_nav_) {
+          Place(child, 34, y, kNav - 46, step - 4);
+          y += step;
+        }
+      }
+      if (nav_pages_[i] == Page::Dictionaries && expanded) {
         // The green branch is painted on the sidebar, not inside buttons.
         dictionary_branch_ = RECT{25, y + 2, 26, y + step * 2 - 6};
         for (HWND child : dictionary_nav_) {
@@ -1668,6 +1737,8 @@ class SettingsCenter {
     GetClientRect(hwnd_, &footer_area);
     const int w = Logical(footer_area.right), h = Logical(footer_area.bottom);
     const int primary_width = wizard_ ? 176 : 108;
+    Place(deploy_, w - 216, h - 49, 82, 34);
+    Place(cancel_, w - 332, h - 49, 108, 34);
     Place(primary_, w - 18 - primary_width, h - 49, primary_width, 34);
     Place(back_, w - 18 - primary_width - 98, h - 49, 90, 34);
 
@@ -1684,6 +1755,12 @@ class SettingsCenter {
       ShowWindow(nav_[i], show ? SW_SHOW : SW_HIDE);
       EnableWindow(nav_[i], !busy_ && !wizard_ && CanNavigate(nav_pages_[i]));
       InvalidateRect(nav_[i], nullptr, TRUE);
+    }
+    const bool show_theme_children = !wizard_ && theme_expanded_;
+    for (HWND child : theme_nav_) {
+      ShowWindow(child, show_theme_children ? SW_SHOW : SW_HIDE);
+      EnableWindow(child, show_theme_children && !busy_ && ready_);
+      InvalidateRect(child, nullptr, TRUE);
     }
     const bool show_children = !wizard_ && dictionary_expanded_;
     for (HWND child : dictionary_nav_) {
@@ -1711,8 +1788,9 @@ class SettingsCenter {
       primary = page_ == Page::Schemas ? (SchemaDirty() ? L"部署" : L"完成") : L"下一步";
       if (page_ == Page::Schemas) enabled = enabled && !selected_.empty();
     } else {
-      enabled = enabled && CurrentDirty() &&
-                (page_ != Page::Schemas || !selected_.empty());
+      enabled = enabled && CanApplyCurrentPage() && CurrentDirty() &&
+                (page_ != Page::Schemas || !selected_.empty()) &&
+                (!IsPersonalSettingsPage(page_) || GeneralValid());
     }
     auto& primary_info = buttons_[primary_];
     primary_info.icon = page_ == Page::Deploy ? (busy_ ? Glyph::None : Glyph::Refresh) :
@@ -1720,14 +1798,13 @@ class SettingsCenter {
         wizard_ && page_ != Page::Schemas ? Glyph::ArrowRight :
         wizard_ && page_ == Page::Schemas && SchemaDirty() ? Glyph::Package : Glyph::Check;
     SetWindowTextW(primary_, primary.c_str());
-    const bool show_primary = wizard_ || page_ == Page::Prepare ||
-                              page_ == Page::Deploy ||
-                              (normal && (page_ == Page::Theme || page_ == Page::Schemas));
-    ShowWindow(primary_, show_primary ? SW_SHOW : SW_HIDE);
+    // Preserve the rightmost Apply slot even on action-only pages.
+    // The button is disabled rather than hidden when nothing can be applied.
+    ShowWindow(primary_, SW_SHOW);
     EnableWindow(primary_, enabled);
     const auto phase = model_phase_.load();
     shown_model_phase_ = phase;
-    const bool show_cancel = page_ == Page::WanxiangUpdate &&
+    const bool show_cancel = !wizard_ && page_ == Page::WanxiangUpdate &&
         (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling || phase == ModelPhase::Ready);
     ShowWindow(cancel_, show_cancel ? SW_SHOW : SW_HIDE);
     EnableWindow(cancel_, show_cancel && (phase == ModelPhase::Downloading || phase == ModelPhase::Ready));
@@ -1769,6 +1846,9 @@ class SettingsCenter {
     }
     page_ = page;
     scroll_ = page == Page::Deploy ? 0 : scroll_positions_[page];
+    if (page == Page::Applications) LoadAppRules();
+    if (page == Page::Theme || page == Page::CandidateStyle) theme_expanded_ = true;
+    if (IsPersonalSettingsPage(page)) LoadGeneralSettings();
     if (page == Page::Dictionaries) {
       if (dictionary) {
         dictionary_view_ = *dictionary;
@@ -1779,6 +1859,7 @@ class SettingsCenter {
       scroll_ = dictionary_scroll_[dictionary_view_];
     }
     BuildPage();
+    if (page == Page::Applications && !busy_) ScanApplications();
     if (page == Page::Dictionaries && dictionary_view_ != DictionaryView::UserWords &&
         !resource_loaded_ && !busy_)
       ReloadResourceCatalog(false);
@@ -1789,6 +1870,19 @@ class SettingsCenter {
     // input-scheme page; there is no implicit four-step onboarding.
     if (!ready_ || deployment_pending_) return Page::Schemas;
     return dictionary ? Page::Dictionaries : Page::Theme;
+  }
+
+  static bool IsPersonalSettingsPage(Page page) {
+    return page == Page::General || page == Page::CandidateStyle;
+  }
+  void ToggleThemeMenu() {
+    if (busy_ || wizard_ || !ready_) return;
+    if (page_ != Page::Theme && page_ != Page::CandidateStyle) {
+      Navigate(Page::Theme);
+      return;
+    }
+    theme_expanded_ = !theme_expanded_;
+    UpdateChrome();
   }
 
   bool CanNavigate(Page page) const {
@@ -1842,7 +1936,14 @@ class SettingsCenter {
         if (group.Dirty()) return true;
     return false;
   }
+  bool AppRulesDirty() const { return app_rules_loaded_ && app_draft_ != app_original_; }
+  bool CanApplyCurrentPage() const {
+    return page_ == Page::Theme || page_ == Page::Schemas ||
+           page_ == Page::Applications || IsPersonalSettingsPage(page_);
+  }
   bool CurrentDirty() const {
+    if (page_ == Page::Applications) return AppRulesDirty();
+    if (IsPersonalSettingsPage(page_)) return GeneralDirty();
     if (page_ == Page::Theme) return ThemeDirty();
     if (page_ == Page::Schemas) return SchemaDirty() || RuntimeDirty();
     if (page_ == Page::Prepare) return SchemaDirty();
@@ -1855,6 +1956,8 @@ class SettingsCenter {
                     L"万象拼音", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return false;
     if (page_ == Page::Theme) themes_selected_ = themes_original_;
+    if (page_ == Page::Applications) app_draft_ = app_original_;
+    if (IsPersonalSettingsPage(page_)) ResetGeneralDraft();
     if (page_ == Page::Schemas || page_ == Page::Prepare) selected_ = original_selection_;
     if (page_ == Page::Schemas)
       for (auto& schema : runtime_)
@@ -2139,7 +2242,7 @@ class SettingsCenter {
     // Do not discard or commit a draft as a side effect of automatic deploy.
     const bool pending = WanxiangDeploymentPending();
     if (startup && !pending) return false;
-    if ((SchemaDirty() && !pending) || ThemeDirty() || RuntimeDirty()) {
+    if ((SchemaDirty() && !pending) || ThemeDirty() || RuntimeDirty() || AppRulesDirty() || GeneralDirty()) {
       if (!startup) RecordMaintenanceEvent("Background deploy refused: unsaved settings.");
       return false;
     }
@@ -2168,6 +2271,8 @@ class SettingsCenter {
         }
         RefreshRuntime();
         LoadThemes();
+        if (page_ == Page::Applications) LoadAppRules();
+        if (IsPersonalSettingsPage(page_)) LoadGeneralSettings();
         resources_ = std::move(*catalog);
         resource_loaded_ = true;
         const auto partial_status = PartialDeploymentStatus();
@@ -2237,6 +2342,373 @@ class SettingsCenter {
     BuildPage();
   }
 
+  struct AppOptionField {
+    const char* key;
+    const wchar_t* label;
+    const wchar_t* first;
+    const wchar_t* second;
+    bool first_value;
+  };
+  static constexpr AppOptionField kCommonAppOptions[] = {
+      {"ascii_mode", L"初始输入", L"中文", L"英文", false},
+      {"ascii_punct", L"中标/英标", L"中标", L"英标", false},
+      {"full_shape", L"全角/半角", L"全角", L"半角", true},
+      {"inline_preedit", L"行内预编辑", L"开启", L"关闭", true},
+      {"vim_mode", L"Vim 模式", L"开启", L"关闭", true}};
+
+  static bool CommonAppOption(const std::string& key) {
+    for (const auto& field : kCommonAppOptions)
+      if (key == field.key) return true;
+    return false;
+  }
+  static std::wstring ControlText(HWND control) {
+    if (!control) return {};
+    const int length = GetWindowTextLengthW(control);
+    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(control, text.data(), length + 1);
+    text.resize(static_cast<size_t>(copied));
+    return text;
+  }
+  static bool FirstAppOptionValue(const std::string& key) {
+    for (const auto& field : kCommonAppOptions)
+      if (key == field.key) return field.first_value;
+    return true;
+  }
+  static int AppOptionIndex(const std::string& key, std::optional<bool> value) {
+    return !value.has_value() ? 0 : *value == FirstAppOptionValue(key) ? 1 : 2;
+  }
+  std::string SelectedAppKey() const {
+    return weasel::app_options::Key(wtou8(app_selected_));
+  }
+  bool HasSelectedApp() const {
+    return app_rules_loaded_ && !app_selected_.empty() &&
+           app_choices_.count(app_selected_) != 0;
+  }
+  void LoadAppRules() {
+    app_rules_loaded_ = false;
+    app_original_.clear();
+    app_draft_.clear();
+    try {
+      const auto compiled = WeaselUserDataPath() / L"build" / L"weasel.yaml";
+      if (!fs::is_regular_file(compiled)) return;
+      const auto document = weasel::theme::Parse(weasel::theme::ReadThemeFile(compiled));
+      app_original_ = weasel::app_options::ReadRules(document);
+      app_draft_ = app_original_;
+      app_rules_loaded_ = true;
+    } catch (...) {}
+  }
+  void ScanApplications() {
+    auto result = std::make_shared<weasel::app_discovery::Catalog>();
+    RunJob(L"正在识别本机程序…", [result] {
+      *result = weasel::app_discovery::Scan();
+      return 0;
+    }, [this, result](bool ok) {
+      if (ok) app_discovered_ = std::move(*result);
+      SetStatus(!app_rules_loaded_ ? L"无法读取应用规则，请重新部署" :
+                ok ? L"已更新本机程序列表" : L"程序扫描失败，请重试",
+                ok && app_rules_loaded_ ? StatusKind::Success : StatusKind::Error);
+      FilterApplications();
+      UpdateChrome();
+    });
+  }
+  void PickApplication() {
+    const auto path = PickPath(hwnd_, false, false, L"", L"*.exe", L"选择应用程序");
+    if (path.empty()) return;
+    const fs::path file(path);
+    const auto exe = file.filename().wstring();
+    if (!weasel::app_options::ValidApp(wtou8(exe))) {
+      SetStatus(L"请选择 EXE 应用程序", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    weasel::app_discovery::Add(app_manual_, exe,
+        weasel::app_discovery::FileDescription(file), path, false, false, false);
+    app_selected_ = weasel::app_discovery::Fold(exe);
+    app_query_.clear();
+    if (app_search_) SetWindowTextW(app_search_, L"");
+    FilterApplications();
+  }
+  void FilterApplications() {
+    if (!app_list_) return;
+    namespace discovery = weasel::app_discovery;
+    app_choices_ = app_discovered_;
+    discovery::Merge(app_choices_, app_manual_);
+    // A saved rule remains editable even when its program is not installed or running.
+    for (const auto* rules : {&app_original_, &app_draft_})
+      for (const auto& rule : *rules) {
+        const auto exe = u8tow(rule.first);
+        if (!app_choices_.count(discovery::Fold(exe)))
+          discovery::Add(app_choices_, exe, exe, L"", false, false, false);
+      }
+    const auto configured = [&](const std::wstring& key) {
+      return app_draft_.count(weasel::app_options::Key(wtou8(key))) != 0;
+    };
+    app_visible_.clear();
+    for (const auto& item : app_choices_)
+      if (discovery::Matches(item.second, app_query_)) app_visible_.push_back(item.first);
+    std::stable_sort(app_visible_.begin(), app_visible_.end(), [&](const auto& a, const auto& b) {
+      const auto& x = app_choices_.at(a);
+      const auto& y = app_choices_.at(b);
+      const int xr = configured(a) ? 0 : x.visible ? 1 : x.running ? 2 : 3;
+      const int yr = configured(b) ? 0 : y.visible ? 1 : y.running ? 2 : 3;
+      if (xr != yr) return xr < yr;
+      const auto xn = discovery::Fold(x.name), yn = discovery::Fold(y.name);
+      return xn == yn ? a < b : xn < yn;
+    });
+    updating_apps_ = true;
+    SendMessageW(app_list_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(app_list_, LB_RESETCONTENT, 0, 0);
+    int selected = -1;
+    for (size_t i = 0; i < app_visible_.size(); ++i) {
+      const auto& key = app_visible_[i];
+      const auto& app = app_choices_.at(key);
+      std::wstring label = app.name;
+      if (discovery::Fold(app.name) != discovery::Fold(app.exe)) label += L"  ·  " + app.exe;
+      label += configured(key) ? L"  [已设置]" :
+          app.visible ? L"  [运行中]" : app.running ? L"  [后台进程]" :
+          app.installed ? L"  [开始菜单]" : L"";
+      SendMessageW(app_list_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+      if (key == app_selected_) selected = static_cast<int>(i);
+    }
+    // A search/refresh must not silently retarget the editor to the first
+    // result. Keep an explicit selection only while it is still visible.
+    const auto previous = app_selected_;
+    app_selected_ = selected < 0 ? std::wstring() : app_visible_[selected];
+    SendMessageW(app_list_, LB_SETCURSEL, selected, 0);
+    SendMessageW(app_list_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(app_list_, nullptr, TRUE);
+    updating_apps_ = false;
+    UpdateAppDetails(previous != app_selected_);
+  }
+  void UpdateCustomAppOption() {
+    if (!app_custom_state_ || !app_custom_add_ || !app_custom_remove_) return;
+    const auto option = wtou8(ControlText(app_custom_name_));
+    const bool enabled = HasSelectedApp() && weasel::app_options::ValidOption(option) &&
+                         !CommonAppOption(option);
+    const auto current = enabled ? weasel::app_options::Get(app_draft_, SelectedAppKey(), option)
+                                 : std::nullopt;
+    EnableWindow(app_custom_state_, enabled);
+    SendMessageW(app_custom_state_, CB_SETCURSEL, current.value_or(true) ? 0 : 1, 0);
+    EnableWindow(app_custom_add_, enabled);
+    EnableWindow(app_custom_remove_, enabled && current.has_value());
+    SetWindowTextW(app_custom_add_, current.has_value() ? L"更新" : L"添加");
+    if (app_custom_list_) {
+      const auto selected = std::find(app_custom_keys_.begin(), app_custom_keys_.end(), option);
+      SendMessageW(app_custom_list_, LB_SETCURSEL,
+          selected == app_custom_keys_.end() ? -1 :
+              static_cast<int>(selected - app_custom_keys_.begin()), 0);
+    }
+    InvalidateRect(app_custom_state_, nullptr, FALSE);
+    InvalidateRect(app_custom_add_, nullptr, TRUE);
+    InvalidateRect(app_custom_remove_, nullptr, TRUE);
+  }
+  void RefreshCustomAppOptions() {
+    if (!app_custom_list_) return;
+    app_custom_keys_.clear();
+    SendMessageW(app_custom_list_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(app_custom_list_, LB_RESETCONTENT, 0, 0);
+    if (HasSelectedApp()) {
+      const auto entry = app_draft_.find(SelectedAppKey());
+      if (entry != app_draft_.end()) {
+        for (const auto& option : entry->second) {
+          if (CommonAppOption(option.first)) continue;
+          app_custom_keys_.push_back(option.first);
+          const auto label = u8tow(option.first) + (option.second ? L"  ·  开启" : L"  ·  关闭");
+          SendMessageW(app_custom_list_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+      }
+    }
+    EnableWindow(app_custom_list_, HasSelectedApp());
+    SendMessageW(app_custom_list_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(app_custom_list_, nullptr, TRUE);
+    UpdateCustomAppOption();
+  }
+  void CommitCustomAppOption(bool remove) {
+    const auto option = wtou8(ControlText(app_custom_name_));
+    if (!HasSelectedApp() || !weasel::app_options::ValidOption(option) || CommonAppOption(option)) return;
+    if (remove) {
+      if (!weasel::app_options::Get(app_draft_, SelectedAppKey(), option).has_value()) return;
+      weasel::app_options::Set(app_draft_, SelectedAppKey(), option, std::nullopt);
+    } else {
+      const auto index = SendMessageW(app_custom_state_, CB_GETCURSEL, 0, 0);
+      if (index != 0 && index != 1) return;
+      weasel::app_options::Set(app_draft_, SelectedAppKey(), option, index == 0);
+    }
+    // Clear the entry box for the next rule, leaving all previously added
+    // rows visible and independently editable. Only Apply persists the draft.
+    updating_apps_ = true;
+    SetWindowTextW(app_custom_name_, L"");
+    updating_apps_ = false;
+    RefreshCustomAppOptions();
+    UpdateChrome();
+  }
+  void UpdateAppDetails(bool changed) {
+    if (!app_detail_) return;
+    updating_apps_ = true;
+    const bool found = app_choices_.count(app_selected_) != 0;
+    const bool enabled = HasSelectedApp();
+    std::wstring caption = app_visible_.empty() && !app_query_.empty()
+        ? L"未找到匹配的应用" : L"请先选择应用";
+    std::wstring paths;
+    if (found) {
+      const auto& app = app_choices_.at(app_selected_);
+      caption = L"当前应用：" + app.name;
+      if (weasel::app_discovery::Fold(app.name) != weasel::app_discovery::Fold(app.exe))
+        caption += L"  (" + app.exe + L")";
+      for (const auto& path : app.paths) {
+        if (!paths.empty()) paths += L"\n";
+        paths += path;
+      }
+    }
+    SetWindowTextW(app_detail_, caption.c_str());
+    SetTip(app_detail_, caption);
+    const std::wstring path_line = !app_rules_loaded_ ? L"无法读取应用规则，请重新部署后重试" :
+        !found ? (app_visible_.empty() && !app_query_.empty()
+            ? L"换一个搜索关键词，或者手动选择 EXE" : L"选中应用后即可编辑设置") :
+        paths.empty() ? L"仅按 EXE 文件名匹配" : paths.substr(0, paths.find(L'\n'));
+    SetWindowTextW(app_path_, path_line.c_str());
+    SetTip(app_path_, found && app_rules_loaded_ && !paths.empty() ? paths : path_line);
+    for (const auto& item : app_option_controls_) {
+      EnableWindow(item.second, enabled);
+      SendMessageW(item.second, CB_SETCURSEL,
+          enabled ? AppOptionIndex(item.first, weasel::app_options::Get(app_draft_, SelectedAppKey(), item.first)) : 0, 0);
+      InvalidateRect(item.second, nullptr, FALSE);
+    }
+    if (changed) SetWindowTextW(app_custom_name_, L"");
+    EnableWindow(app_custom_name_, enabled);
+    RefreshCustomAppOptions();
+    updating_apps_ = false;
+  }
+  void ChangeAppOption(const std::string& key, int index) {
+    if (updating_apps_ || !HasSelectedApp() || index < 0 || index > 2 ||
+        !weasel::app_options::ValidOption(key)) return;
+    weasel::app_options::Set(app_draft_, SelectedAppKey(), key,
+        index == 0 ? std::nullopt : std::optional<bool>(index == 1 ? FirstAppOptionValue(key) : !FirstAppOptionValue(key)));
+    UpdateAppDetails(false);
+    UpdateChrome();
+  }
+  void BuildApplications(int width, int& y) {
+    Heading(L"应用偏好", L"", width, y);
+    Label(L"1. 选择应用窗口", kMargin, y, width, 27, false, false, true);
+    y += 30;
+    Label(L"搜索并选中要设置的软件，同名 EXE 共用一套规则。", kMargin, y, width, 36, false, true);
+    y += 38;
+    app_search_ = Control(page_hwnd_, L"EDIT", app_query_,
+        WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    if (app_search_) {
+      SendMessageW(app_search_, EM_SETLIMITTEXT, 256, 0);
+      SendMessageW(app_search_, EM_SETCUEBANNER, TRUE,
+                   reinterpret_cast<LPARAM>(L"搜索软件名、EXE 或路径"));
+      actions_[app_search_] = [this](WORD code, HWND ctl) {
+        if (code == EN_CHANGE && !updating_apps_) {
+          app_query_ = ControlText(ctl);
+          FilterApplications();
+        }
+      };
+      Add(app_search_, kMargin, y, width - 206, 34);
+    }
+    IconButton(Glyph::Refresh, L"刷新", kMargin + width - 196, y, 82, 34,
+               [this] { ScanApplications(); });
+    IconButton(Glyph::FolderOpen, L"选择 EXE", kMargin + width - 104, y, 104, 34,
+               [this] { PickApplication(); });
+    y += 44;
+    app_list_ = Control(page_hwnd_, L"LISTBOX", L"",
+        WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE);
+    Add(app_list_, kMargin, y, width, 148);
+    actions_[app_list_] = [this](WORD code, HWND ctl) {
+      if (code != LBN_SELCHANGE || updating_apps_) return;
+      const auto index = SendMessageW(ctl, LB_GETCURSEL, 0, 0);
+      if (index >= 0 && static_cast<size_t>(index) < app_visible_.size()) {
+        app_selected_ = app_visible_[index];
+        UpdateAppDetails(true);
+      }
+    };
+    y += 164;
+    GeneralSection(L"2. 设置窗口内的输入行为", width, y);
+    app_detail_ = Control(page_hwnd_, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_NOTIFY,
+                          0, section_);
+    Add(app_detail_, kMargin, y, width, 26);
+    y += 26;
+    app_path_ = Control(page_hwnd_, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 0, small_);
+    Add(app_path_, kMargin, y, width, 24);
+    y += 34;
+    for (const auto& field : kCommonAppOptions) {
+      Label(field.label, kMargin, y + 3, 142, 28);
+      const auto key = std::string(field.key);
+      app_option_controls_[key] = Combo({L"不单独设置", field.first, field.second}, 0,
+          kMargin + 152, y, width - 152, false,
+          [this, key](int index) { ChangeAppOption(key, index); });
+      y += 38;
+    }
+    y += 6;
+    Rule(kMargin, y, width);
+    y += 12;
+    Label(L"自定义选项（高级）", kMargin, y + 3, width - 106, 28, false, false, true);
+    app_custom_remove_ = IconButton(Glyph::Trash, L"删除", kMargin + width - 90, y, 90, 32,
+        [this] { CommitCustomAppOption(true); });
+    SetTip(app_custom_remove_, L"删除选中的自定义规则，恢复默认");
+    y += 40;
+    app_custom_name_ = Control(page_hwnd_, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    const int state_width = 100, add_width = 82, gap = 8;
+    const int name_width = width - state_width - add_width - 2 * gap;
+    if (app_custom_name_) {
+      SendMessageW(app_custom_name_, EM_SETLIMITTEXT, 128, 0);
+      SendMessageW(app_custom_name_, EM_SETCUEBANNER, TRUE,
+                   reinterpret_cast<LPARAM>(L"option 原始名称"));
+      actions_[app_custom_name_] = [this](WORD code, HWND) {
+        if (code == EN_CHANGE && !updating_apps_) UpdateCustomAppOption();
+      };
+      Add(app_custom_name_, kMargin, y, name_width, 32);
+    }
+    app_custom_state_ = Combo({L"开启", L"关闭"}, 0,
+        kMargin + name_width + gap, y, state_width, false, [](int) {});
+    app_custom_add_ = IconButton(Glyph::Check, L"添加", kMargin + width - add_width, y, add_width, 32,
+        [this] { CommitCustomAppOption(false); });
+    y += 40;
+    app_custom_list_ = Control(page_hwnd_, L"LISTBOX", L"",
+        WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, WS_EX_CLIENTEDGE);
+    Add(app_custom_list_, kMargin, y, width, 108);
+    SetTip(app_custom_list_, L"选中已有规则可修改开关状态或删除");
+    actions_[app_custom_list_] = [this](WORD code, HWND ctl) {
+      if (code != LBN_SELCHANGE || updating_apps_) return;
+      const auto index = SendMessageW(ctl, LB_GETCURSEL, 0, 0);
+      if (index < 0 || static_cast<size_t>(index) >= app_custom_keys_.size()) return;
+      const auto name = u8tow(app_custom_keys_[index]);
+      updating_apps_ = true;
+      SetWindowTextW(app_custom_name_, name.c_str());
+      updating_apps_ = false;
+      UpdateCustomAppOption();
+    };
+    y += 118;
+    Label(L"自定义选项需方案支持；全部改动在点击右下角「应用」后生效。", kMargin, y, width, 38, false, true);
+    y += 44;
+    FilterApplications();
+  }
+  void SaveAppRules() {
+    if (!AppRulesDirty()) return;
+    const auto changes = weasel::app_options::Diff(app_original_, app_draft_);
+    RunJob(L"正在应用程序专属设置…", [this, changes] {
+      return configurator_.WithMaintenance([&] {
+        const auto user = WeaselUserDataPath();
+        const auto custom = user / L"weasel.custom.yaml";
+        const auto compiled = user / L"build" / L"weasel.yaml";
+        return weasel::theme::WithCustomizationRollback(Rime(), custom, compiled, [&] {
+          auto root = weasel::theme::Parse(weasel::theme::ReadThemeFile(custom));
+          const auto effective = weasel::theme::Parse(weasel::theme::ReadThemeFile(compiled));
+          weasel::app_options::StoreChanges(root, effective, changes);
+          return weasel::theme::SaveNativeCustomization(Rime(), custom, root) &&
+              weasel::theme::DeployVerified(Rime(), custom, compiled,
+                  [&](const YAML::Node& output) { return weasel::app_options::Matches(output, changes); });
+        }, [] { RecordMaintenanceEvent("Application preferences rollback failed."); }) ? 0 : 1;
+      });
+    }, [this](bool ok) {
+      if (ok) LoadAppRules();
+      SetStatus(ok && app_rules_loaded_ ? L"应用偏好已生效" : L"应用偏好保存或部署失败，请查看日志",
+                ok && app_rules_loaded_ ? StatusKind::Success : StatusKind::Error);
+      BuildPage();
+    });
+  }
+
   void LoadThemes() {
     themes_.clear();
     themes_selected_ = {};
@@ -2267,10 +2739,706 @@ class SettingsCenter {
     return themes_.size();
   }
 
+  // Global settings show the current global scope, not a transient option
+  // from an arbitrary input window. Schema/app exceptions remain runtime-only.
+  weasel::UIStyle ResolvedStyle() const {
+    auto style = general_base_style_;
+    weasel::font_settings::Apply(font_draft_, style,
+        [](const std::string& value) { return u8tow(value); });
+    weasel::behavior::Apply(general_draft_.overrides, style,
+        [](const std::string& value) { return u8tow(value); });
+    weasel::behavior::NormalizeLayout(style);
+    return style;
+  }
+
+  static void SetOverride(weasel::behavior::Values& draft,
+      const weasel::behavior::Values& original, const std::string& key,
+      const std::string& value, const std::string& inherited) {
+    // Returning to an inherited value without an original override is a
+    // no-op. Existing explicitly pinned values remain pinned until reset.
+    if (!original.count(key) && value == inherited) draft.erase(key);
+    else draft[key] = value;
+  }
+
+  static std::wstring& FontFace(weasel::UIStyle& fonts, size_t role) {
+    return role == 0 ? fonts.font_face : role == 1 ? fonts.label_font_face : fonts.comment_font_face;
+  }
+  static const std::wstring& FontFace(const weasel::UIStyle& fonts, size_t role) {
+    return role == 0 ? fonts.font_face : role == 1 ? fonts.label_font_face : fonts.comment_font_face;
+  }
+  static int& FontPoint(weasel::UIStyle& fonts, size_t role) {
+    return role == 0 ? fonts.font_point : role == 1 ? fonts.label_font_point : fonts.comment_font_point;
+  }
+  weasel::UIStyle FontSeed() const {
+    auto seed = ResolvedStyle();
+    if (seed.font_face.empty()) seed.font_face = L"Microsoft YaHei";
+    if (seed.label_font_face.empty()) seed.label_font_face = seed.font_face;
+    if (seed.comment_font_face.empty()) seed.comment_font_face = seed.font_face;
+    if (seed.font_point < 1 || seed.font_point > 200) seed.font_point = 12;
+    if (seed.label_font_point < 0 || seed.label_font_point > 200) seed.label_font_point = seed.font_point;
+    if (seed.comment_font_point < 0 || seed.comment_font_point > 200) seed.comment_font_point = seed.font_point;
+    return seed;
+  }
+  void ResetFontSizeText() {
+    auto fonts = FontSeed();
+    for (size_t role = 0; role < 3; ++role)
+      font_size_text_[role] = std::to_wstring(FontPoint(fonts, role));
+  }
+  std::wstring FontExpression(size_t role) const {
+    const auto key = weasel::font_settings::kFaceKeys[role];
+    const auto found = font_draft_.find(key);
+    if (found != font_draft_.end() && (!found->second.empty() || role == 0))
+      return u8tow(found->second);
+    return FontFace(FontSeed(), role);
+  }
+  void SetFontFace(size_t role, const std::wstring& face) {
+    auto base = general_base_style_;
+    auto inherited = FontFace(base, role);
+    if (inherited.empty()) inherited = base.font_face.empty() ? L"Microsoft YaHei" : base.font_face;
+    SetOverride(font_draft_, font_original_, weasel::font_settings::kFaceKeys[role],
+                wtou8(face), wtou8(inherited));
+  }
+  void SetFontPoint(size_t role, int point) {
+    auto base = general_base_style_;
+    SetOverride(font_draft_, font_original_, weasel::font_settings::kPointKeys[role],
+                std::to_string(point), std::to_string(FontPoint(base, role)));
+  }
+  void ResetFontField(size_t role, bool point) {
+    RequestPersonalOverrideCleanup();
+    font_draft_.erase(point ? weasel::font_settings::kPointKeys[role] :
+                             weasel::font_settings::kFaceKeys[role]);
+    if (point) {
+      auto fonts = FontSeed();
+      font_size_text_[role] = std::to_wstring(FontPoint(fonts, role));
+    }
+    FontChanged();
+    BuildPage();
+  }
+  bool FontDraftValid() const {
+    if (page_ != Page::CandidateStyle) return true;
+    auto fonts = FontSeed();
+    for (size_t role = 0; role < 3; ++role) {
+      int point = 0;
+      const auto key = weasel::font_settings::kFaceKeys[role];
+      const auto face = font_draft_.find(key);
+      if (face != font_draft_.end()) {
+        const auto previous = font_original_.find(key);
+        const bool unchanged = previous != font_original_.end() && previous->second == face->second;
+        if (!unchanged && (!weasel::font_settings::Valid(key, face->second) ||
+            (!face->second.empty() && !weasel::font_preview::Valid(u8tow(face->second))))) return false;
+      }
+      if (!weasel::behavior::ParseNumber(wtou8(font_size_text_[role]), 200, point) ||
+          (role == 0 && point == 0) || point != FontPoint(fonts, role)) return false;
+    }
+    return true;
+  }
+  void FontChanged() {
+    if (font_preview_hwnd_) InvalidateRect(font_preview_hwnd_, nullptr, FALSE);
+    if (!FontDraftValid())
+      SetStatus(L"请检查字体表达式和字号（候选 1–200，序号及注释 0–200）", StatusKind::Error);
+    else if (status_kind_ == StatusKind::Error)
+      SetStatus(L"设置尚未应用", StatusKind::Info);
+    UpdateChrome();
+  }
+  void BuildFonts(int width, int& y) {
+    Label(L"字体与字号", kMargin, y, width, 27, false, false, true);
+    y += 32;
+    if (font_families_.empty()) font_families_ = weasel::font_preview::InstalledFamilies();
+    auto fonts = FontSeed();
+    const std::array<const wchar_t*, 3> roles{L"候选文字", L"候选序号", L"注释文字"};
+    const int label_width = 88, point_width = 64, gap = 8, reset_width = 30;
+    for (size_t role = 0; role < roles.size(); ++role) {
+      Label(roles[role], kMargin, y + 4, label_width, 28);
+      const auto primary = weasel::font_preview::Primary(FontFace(fonts, role));
+      auto choices = font_families_;
+      if (std::find(choices.begin(), choices.end(), primary) == choices.end())
+        choices.insert(choices.begin(), primary);
+      const auto selected = std::find(choices.begin(), choices.end(), primary);
+      const int family_width = (std::max)(70, width - label_width - point_width - gap*4 - 2*reset_width - 24);
+      Combo(choices, static_cast<int>(selected-choices.begin()), kMargin+label_width, y,
+          family_width, true, [this, role, choices](int index) {
+            if (index < 0 || index >= static_cast<int>(choices.size())) return;
+            const auto face = weasel::font_preview::ReplacePrimary(FontExpression(role), choices[index]);
+            SetFontFace(role, face);
+            // Keep the selected combo, keyboard focus and scroll position.
+            // Only the optional expression editor and preview need updating.
+            if (font_expression_edits_[role]) {
+              // WM_SETTEXT can synchronously emit EN_CHANGE and replace
+              // the draft string. Keep the message buffer independent.
+              const auto expression = face;
+              SetWindowTextW(font_expression_edits_[role], expression.c_str());
+            }
+            FontChanged();
+          });
+      const int family_reset_x = kMargin + label_width + family_width + gap;
+      const auto reset_face = IconButton(Glyph::Refresh, L"", family_reset_x, y, reset_width, 32,
+          [this, role] { ResetFontField(role, false); });
+      SetTip(reset_face, std::wstring(L"恢复默认") + roles[role] + L"字体");
+      const int point_x = family_reset_x + reset_width + gap;
+      const auto point = Control(page_hwnd_, L"EDIT", font_size_text_[role],
+          WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER, WS_EX_CLIENTEDGE);
+      if (point) {
+        SendMessageW(point, EM_SETLIMITTEXT, 3, 0);
+        actions_[point] = [this, role](WORD code, HWND ctl) {
+          if (code != EN_CHANGE) return;
+          font_size_text_[role] = ControlText(ctl);
+          int value = 0;
+          if (weasel::behavior::ParseNumber(wtou8(font_size_text_[role]), 200, value) &&
+              (role != 0 || value > 0)) SetFontPoint(role, value);
+          FontChanged();
+        };
+        Add(point, point_x, y, point_width, 32);
+        SetTip(point, role == 0 ? L"候选字号：1–200 pt" : L"字号：0–200 pt，0 隐藏");
+      }
+      Label(L"pt", point_x + point_width + 4, y+4, 22, 28);
+      const auto reset_point = IconButton(Glyph::Refresh, L"", kMargin + width - reset_width, y, reset_width, 32,
+          [this, role] { ResetFontField(role, true); });
+      SetTip(reset_point, std::wstring(L"恢复默认") + roles[role] + L"字号");
+      y += 40;
+    }
+    {
+      IconButton(Glyph::Sliders, font_advanced_ ? L"收起字体高级设置" : L"字体回退与字重",
+          kMargin, y, 176, 32, [this] { font_advanced_ = !font_advanced_; BuildPage(); });
+      y += 40;
+      if (font_advanced_) {
+        Label(L"可按顺序设置回退字体、字重、字形及 Unicode 范围；逗号分隔字体。",
+            kMargin, y, width, 40, false, true);
+        y += 44;
+        for (size_t role = 0; role < roles.size(); ++role) {
+          Label(roles[role], kMargin, y+4, label_width, 30);
+          auto input = Control(page_hwnd_, L"EDIT", FontExpression(role),
+              WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+          if (input) {
+            font_expression_edits_[role] = input;
+            SendMessageW(input, EM_SETLIMITTEXT, 1024, 0);
+            actions_[input] = [this, role](WORD code, HWND ctl) {
+              if (code != EN_CHANGE) return;
+              SetFontFace(role, ControlText(ctl));
+              FontChanged();
+            };
+            Add(input, kMargin+label_width, y, width-label_width, 32);
+            SetTip(input, L"示例：Microsoft YaHei:bold, LXGW WenKai:4e00:9fff");
+          }
+          y += 39;
+        }
+        // Easy append of an installed fallback without entering its name.
+        GeneralChoice(L"回退目标", {roles[0], roles[1], roles[2]},
+            static_cast<int>(font_fallback_role_), width, y,
+            [this](int index) {
+              if (index >= 0 && index < 3) { font_fallback_role_ = index; BuildPage(); }
+            });
+        weasel::font_preview::Attributes attrs;
+        std::vector<weasel::font_preview::Mapping> mappings;
+        weasel::font_preview::Parse(FontFace(fonts, font_fallback_role_), attrs, mappings);
+        const std::vector<std::wstring> style_values{L"", L"italic", L"oblique"};
+        GeneralChoice(L"字形", {L"正常", L"斜体", L"倾斜"},
+            attrs.style == DWRITE_FONT_STYLE_ITALIC ? 1 : attrs.style == DWRITE_FONT_STYLE_OBLIQUE ? 2 : 0,
+            width, y, [this, style_values](int index) {
+              if (index < 0 || index >= 3) return;
+              SetFontFace(font_fallback_role_, weasel::font_preview::SetAttribute(
+                  FontExpression(font_fallback_role_), false, style_values[index]));
+              BuildPage();
+            });
+        const std::vector<std::wstring> weight_values{L"thin", L"extra_light", L"light",
+            L"", L"medium", L"semi_bold", L"bold", L"extra_bold", L"black", L"extra_black"};
+        const std::vector<DWRITE_FONT_WEIGHT> weights{DWRITE_FONT_WEIGHT_THIN,
+            DWRITE_FONT_WEIGHT_EXTRA_LIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_BLACK, DWRITE_FONT_WEIGHT_EXTRA_BLACK};
+        auto current_weight = std::find(weights.begin(), weights.end(), attrs.weight);
+        GeneralChoice(L"字重", {L"极细", L"特细", L"细", L"正常", L"中等", L"半粗", L"粗", L"特粗", L"黑", L"特黑"},
+            current_weight == weights.end() ? 3 : static_cast<int>(current_weight-weights.begin()),
+            width, y, [this, weight_values](int index) {
+              if (index < 0 || index >= static_cast<int>(weight_values.size())) return;
+              SetFontFace(font_fallback_role_, weasel::font_preview::SetAttribute(
+                  FontExpression(font_fallback_role_), true, weight_values[index]));
+              BuildPage();
+            });
+        Label(L"回退字符范围（可留空）", kMargin, y, width, 26);
+        y += 28;
+        for (int endpoint = 0; endpoint < 2; ++endpoint) {
+          const int cell = (width-12)/2;
+          const auto input = Control(page_hwnd_, L"EDIT", font_fallback_range_[endpoint],
+              WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+          if (input) {
+            SendMessageW(input, EM_SETLIMITTEXT, 6, 0);
+            SendMessageW(input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
+                endpoint == 0 ? L"起始：4e00" : L"结束：9fff"));
+            actions_[input] = [this, endpoint](WORD code, HWND ctl) {
+              if (code == EN_CHANGE) font_fallback_range_[endpoint] = ControlText(ctl);
+            };
+            Add(input, kMargin+endpoint*(cell+12), y, cell, 32);
+          }
+        }
+        y += 40;
+        if (!font_families_.empty()) {
+          const int button_width = 92;
+          Combo(font_families_, (std::min)(font_fallback_index_, static_cast<int>(font_families_.size())-1),
+              kMargin, y, width-button_width-10, true, [this](int index) {
+                if (index >= 0) font_fallback_index_ = index;
+              });
+          PageButton(L"追加回退", kMargin+width-button_width, y, button_width, 32, [this] {
+            if (font_fallback_index_ < 0 ||
+                font_fallback_index_ >= static_cast<int>(font_families_.size())) return;
+            const auto face = FontExpression(font_fallback_role_);
+            UINT32 first = 0, last = 0x10ffff;
+            if (!weasel::font_preview::Range(font_fallback_range_[0], 0, first) ||
+                !weasel::font_preview::Range(font_fallback_range_[1], 0x10ffff, last) || first > last) {
+              SetStatus(L"字符范围无效，请填写 0–10ffff 的十六进制值", StatusKind::Error);
+              UpdateChrome();
+              return;
+            }
+            auto next = face + L"," + font_families_[font_fallback_index_];
+            if (!font_fallback_range_[0].empty() || !font_fallback_range_[1].empty())
+              next += L":" + font_fallback_range_[0] + L":" + font_fallback_range_[1];
+            if (wtou8(next).size() > 1024) {
+              SetStatus(L"字体回退链过长", StatusKind::Error); UpdateChrome(); return;
+            }
+            SetFontFace(font_fallback_role_, next);
+            font_fallback_range_ = {};
+            BuildPage();
+          });
+          y += 40;
+        }
+      }
+    }
+    // All three roles preview in the same embedded control, at their draft
+    // sizes. Zero-sized labels/comments are intentionally not drawn.
+    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC", L"聪明的输入法懂我心意",
+        SS_OWNERDRAW | SS_NOPREFIX);
+    Add(font_preview_hwnd_, kMargin, y, width, 130);
+    y += 142;
+  }
+
+  void RequestPersonalOverrideCleanup() {
+    try {
+      auto root = weasel::theme::Parse(weasel::theme::ReadThemeFile(
+          WeaselUserDataPath() / L"weasel.custom.yaml"));
+      cleanup_personal_overrides_ |= weasel::theme::PruneEmptyPersonalOverrides(root);
+    } catch (...) {
+      // The normal save path reports unreadable/invalid customization files.
+    }
+  }
+  void ResetGeneralDraft() {
+    cleanup_personal_overrides_ = false;
+    general_draft_ = general_original_;
+    registry_draft_ = registry_original_;
+    font_draft_ = font_original_;
+    ResetFontSizeText();
+    general_duration_text_ = std::to_wstring(general_draft_.duration);
+    general_length_text_ = std::to_wstring(ResolvedStyle().candidate_abbreviate_length);
+  }
+  bool GeneralValid() const {
+    int number = 0;
+    return general_loaded_ && FontDraftValid() &&
+        weasel::behavior::ParseNumber(wtou8(general_duration_text_), 60000, number) &&
+        (page_ != Page::CandidateStyle ||
+         weasel::behavior::ParseNumber(wtou8(general_length_text_), 4096, number)) &&
+        weasel::general::Valid(general_draft_);
+  }
+  bool GeneralDirty() const {
+    return IsPersonalSettingsPage(page_) && general_loaded_ &&
+        (cleanup_personal_overrides_ || !GeneralValid() || general_draft_ != general_original_ ||
+         registry_draft_ != registry_original_ || font_draft_ != font_original_);
+  }
+  void LoadNotificationChoices() {
+    notification_choices_.clear();
+    notification_choices_["schema"] = L"输入方案切换";
+    notification_choices_["ascii_mode"] = L"中英文切换";
+    notification_choices_["ascii_punct"] = L"中英文标点";
+    notification_choices_["full_shape"] = L"全角 / 半角";
+    auto* api = Rime();
+    const auto add = [&](const std::string& key, const std::wstring& label) {
+      if (key != "always" && weasel::general::ValidOption(key) &&
+          notification_choices_.size() < 512)
+        notification_choices_.emplace(key, label.empty() ? u8tow(key) : label);
+    };
+    for (const auto& schema : compiled_) {
+      RimeConfig config{};
+      if (!api->schema_open(schema.id.c_str(), &config)) continue;
+      const auto get = [&](const std::string& path) {
+        const char* raw = api->config_get_cstring(&config, path.c_str());
+        return raw ? std::string(raw) : std::string();
+      };
+      RimeConfigIterator switches{};
+      if (api->config_begin_list(&switches, &config, "switches")) {
+        while (api->config_next(&switches)) {
+          const std::string path = switches.path;
+          const auto key = get(path + "/name");
+          const auto off = get(path + "/states/@0");
+          const auto on = get(path + "/states/@1");
+          if (!key.empty())
+            add(key, !off.empty() && !on.empty() ? u8tow(off + " / " + on) : u8tow(key));
+          RimeConfigIterator options{};
+          if (api->config_begin_list(&options, &config, (path + "/options").c_str())) {
+            int index = 0;
+            while (api->config_next(&options)) {
+              const auto option = get(options.path);
+              const auto label = get(path + "/states/@" + std::to_string(index++));
+              add(option, u8tow(label));
+            }
+            api->config_end(&options);
+          }
+        }
+        api->config_end(&switches);
+      }
+      api->config_close(&config);
+    }
+    for (const auto& key : general_draft_.options)
+      notification_choices_.emplace(key, u8tow(key));
+  }
+  void LoadGeneralSettings() {
+    general_loaded_ = false;
+    try {
+      const auto built = WeaselUserDataPath() / L"build" / L"weasel.yaml";
+      const auto bytes = weasel::theme::ReadThemeFile(built);
+      if (bytes.empty()) return;
+      const auto compiled = weasel::theme::Parse(bytes);
+      general_original_ = weasel::general::Read(compiled);
+      font_original_ = weasel::theme::ReadFontOverrides(compiled);
+      RimeConfig config{};
+      if (!Rime()->config_open("weasel", &config)) return;
+      char theme[256]{};
+      if (IsUserDarkMode()) Rime()->config_get_string(&config, "style/color_scheme_dark", theme, sizeof(theme));
+      general_base_style_ = weasel::UIStyle();
+      LoadWeaselUIStyle(&config, general_base_style_, true, theme);
+      Rime()->config_close(&config);
+      registry_original_ = weasel::general::ReadRegistry();
+      ResetGeneralDraft();
+      LoadNotificationChoices();
+      general_loaded_ = true;
+    } catch (...) {
+      general_loaded_ = false;
+    }
+  }
+  void GeneralSection(const std::wstring& title, int width, int& y) {
+    Rule(kMargin, y, width);
+    y += 14;
+    Label(title, kMargin, y, width, 27, false, false, true);
+    y += 32;
+  }
+  void GeneralChoice(const std::wstring& title, const std::vector<std::wstring>& choices,
+                     int selected, int width, int& y, std::function<void(int)> change,
+                     const std::wstring& help = L"") {
+    const int col = (std::clamp)(width / 2, 170, 270);
+    Label(title, kMargin, y + 3, width - col - 12, 28);
+    const auto combo = Combo(choices, selected, kMargin + width - col, y, col, true,
+                           std::move(change));
+    if (!help.empty()) SetTip(combo, help);
+    y += 40;
+  }
+  std::string BehaviorValue(const weasel::UIStyle& style, const std::string& key) const {
+    return weasel::behavior::Get(style, key,
+        [](const std::wstring& text) { return wtou8(text); });
+  }
+  void SetBehavior(const std::string& key, const std::string& value) {
+    SetOverride(general_draft_.overrides, general_original_.overrides,
+                key, value, BehaviorValue(general_base_style_, key));
+  }
+  void ResetBehavior(const std::string& key) {
+    RequestPersonalOverrideCleanup();
+    general_draft_.overrides.erase(key);
+    if (key == "candidate_abbreviate_length")
+      general_length_text_ = std::to_wstring(ResolvedStyle().candidate_abbreviate_length);
+    if (GeneralValid() && status_kind_ == StatusKind::Error)
+      SetStatus(L"设置尚未应用", StatusKind::Info);
+    BuildPage();
+  }
+  void BehaviorChoice(const char* field, const std::wstring& title,
+                      const std::vector<std::pair<std::string, std::wstring>>& values,
+                      int width, int& y, const std::wstring& help = L"") {
+    const std::string key(field);
+    const auto style = ResolvedStyle();
+    const auto current = BehaviorValue(style, key);
+    std::vector<std::wstring> labels;
+    int selected = -1;
+    for (const auto& value : values) {
+      labels.push_back(value.second);
+      if (current == value.first) selected = static_cast<int>(labels.size()) - 1;
+    }
+    // A legacy custom label pattern can be inherited without replacing it.
+    if (selected < 0) {
+      selected = static_cast<int>(labels.size());
+      labels.push_back(u8tow(current));
+    }
+    const int reset = 30, col = (std::clamp)(width / 2, 170, 270);
+    Label(title, kMargin, y + 3, width - col - 12, 28);
+    const bool enabled = key != "inline_preedit" || !weasel::behavior::FullscreenDisablesInline(style);
+    const auto combo = Combo(labels, selected, kMargin + width - col, y, col - reset - 8,
+        enabled, [this, key, values](int index) {
+          if (index < 0 || index >= static_cast<int>(values.size())) return;
+          SetBehavior(key, values[index].first);
+          if (key == "antialias_mode" && font_preview_hwnd_)
+            InvalidateRect(font_preview_hwnd_, nullptr, FALSE);
+          UpdateChrome();
+        });
+    if (!enabled) SetTip(combo, L"当前全屏布局不支持行内预编辑");
+    else if (!help.empty()) SetTip(combo, help);
+    const auto button = IconButton(Glyph::Refresh, L"", kMargin + width - reset, y, reset, 32,
+        [this, key] { ResetBehavior(key); });
+    SetTip(button, L"恢复默认：" + title);
+    y += 40;
+  }
+  void GeneralNumber(const std::wstring& title, bool duration, int width, int& y) {
+    const int col = (std::clamp)(width / 2, 170, 270), reset = 30;
+    Label(title, kMargin, y + 3, width - col - 12, 28);
+    const auto& value = duration ? general_duration_text_ : general_length_text_;
+    auto input = Control(page_hwnd_, L"EDIT", value,
+        WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER, WS_EX_CLIENTEDGE);
+    if (input) {
+      SendMessageW(input, EM_SETLIMITTEXT, 5, 0);
+      SendMessageW(input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
+          duration ? L"0–60000" : L"0 不限制"));
+      actions_[input] = [this, duration](WORD code, HWND ctl) {
+        if (code != EN_CHANGE) return;
+        auto& draft = duration ? general_duration_text_ : general_length_text_;
+        draft = ControlText(ctl);
+        int number = 0;
+        if (weasel::behavior::ParseNumber(wtou8(draft), duration ? 60000 : 4096, number)) {
+          if (duration) general_draft_.duration = number;
+          else SetBehavior("candidate_abbreviate_length", std::to_string(number));
+        }
+        if (!GeneralValid())
+          SetStatus(L"请检查数值范围或至少勾选一个提示项目", StatusKind::Error);
+        else if (status_kind_ == StatusKind::Error)
+          SetStatus(L"设置尚未应用", StatusKind::Info);
+        UpdateChrome();
+      };
+      Add(input, kMargin + width - col, y, duration ? col : col - reset - 8, 32);
+      if (!duration) SetTip(input, L"0 不限制候选文字长度");
+    }
+    if (!duration) {
+      const auto button = IconButton(Glyph::Refresh, L"", kMargin + width - reset, y, reset, 32,
+          [this] { ResetBehavior("candidate_abbreviate_length"); });
+      SetTip(button, L"恢复默认：" + title);
+    }
+    y += 39;
+  }
+  void BuildNotificationOptions(int width, int& y) {
+    const bool wide = width >= 510;
+    const int cols = wide ? 2 : 1;
+    const int cell = width / cols;
+    int index = 0;
+    for (const auto& item : notification_choices_) {
+      const auto key = item.first;
+      const auto label = item.second == u8tow(key) ? item.second :
+          item.second + L" · " + u8tow(key);
+      Checkbox(label, kMargin + (index % cols) * cell, y + (index / cols) * 32,
+          cell - 10, general_draft_.options.count(key) != 0, true,
+          [this, key](bool checked) {
+            if (checked) general_draft_.options.insert(key);
+            else general_draft_.options.erase(key);
+            if (!GeneralValid()) SetStatus(L"至少勾选一个提示项目，或关闭提示", StatusKind::Error);
+            else SetStatus(L"设置尚未应用", StatusKind::Info);
+            UpdateChrome();
+          });
+      ++index;
+    }
+    y += ((index + cols - 1) / cols) * 32 + 6;
+    HWND input = Control(page_hwnd_, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    if (input) {
+      SendMessageW(input, EM_SETLIMITTEXT, 256, 0);
+      SendMessageW(input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"其他方案 option"));
+      Add(input, kMargin, y, width - 106, 32);
+    }
+    IconButton(Glyph::Check, L"添加", kMargin + width - 96, y, 96, 32,
+        [this, input] {
+          const auto key = wtou8(ControlText(input));
+          if (!weasel::general::ValidOption(key) || key == "always") {
+            SetStatus(L"请输入有效的 option 名称", StatusKind::Error); UpdateChrome(); return;
+          }
+          notification_choices_[key] = u8tow(key);
+          general_draft_.options.insert(key);
+          BuildPage();
+        });
+    y += 42;
+  }
+  void BuildCandidateStyle(int width, int& y) {
+    Heading(L"候选样式", L"全局个人样式，恢复按钮移除单项覆盖。", width, y);
+    if (!general_loaded_) {
+      Label(L"无法读取已部署的前端配置，请重新部署或重试。", kMargin, y, width, 40);
+      y += 46;
+      IconButton(Glyph::Refresh, L"重新读取", kMargin, y, 126, 34,
+          [this] { LoadGeneralSettings(); BuildPage(); });
+      y += 44;
+      return;
+    }
+    IconButton(Glyph::Refresh, L"恢复候选样式默认", kMargin, y, 180, 32, [this] {
+      RequestPersonalOverrideCleanup();
+      font_draft_.clear();
+      for (const auto* key : {"antialias_mode", "layout_type", "layout_align_type",
+          "vertical_auto_reverse", "vertical_right_to_left", "vertical_text_left_to_right",
+          "vertical_text_with_wrap", "label_format", "preedit_type", "candidate_abbreviate_length"})
+        general_draft_.overrides.erase(key);
+      ResetFontSizeText();
+      general_length_text_ = std::to_wstring(ResolvedStyle().candidate_abbreviate_length);
+      SetStatus(L"设置尚未应用", StatusKind::Info);
+      BuildPage();
+    });
+    y += 42;
+    BuildFonts(width, y);
+    GeneralSection(L"字体渲染", width, y);
+    BehaviorChoice("antialias_mode", L"抗锯齿方式",
+        {{"default", L"系统默认"}, {"cleartype", L"ClearType"},
+         {"grayscale", L"灰度"}, {"aliased", L"无抗锯齿"}}, width, y);
+    GeneralSection(L"候选布局", width, y);
+    BehaviorChoice("layout_type", L"候选排列",
+        {{"horizontal", L"横排"}, {"vertical", L"竖排"},
+         {"vertical_text", L"文字竖排"}, {"horizontal+fullscreen", L"横排全屏"},
+         {"vertical+fullscreen", L"竖排全屏"}, {"vertical_text+fullscreen", L"文字竖排全屏"}}, width, y);
+    BehaviorChoice("layout_align_type", L"对齐方式",
+        {{"top", L"顶部"}, {"center", L"居中"}, {"bottom", L"底部"}}, width, y);
+    const std::vector<std::pair<std::string, std::wstring>> on_off = {
+        {"true", L"开启"}, {"false", L"关闭"}};
+    BehaviorChoice("vertical_auto_reverse", L"竖排自动反转", on_off, width, y,
+        L"竖排候选窗口移动到光标上方时反转候选顺序。");
+    BehaviorChoice("vertical_right_to_left", L"竖直布局方向",
+        {{"false", L"从左到右"}, {"true", L"从右到左"}}, width, y);
+    BehaviorChoice("vertical_text_left_to_right", L"文字竖排方向",
+        {{"false", L"从右到左"}, {"true", L"从左到右"}}, width, y);
+    BehaviorChoice("vertical_text_with_wrap", L"竖排自动换行", on_off, width, y);
+    GeneralSection(L"候选显示", width, y);
+    BehaviorChoice("label_format", L"候选序号格式",
+        {{"%s.", L"1."}, {"%s", L"1"}, {"[%s]", L"[1]"},
+         {"%s)", L"1)"}, {"%s、", L"1、"}, {"", L"不显示"}}, width, y);
+    BehaviorChoice("preedit_type", L"预编辑显示内容",
+        {{"composition", L"编码"}, {"preview", L"预览"}, {"preview_all", L"完整预览"}}, width, y);
+    GeneralNumber(L"候选文字最大显示长度", false, width, y);
+  }
+
+  void BuildGeneral(int width, int& y) {
+    using N = weasel::general::Notifications;
+    Heading(L"通用设置", L"", width, y);
+    if (!general_loaded_) {
+      Label(L"无法读取已部署的前端配置，请重新部署或重试。", kMargin, y, width, 40);
+      y += 46;
+      IconButton(Glyph::Refresh, L"重新读取", kMargin, y, 126, 34,
+          [this] { LoadThemes(); LoadGeneralSettings(); BuildPage(); });
+      y += 44;
+      return;
+    }
+    GeneralSection(L"输入行为", width, y);
+    GeneralChoice(L"跨窗口共享中英文状态", {L"关闭", L"开启"},
+        general_draft_.global_ascii ? 1 : 0, width, y,
+        [this](int index) { if (index >= 0) general_draft_.global_ascii = index == 1; UpdateChrome(); },
+        L"有应用专属初始输入模式的窗口不参与全局同步。");
+    GeneralChoice(L"系统输入法开关行为", {L"切换中英文", L"真正启用 / 停用输入法"},
+        registry_draft_.toggle_ime ? 1 : 0, width, y,
+        [this](int index) { if (index >= 0) registry_draft_.toggle_ime = index == 1; UpdateChrome(); },
+        L"控制 Windows 的输入法开关事件（例如系统设置的 Ctrl+Space），不是更改快捷键。");
+    const std::vector<std::pair<std::string, std::wstring>> on_off = {
+        {"true", L"开启"}, {"false", L"关闭"}};
+    BehaviorChoice("inline_preedit", L"行内预编辑", on_off, width, y,
+        L"应用专属行内预编辑优先；全屏横排或竖直候选窗口不启用行内预编辑。");
+    GeneralSection(L"候选窗口交互", width, y);
+    BehaviorChoice("paging_on_scroll", L"鼠标滚轮行为",
+        {{"true", L"翻页"}, {"false", L"逐项选择"}}, width, y);
+    BehaviorChoice("hover_type", L"鼠标悬停行为",
+        {{"none", L"无效果"}, {"semi_hilite", L"仅高亮"}, {"hilite", L"切换候选"}}, width, y);
+    BehaviorChoice("enhanced_position", L"候选窗口增强定位", on_off, width, y);
+    GeneralSection(L"状态提示", width, y);
+    GeneralChoice(L"状态变化提示", {L"全部", L"关闭", L"自定义项目"},
+        static_cast<int>(general_draft_.notifications), width, y,
+        [this](int index) {
+          if (index < 0 || index > 2) return;
+          general_draft_.notifications = static_cast<N>(index);
+          if (general_draft_.notifications == N::Selected && general_draft_.options.empty())
+            general_draft_.options.insert("ascii_mode");
+          BuildPage();
+        });
+    if (general_draft_.notifications == N::Selected)
+      BuildNotificationOptions(width, y);
+    Checkbox(L"允许输入方案单独定义提示项目", kMargin, y, width,
+        !general_draft_.force_notifications, true, [this](bool checked) {
+          general_draft_.force_notifications = !checked;
+          UpdateChrome();
+        });
+    y += 36;
+    GeneralNumber(L"提示持续时间（毫秒）", true, width, y);
+    BehaviorChoice("ascii_tip_follow_cursor", L"状态提示位置",
+        {{"true", L"跟随鼠标指针"}, {"false", L"原输入位置"}}, width, y);
+    BehaviorChoice("display_tray_icon", L"系统托盘图标", on_off, width, y,
+        L"关闭后可从开始菜单打开输入法设置。");
+    GeneralSection(L"高级设置", width, y);
+    IconButton(Glyph::Sliders, general_advanced_ ? L"收起高级设置" : L"展开高级设置",
+        kMargin, y, 170, 34, [this] { general_advanced_ = !general_advanced_; BuildPage(); });
+    y += 44;
+    if (general_advanced_) {
+      const std::vector<std::string> languages{"auto", "chs", "cht", "eng"};
+      auto language = std::find(languages.begin(), languages.end(), registry_draft_.language);
+      GeneralChoice(L"原生对话框语言", {L"跟随系统", L"简体中文", L"繁體中文", L"English"},
+          language == languages.end() ? 0 : static_cast<int>(language - languages.begin()),
+          width, y, [this, languages](int index) {
+            if (index >= 0 && index < static_cast<int>(languages.size()))
+              registry_draft_.language = languages[index];
+            UpdateChrome();
+          }, L"重启后生效；当前统一设置中心仍以简体中文显示。");
+      GeneralChoice(L"前端调试日志", {L"关闭", L"开启"}, registry_draft_.log ? 1 : 0,
+          width, y, [this](int index) { if (index >= 0) registry_draft_.log = index == 1; UpdateChrome(); },
+          L"用于排查问题，日常使用建议关闭。");
+      BehaviorChoice("click_to_capture", L"点击候选窗口截图", on_off, width, y,
+          L"截图会写入剪贴板，可能覆盖当前剪贴板。");
+    }
+  }
+  void SaveGeneral() {
+    if (!GeneralDirty() || !GeneralValid()) return;
+    const auto before = general_original_, after = general_draft_;
+    const auto registry_before = registry_original_, registry_after = registry_draft_;
+    const auto fonts_before = font_original_, fonts = font_draft_;
+    const bool font_changed = fonts != fonts_before;
+    const bool style_page = page_ == Page::CandidateStyle;
+    const bool yaml_changed = before != after || font_changed || cleanup_personal_overrides_;
+    RunJob(style_page ? L"正在应用候选样式…" : L"正在应用通用设置…",
+        [this, before, after, registry_before, registry_after,
+         fonts_before, fonts, font_changed, yaml_changed] {
+      return configurator_.WithMaintenance([&] {
+        const auto user = WeaselUserDataPath();
+        const auto custom = user / L"weasel.custom.yaml";
+        const auto compiled = user / L"build" / L"weasel.yaml";
+        if (!yaml_changed)
+          return weasel::general::WriteRegistry(registry_before, registry_after) ? 0 : 1;
+        return weasel::theme::WithCustomizationRollback(Rime(), custom, compiled, [&] {
+          auto root = weasel::theme::Parse(weasel::theme::ReadThemeFile(custom));
+          const auto effective = weasel::theme::Parse(weasel::theme::ReadThemeFile(compiled));
+          weasel::general::Store(root, effective, before, after);
+          if (font_changed) weasel::theme::StoreFontChanges(root, effective, fonts_before, fonts);
+          weasel::theme::PruneEmptyPersonalOverrides(root);
+          const auto removed = [&](const char* key) {
+            return !weasel::theme::HasPersonalOverridePatch(root, key) &&
+                weasel::theme::Member(effective, key).IsDefined();
+          };
+          const bool font_removed = removed(weasel::font_settings::kPath);
+          const bool behavior_removed = removed(weasel::behavior::kPath);
+          return weasel::theme::SaveNativeCustomization(Rime(), custom, root) &&
+              weasel::theme::DeployVerified(Rime(), custom, compiled, [&](const YAML::Node& output) {
+                return (!font_removed || !weasel::theme::Member(output, weasel::font_settings::kPath).IsDefined()) &&
+                    (!behavior_removed || !weasel::theme::Member(output, weasel::behavior::kPath).IsDefined()) &&
+                    weasel::general::Matches(output, before, after) &&
+                    (!font_changed || weasel::theme::FontChangesMatch(output, fonts_before, fonts));
+              }) && weasel::general::WriteRegistry(registry_before, registry_after);
+        }, [] { RecordMaintenanceEvent("General settings rollback failed."); }) ? 0 : 1;
+      });
+    }, [this, registry_before, registry_after, style_page](bool ok) {
+      if (ok) {
+        LoadThemes();
+        LoadGeneralSettings();
+        LoadWeaselLogLevelFromRegistry();
+      }
+      SetStatus(ok && general_loaded_ ?
+          (style_page ? L"候选样式已应用" : registry_before.language != registry_after.language ?
+              L"通用设置已应用，原生界面语言将在重启后生效" : L"通用设置已应用") :
+          (style_page ? L"候选样式保存或服务恢复失败，请查看日志" :
+                        L"通用设置保存或服务恢复失败，请查看日志"),
+          ok && general_loaded_ ? StatusKind::Success : StatusKind::Error);
+      BuildPage();
+    });
+  }
+
+
   void BuildThemes(int width, int& y) {
-    Heading(wizard_ ? L"选择候选窗口主题" : L"主题",
+    Heading(wizard_ ? L"选择候选窗口主题" : L"配色",
             wizard_ ? L"选择喜欢的浅色或深色主题，保留默认配色也可以。点击下一步设置输入方式。"
-                    : L"直接选择配色，预览候选窗口。需要更细的调整时进入编辑模式。",
+                    : L"",
             width, y);
     auto light = IconButton(Glyph::Sun, dark_theme_ ? L"浅色主题" : L"✓ 浅色主题",
         kMargin, y, 116, 34, [this] { dark_theme_ = false; BuildPage(); },
@@ -2292,7 +3460,7 @@ class SettingsCenter {
       y += 50;
       return;
     }
-    Label(L"候选窗口预览", kMargin, y, width, 24, false, true);
+    Label(L"候选窗口配色预览", kMargin, y, width, 24, false, true);
     y += 28;
     size_t active = SelectedTheme();
     if (active < themes_.size()) {
@@ -2351,18 +3519,24 @@ class SettingsCenter {
     const auto original = themes_original_;
     RunJob(L"正在应用主题…", [this, selected, original] {
       return configurator_.WithMaintenance([&] {
-        auto* api = Levers();
-        if (!api) return 1;
-        UIStyleSettings settings;
-        if (!LoadOptionalCustomization(api, settings.settings(), L"weasel.custom.yaml")) return 1;
-        for (size_t i = 0; i < 2; ++i) {
-          if (selected[i] == original[i]) continue;
-          if (!api->customize_string(settings.settings(),
-                  i ? "style/color_scheme_dark" : "style/color_scheme",
-                  selected[i].c_str())) return 1;
-        }
-        if (!api->save_settings(settings.settings())) return 1;
-        return Rime()->deploy_config_file("weasel.yaml", "config_version") ? 0 : 1;
+        const auto user = WeaselUserDataPath();
+        return weasel::theme::WithCustomizationRollback(Rime(), user / L"weasel.custom.yaml",
+            user / L"build" / L"weasel.yaml", [&] {
+          auto* api = Levers();
+          if (!api) return false;
+          UIStyleSettings settings;
+          if (!LoadOptionalCustomization(api, settings.settings(), L"weasel.custom.yaml")) return false;
+          for (size_t i = 0; i < 2; ++i) {
+            if (selected[i] == original[i]) continue;
+            if (!api->customize_string(settings.settings(),
+                    i ? "style/color_scheme_dark" : "style/color_scheme",
+                    selected[i].c_str())) return false;
+          }
+          if (!api->save_settings(settings.settings())) return false;
+          return UIStyleSettings::DeploySelectedThemes(
+              selected[0] == original[0] ? std::string() : selected[0],
+              selected[1] == original[1] ? std::string() : selected[1]);
+        }, [] { RecordMaintenanceEvent("Theme selection rollback failed."); }) ? 0 : 1;
       });
     }, [this, then = std::move(then)](bool ok) {
       if (ok) {
@@ -2400,8 +3574,17 @@ class SettingsCenter {
     RunJob(L"正在保存主题…", [this, id = editor.saved_id, code = editor.saved_code,
                               create = editor.created] {
       return configurator_.WithMaintenance([&] {
-        return UIStyleSettings::WriteTheme(id, code, create) &&
-               Rime()->deploy_config_file("weasel.yaml", "config_version") ? 0 : 1;
+        const auto user = WeaselUserDataPath();
+        const auto custom = user / L"weasel.custom.yaml", compiled = user / L"build" / L"weasel.yaml";
+        const auto expected = weasel::theme::Import(code).theme;
+        return weasel::theme::WithCustomizationRollback(Rime(), custom, compiled, [&] {
+          return UIStyleSettings::WriteTheme(id, code, create) &&
+              weasel::theme::DeployVerified(Rime(), custom, compiled, [&](const YAML::Node& output) {
+                return weasel::theme::SameConfig(
+                    weasel::theme::Member(weasel::theme::Member(output, "preset_color_schemes"), id),
+                    expected);
+              });
+        }, [] { RecordMaintenanceEvent("Theme edit rollback failed."); }) ? 0 : 1;
       });
     }, [this, draft](bool ok) {
       if (ok) RestoreThemeDraft(draft);
@@ -2430,8 +3613,26 @@ class SettingsCenter {
     for (auto& selected : draft) if (selected == id) selected = replacement;
     RunJob(L"正在删除主题…", [this, id, replacement] {
       return configurator_.WithMaintenance([&] {
-        return UIStyleSettings::DeleteTheme(id, replacement) &&
-               Rime()->deploy_config_file("weasel.yaml", "config_version") ? 0 : 1;
+        const auto user = WeaselUserDataPath();
+        const auto custom = user / L"weasel.custom.yaml", compiled = user / L"build" / L"weasel.yaml";
+        const auto original = weasel::theme::Parse(weasel::theme::ReadThemeFile(compiled));
+        const auto old_style = weasel::theme::Member(original, "style");
+        return weasel::theme::WithCustomizationRollback(Rime(), custom, compiled, [&] {
+          return UIStyleSettings::DeleteTheme(id, replacement) &&
+              weasel::theme::DeployVerified(Rime(), custom, compiled, [&](const YAML::Node& output) {
+                const auto presets = weasel::theme::Member(output, "preset_color_schemes");
+                if (weasel::theme::Member(presets, id).IsDefined()) return false;
+                const auto style = weasel::theme::Member(output, "style");
+                for (const auto* key : {"color_scheme", "color_scheme_dark"}) {
+                  const auto prior = weasel::theme::Member(old_style, key);
+                  const auto actual = weasel::theme::Member(style, key);
+                  if (prior.IsScalar() && prior.Scalar() == id) {
+                    if (!actual.IsScalar() || actual.Scalar() != replacement) return false;
+                  } else if (!weasel::theme::SameConfig(actual, prior)) return false;
+                }
+                return true;
+              });
+        }, [] { RecordMaintenanceEvent("Theme removal rollback failed."); }) ? 0 : 1;
       });
     }, [this, draft](bool ok) {
       if (ok) RestoreThemeDraft(draft);
@@ -3755,6 +4956,9 @@ class SettingsCenter {
       case Page::Deploy: StartDeploy(deploy_target_, deploy_save_selection_); break;
       case Page::Theme:
         SaveThemes([this] { if (wizard_) ChangePage(Page::Schemas); }); break;
+      case Page::Applications: SaveAppRules(); break;
+      case Page::CandidateStyle:
+      case Page::General: SaveGeneral(); break;
       case Page::Schemas:
         SaveRuntime([this] {
           if (SchemaDirty()) {
@@ -3879,6 +5083,18 @@ class SettingsCenter {
         DrawFocusRect(item.hDC, &item.rcItem);
       return TRUE;
     }
+    if (item.hwndItem == font_preview_hwnd_ && font_preview_hwnd_) {
+      RECT box = item.rcItem;
+      Fill(item.hDC, box, palette_.canvas);
+      Rounded(item.hDC, box, palette_.surface, palette_.border, Px(12));
+      InflateRect(&box, -Px(10), -Px(8));
+      const auto fonts = FontSeed();
+      if (!weasel::font_preview::Draw(item.hDC, box, fonts, palette_.surface,
+                                    palette_.ink, palette_.muted, static_cast<float>(Px(96)))) {
+        Text(item.hDC, box, L"聪明的输入法懂我心意", font_, palette_.ink);
+      }
+      return TRUE;
+    }
     auto found = buttons_.find(item.hwndItem);
     if (found == buttons_.end()) return FALSE;
     const auto& info = found->second;
@@ -3952,13 +5168,16 @@ class SettingsCenter {
     }
     const bool child_nav = info.kind == ButtonKind::NavigationChild;
     const bool navigation = child_nav || info.kind == ButtonKind::Navigation;
-    const bool group = !wizard_ && info.kind == ButtonKind::Navigation &&
-                       info.page == Page::Dictionaries;
-    bool selected = child_nav
-        ? page_ == Page::Dictionaries &&
+    const bool theme_group = !wizard_ && info.kind == ButtonKind::Navigation && info.page == Page::Theme;
+    const bool dictionary_group = !wizard_ && info.kind == ButtonKind::Navigation && info.page == Page::Dictionaries;
+    const bool group = theme_group || dictionary_group;
+    const bool group_expanded = theme_group ? theme_expanded_ : dictionary_expanded_;
+    const bool theme_child = child_nav && (item.hwndItem == theme_nav_[0] || item.hwndItem == theme_nav_[1]);
+    bool selected = theme_child ? info.page == page_ :
+        child_nav ? page_ == Page::Dictionaries &&
           (item.hwndItem == dictionary_nav_[1] ? dictionary_view_ == DictionaryView::UserWords
                                                : dictionary_view_ != DictionaryView::UserWords)
-        : navigation && info.page == page_;
+        : navigation && (info.page == page_ || (theme_group && page_ == Page::CandidateStyle));
     bool primary = info.kind == ButtonKind::Primary;
     COLORREF surrounding = navigation ? palette_.sidebar : ControlBackground(item.hwndItem);
     COLORREF background = selected ? (child_nav && !high_contrast_ ? palette_.surface : palette_.selection)
@@ -3982,7 +5201,7 @@ class SettingsCenter {
     UINT align = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     if (navigation) {
       const int cy = (rect.top + rect.bottom) / 2;
-      if (selected && (!group || !dictionary_expanded_)) {
+      if (selected && (!group || !group_expanded)) {
         RECT indicator{rect.left + Px(2), cy - Px(10), rect.left + Px(4), cy + Px(10)};
         Rounded(dc, indicator, palette_.accent, palette_.accent, Px(3));
         color = palette_.selected_text;
@@ -3995,7 +5214,7 @@ class SettingsCenter {
       rect.right -= Px(7);
       if (group) {
         const int arrow = Px(15);
-        settings_icons::Draw(dc, dictionary_expanded_ ? Glyph::ChevronDown : Glyph::ChevronRight,
+        settings_icons::Draw(dc, group_expanded ? Glyph::ChevronDown : Glyph::ChevronRight,
                              rect.right - arrow, cy - arrow / 2, arrow, color);
         rect.right -= arrow + Px(4);
       }
@@ -4159,10 +5378,13 @@ class SettingsCenter {
           Fill(dc, {sidebar.right - 1, sidebar.top, sidebar.right, sidebar.bottom},
                palette_.border);
         }
-        if (!wizard_ && dictionary_expanded_ && !IsRectEmpty(&dictionary_branch_)) {
-          RECT branch{Px(dictionary_branch_.left), Px(dictionary_branch_.top),
-                      Px(dictionary_branch_.left) + (std::max)(1, Px(1)), Px(dictionary_branch_.bottom)};
-          Fill(dc, branch, palette_.field_border);
+        if (!wizard_) {
+          for (const auto& r : {theme_branch_, dictionary_branch_}) {
+            if (IsRectEmpty(&r)) continue;
+            RECT branch{Px(r.left), Px(r.top),
+                        Px(r.left) + (std::max)(1, Px(1)), Px(r.bottom)};
+            Fill(dc, branch, palette_.field_border);
+          }
         }
         header_brand_.Draw(dc, Px(18), Px(12), Px(32), palette_.header);
         RECT brand{Px(62), 0, client.right - Px(150), Px(kHeader)};
@@ -4177,7 +5399,7 @@ class SettingsCenter {
                          client.bottom - Px(kFooter) + 1};
         Fill(dc, footer_line, palette_.border);
         RECT status{Px(20), client.bottom - Px(kFooter) + 1,
-                    client.right - Px(320), client.bottom};
+                    client.right - Px(IsWindowVisible(cancel_) ? 344 : 320), client.bottom};
         const COLORREF status_color = status_kind_ == StatusKind::Error ? palette_.error :
             status_kind_ == StatusKind::Success ? palette_.heading : palette_.muted;
         const wchar_t* mark = status_kind_ == StatusKind::Success ? L"✓" :
@@ -4215,14 +5437,26 @@ class SettingsCenter {
       case WM_DRAWITEM:
         if (l) return DrawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return FALSE;
+      case kPageRebuildWake:
+        // Let the outer settings message loop drain the pending rebuild.
+        return 0;
       case WM_COMMAND: {
         HWND control = reinterpret_cast<HWND>(l);
+        const WORD code = HIWORD(w);
+        const bool combo = combo_controls_.count(control) != 0;
+        if (combo && code == CBN_CLOSEUP && page_rebuild_pending_)
+          PostMessageW(hwnd_, kPageRebuildWake, 0, 0);
         if (busy_ && control != cancel_ &&
             !(runtime_saving_ && runtime_controls_.count(control))) return 0;
         auto found = actions_.find(control);
         if (found != actions_.end()) {
           auto action = found->second;  // The callback may rebuild its controls.
-          action(HIWORD(w), reinterpret_cast<HWND>(l));
+          // Destroying a native combo from inside CBN_SELCHANGE can leave
+          // Windows accessing a destroyed listbox/subclass on return.
+          const bool selection = combo && code == CBN_SELCHANGE;
+          if (selection) ++combo_change_depth_;
+          action(code, control);
+          if (selection) --combo_change_depth_;
         }
         return 0;
       }
@@ -4355,10 +5589,10 @@ class SettingsCenter {
   weasel::SyncResultNotice sync_result_;
   HWND hwnd_ = nullptr, page_hwnd_ = nullptr, deploy_ = nullptr,
        primary_ = nullptr, back_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
-  std::array<HWND, 6> nav_{};
-  std::array<HWND, 2> dictionary_nav_{};
-  bool dictionary_expanded_ = false;
-  RECT dictionary_branch_{};
+  std::array<HWND, 8> nav_{};
+  std::array<HWND, 2> dictionary_nav_{}, theme_nav_{};
+  bool dictionary_expanded_ = false, theme_expanded_ = true;
+  RECT dictionary_branch_{}, theme_branch_{};
   HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr, section_ = nullptr;
   HWND hot_ = nullptr;
   bool in_card_ = false;
@@ -4372,9 +5606,38 @@ class SettingsCenter {
   std::map<HWND, ButtonInfo> buttons_;
   std::map<HWND, std::string> runtime_summary_buttons_;
   std::map<HWND, std::function<void(WORD, HWND)>> actions_;
+  std::set<HWND> combo_controls_;
+  unsigned combo_change_depth_ = 0;
+  bool page_rebuild_pending_ = false;
   std::vector<SchemaChoice> schemas_, compiled_;
   std::vector<std::string> selected_, original_selection_;
+  weasel::app_discovery::Catalog app_discovered_, app_manual_, app_choices_;
+  weasel::app_options::Rules app_original_, app_draft_;
+  std::wstring app_query_, app_selected_;
+  std::vector<std::wstring> app_visible_;
+  bool updating_apps_ = false, app_rules_loaded_ = false;
+  HWND app_search_ = nullptr, app_list_ = nullptr, app_detail_ = nullptr,
+       app_path_ = nullptr, app_custom_name_ = nullptr, app_custom_state_ = nullptr,
+       app_custom_list_ = nullptr, app_custom_add_ = nullptr, app_custom_remove_ = nullptr;
+  std::vector<std::string> app_custom_keys_;
+  std::map<std::string, HWND> app_option_controls_;
   std::vector<ThemeChoice> themes_;
+  weasel::font_settings::Values font_original_, font_draft_;
+  weasel::UIStyle general_base_style_;
+  std::array<std::wstring, 3> font_size_text_;
+  std::vector<std::wstring> font_families_;
+  HWND font_preview_hwnd_ = nullptr;
+  std::array<HWND, 3> font_expression_edits_{};
+  bool font_advanced_ = false;
+  size_t font_fallback_role_ = 0;
+  int font_fallback_index_ = 0;
+  std::array<std::wstring, 2> font_fallback_range_;
+  weasel::general::Settings general_original_, general_draft_;
+  weasel::general::RegistrySettings registry_original_, registry_draft_;
+  std::map<std::string, std::wstring> notification_choices_;
+  std::wstring general_duration_text_, general_length_text_;
+  bool general_loaded_ = false, general_advanced_ = false;
+  bool cleanup_personal_overrides_ = false;
   std::array<std::string, 2> themes_selected_, themes_original_;
   std::map<std::string, RuntimePage> runtime_;
   std::set<std::string> expanded_schemas_;

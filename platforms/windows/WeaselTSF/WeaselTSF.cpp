@@ -176,6 +176,7 @@ ExitError:
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   if (!_pThreadMgr || weasel::MaintenanceOperationActive()) return S_OK;
+  LoadWeaselLogLevelFromRegistry();
   std::wstring _ToggleImeOnOpenClose{};
   RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);

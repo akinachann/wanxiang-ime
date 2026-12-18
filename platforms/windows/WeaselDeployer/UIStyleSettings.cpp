@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <filesystem>
-#include <WanxiangThemeDocument.h>
+#include <WanxiangThemePersistence.h>
 
 UIStyleSettings::UIStyleSettings() {
   api_ = (RimeLeversApi*)rime_get_api()->find_module("levers")->get_api();
@@ -68,7 +68,7 @@ void UIStyleSettings::InitFontSettings() {
 }
 
 namespace {
-std::string ReadThemeFile(const std::filesystem::path& path);
+using weasel::theme::ReadThemeFile;
 bool UserTheme(const YAML::Node& custom, const YAML::Node& bundled,
                const std::string& id, bool marked);
 }
@@ -637,41 +637,8 @@ namespace {
 namespace fs = std::filesystem;
 using weasel::theme::Parse;
 
-std::string ReadThemeFile(const fs::path& path) {
-  std::error_code ec;
-  const auto status = fs::symlink_status(path, ec);
-  if (status.type() == fs::file_type::not_found &&
-      (!ec || ec == std::errc::no_such_file_or_directory)) return {};
-  if (ec || !fs::is_regular_file(status) || fs::file_size(path) > 16 * 1024 * 1024)
-    throw std::runtime_error("Cannot read theme configuration");
-  std::ifstream input(path, std::ios::binary);
-  if (!input) throw std::runtime_error("Cannot open theme configuration");
-  std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-  if (input.bad()) throw std::runtime_error("Cannot read theme configuration");
-  return bytes;
-}
-
-bool SaveThemeFile(const fs::path& path, const YAML::Node& root) {
-  GUID guid{};
-  if (FAILED(CoCreateGuid(&guid))) return false;
-  wchar_t suffix[40] = {};
-  if (!StringFromGUID2(guid, suffix, _countof(suffix))) return false;
-  auto pending = path;
-  pending += suffix;
-  const auto bytes = YAML::Dump(root) + "\n";
-  HANDLE file = CreateFileW(pending.c_str(), GENERIC_WRITE, 0, nullptr,
-                            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return false;
-  DWORD written = 0;
-  const bool ok = bytes.size() <= 16 * 1024 * 1024 &&
-      WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
-      written == bytes.size() && FlushFileBuffers(file);
-  CloseHandle(file);
-  if (ok && MoveFileExW(pending.c_str(), path.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-  DeleteFileW(pending.c_str());
-  return false;
-}
+using weasel::theme::SaveNativeCustomization;
+using weasel::theme::DeployVerified;
 
 bool UserTheme(const YAML::Node& custom, const YAML::Node& bundled,
                const std::string& id, bool marked) {
@@ -811,6 +778,28 @@ bool UIStyleSettings::ImportTheme(const std::string& code, bool rgb, ColorScheme
 
     // Commit the complete draft as a single operation. Failure above leaves
     // the previous draft, font settings and preview untouched.
+    std::map<std::string, std::string> personal_defaults;
+    const auto remember = [&](const std::string& path, const YAML::Node& value) {
+      if (value.IsScalar()) personal_defaults[path] = value.Scalar();
+    };
+    for (const auto& entry : local) {
+      const auto key = entry.first.Scalar();
+      if (key == "layout") {
+        for (const auto& field : entry.second) {
+          const auto path = "style/layout/" + field.first.Scalar();
+          if (weasel::behavior::IsThemeBehavior(path)) remember(path, field.second);
+        }
+      } else {
+        const auto path = "style/" + key;
+        if (weasel::behavior::IsThemeBehavior(path) ||
+            key == "horizontal" || key == "fullscreen" || key == "vertical_text" ||
+            key == "text_orientation" || key == "font_face" || key == "font_point" ||
+            key == "label_font_face" || key == "label_font_point" ||
+            key == "comment_font_face" || key == "comment_font_point")
+          remember(path, entry.second);
+      }
+    }
+    imported_personal_defaults_ = std::move(personal_defaults);
     imported_style_ = std::move(resolved);
     preview_color_overrides_.clear();
     preview_style_overrides_.clear();
@@ -843,23 +832,34 @@ std::string UIStyleSettings::ThemeCode(const std::string& id,
     if (field) theme[key] = weasel::theme::ColorHex(static_cast<unsigned int>(*field));
   }
   YAML::Node local(YAML::NodeType::Map);
-  local["font_face"] = wtou8(style.font_face);
-  local["label_font_face"] = wtou8(style.label_font_face);
-  local["comment_font_face"] = wtou8(style.comment_font_face);
-  local["font_point"] = style.font_point;
-  local["label_font_point"] = style.label_font_point;
-  local["comment_font_point"] = style.comment_font_point;
-  local["fullscreen"] = false;
-  local["vertical_text"] = false;
-  local["text_orientation"] = "";
-  for (const auto& info : weasel::GetStyleKeys()) {
+  // New colors must not capture inherited personal settings. Preserve only
+  // explicitly authored legacy defaults from imported or existing themes.
+  const auto store_field = [&](const std::string& path, const std::string& value) {
+    const auto key = path.substr(6);
+    if (key.rfind("layout/", 0) == 0) local["layout"][key.substr(7)] = value;
+    else local[key] = value;
+  };
+  if (imported_style_) {
+    for (const auto& item : imported_personal_defaults_) store_field(item.first, item.second);
+  } else {
+    RimeConfig config{};
+    if (api_->settings_get_config(settings_, &config)) {
+      const auto prefix = "preset_color_schemes/" + preview_color_scheme_ + "/";
+      const auto preserve = [&](const std::string& path) {
+        const auto* value = rime_get_api()->config_get_cstring(&config, (prefix + path).c_str());
+        if (value) store_field(path, value);
+      };
+      for (const auto& info : weasel::GetStyleKeys())
+        if (weasel::behavior::IsThemeBehavior(info.key)) preserve(info.key);
+      for (const auto* key : {"font_face", "label_font_face", "comment_font_face", "font_point",
+          "label_font_point", "comment_font_point", "horizontal", "fullscreen",
+          "vertical_text", "text_orientation"}) preserve(std::string("style/") + key);
+    }
+  }
+  for (const auto& info : weasel::GetAppearanceStyleKeys()) {
     if (info.type == weasel::StyleValueType::Theme) continue;
     std::string value;
-    if (!GetStyleFieldText(style, info.key, &value)) continue;
-    std::string key = std::string(info.key).substr(6);
-    if (key.rfind("layout/", 0) == 0)
-      local["layout"][key.substr(7)] = value;
-    else local[key] = value;
+    if (GetStyleFieldText(style, info.key, &value)) store_field(info.key, value);
   }
   theme["style"] = local;
   return weasel::theme::Code(id, theme);
@@ -884,8 +884,50 @@ bool UIStyleSettings::WriteTheme(const std::string& id, const std::string& code,
       if (exists || weasel::theme::OwnsTheme(root, id)) return false;
     }
     weasel::theme::Store(root, id, value);
-    return SaveThemeFile(path, root);
+    return SaveNativeCustomization(rime_get_api(), path, root);
   } catch (...) { return false; }
+}
+
+bool UIStyleSettings::WriteFontOverride(const weasel::UIStyle* fonts) {
+  try {
+    const auto path = WeaselUserDataPath() / L"weasel.custom.yaml";
+    auto root = Parse(ReadThemeFile(path));
+    YAML::Node values;
+    if (fonts) {
+      const auto face = wtou8(fonts->font_face);
+      const auto label = wtou8(fonts->label_font_face);
+      const auto comment = wtou8(fonts->comment_font_face);
+      if (face.empty() || face.size() > 1024 || label.size() > 1024 || comment.size() > 1024 ||
+          fonts->font_point < 1 || fonts->font_point > 200 ||
+          fonts->label_font_point < 0 || fonts->label_font_point > 200 ||
+          fonts->comment_font_point < 0 || fonts->comment_font_point > 200)
+        return false;
+      values["font_face"] = face;
+      values["label_font_face"] = label;
+      values["comment_font_face"] = comment;
+      values["font_point"] = fonts->font_point;
+      values["label_font_point"] = fonts->label_font_point;
+      values["comment_font_point"] = fonts->comment_font_point;
+    }
+    return weasel::theme::SaveAndDeployFontOverride(
+        rime_get_api(), path, WeaselUserDataPath() / L"build" / L"weasel.yaml",
+        root, values);
+  } catch (...) { return false; }
+}
+
+bool UIStyleSettings::DeploySelectedThemes(const std::string& light,
+                                           const std::string& dark) {
+  const auto user = WeaselUserDataPath();
+  return DeployVerified(rime_get_api(), user / L"weasel.custom.yaml",
+                        user / L"build" / L"weasel.yaml",
+                        [&](const YAML::Node& compiled) {
+    const auto style = weasel::theme::Member(compiled, "style");
+    const auto matches = [&](const char* key, const std::string& value) {
+      const auto field = weasel::theme::Member(style, key);
+      return value.empty() || (field.IsScalar() && field.Scalar() == value);
+    };
+    return matches("color_scheme", light) && matches("color_scheme_dark", dark);
+  });
 }
 
 bool UIStyleSettings::DeleteTheme(const std::string& id,
@@ -915,6 +957,6 @@ bool UIStyleSettings::DeleteTheme(const std::string& id,
       if (current && id == current) root["patch"][key] = fallback;
     }
     rime->config_close(&config);
-    return SaveThemeFile(path, root);
+    return SaveNativeCustomization(rime_get_api(), path, root);
   } catch (...) { return false; }
 }

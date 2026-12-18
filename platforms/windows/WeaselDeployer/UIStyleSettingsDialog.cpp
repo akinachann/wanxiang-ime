@@ -2,7 +2,6 @@
 #include "UIStyleSettingsDialog.h"
 #include "UIStyleSettings.h"
 #include "Configurator.h"
-#include "FontSettingDialog.h"
 #include <WeaselUtility.h>
 #include <WeaselStyleColor.h>
 #include <WanxiangAppearance.h>
@@ -141,7 +140,7 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
     return 0;
 
   if (dis->CtlID == IDC_STYLE_LIST) {
-    const auto& keys = weasel::GetStyleKeys();
+    const auto& keys = weasel::GetAppearanceStyleKeys();
     if (dis->itemID == (UINT)-1 ||
         dis->itemID >= static_cast<UINT>(keys.size()))
       return 0;
@@ -366,9 +365,7 @@ void UIStyleSettingsDialog::SetPreviewMode(bool preview) {
   code_edit_.ShowWindow(preview ? SW_HIDE : SW_SHOW);
   for (int id : {IDC_THEME_ID, IDC_THEME_NAME, IDC_THEME_AUTHOR})
     ::EnableWindow(GetDlgItem(id), preview);
-  // The checkbox remains accessible in both modes. Keep the font button
-  // in the same position, but disable it while the text is authoritative.
-  ::EnableWindow(GetDlgItem(IDC_SELECT_FONT), preview);
+
   CheckDlgButton(IDC_THEME_PREVIEW, preview ? BST_CHECKED : BST_UNCHECKED);
   if (preview) {
     UpdateStyleValue();
@@ -508,23 +505,7 @@ LRESULT UIStyleSettingsDialog::OnSaveAs(WORD, WORD, HWND, BOOL&) {
 }
 
 
-LRESULT UIStyleSettingsDialog::OnSelectFont(WORD, WORD, HWND, BOOL&) {
-  FontSettingDialog dialog(settings_, m_hWnd);
-  if (dialog.ShowDialog() == IDOK) {
-    settings_->SetFontFace("style/font_face", wtou8(dialog.m_font_face));
-    settings_->SetFontFace("style/label_font_face",
-                           wtou8(dialog.m_label_font_face));
-    settings_->SetFontFace("style/comment_font_face",
-                           wtou8(dialog.m_comment_font_face));
-    settings_->SetFontPoint("style/font_point", dialog.m_font_point);
-    settings_->SetFontPoint("style/label_font_point",
-                            dialog.m_label_font_point);
-    settings_->SetFontPoint("style/comment_font_point",
-                            dialog.m_comment_font_point);
-    UpdatePreview();
-  }
-  return 0;
-}
+
 
 LRESULT UIStyleSettingsDialog::OnColorSettingSelChange(WORD, WORD, HWND, BOOL&) {
   UpdateColorValue();
@@ -650,7 +631,7 @@ void UIStyleSettingsDialog::UpdatePreview() {
 
 const weasel::StyleKeyInfo* UIStyleSettingsDialog::SelectedStyleKey() const {
   const int index = style_list_.GetCurSel();
-  const auto& keys = weasel::GetStyleKeys();
+  const auto& keys = weasel::GetAppearanceStyleKeys();
   if (index < 0 || index >= static_cast<int>(keys.size()))
     return nullptr;
   return &keys[index];
@@ -660,7 +641,7 @@ void UIStyleSettingsDialog::PopulateStyleKeys() {
   style_list_.ResetContent();
   original_style_values_.clear();
   current_style_values_.clear();
-  const auto& keys = weasel::GetStyleKeys();
+  const auto& keys = weasel::GetAppearanceStyleKeys();
   for (const auto& key : keys) {
     std::string original;
     if (settings_->GetStyleValue(key, &original)) {

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <WanxiangBehavior.h>
 
 namespace weasel {
 
@@ -289,6 +290,18 @@ inline const std::vector<StyleKeyInfo>& GetStyleKeys() {
        0},
   };
   return kKeys;
+}
+
+// Behavior fields remain valid in imported/legacy theme documents, but the
+// visual theme editor no longer exposes them as theme-specific controls.
+inline const std::vector<StyleKeyInfo>& GetAppearanceStyleKeys() {
+  static const auto keys = [] {
+    std::vector<StyleKeyInfo> result;
+    for (const auto& key : GetStyleKeys())
+      if (!behavior::IsThemeBehavior(key.key)) result.push_back(key);
+    return result;
+  }();
+  return keys;
 }
 
 }  // namespace weasel

@@ -6,9 +6,12 @@ import subprocess
 import sys
 
 
-FORK_OWNED = {'.github/workflows/release.yml'}
-UPSTREAM_OWNED = {
+FORK_OWNED = {
+    '.github/workflows/release.yml',
+    # GITHUB_TOKEN cannot push upstream workflow edits without workflow scope.
     '.github/workflows/windows-build.yml',
+}
+UPSTREAM_OWNED = {
     'README.md',
     'docs/windows/migration.md',
     '.release-please-manifest.json',
