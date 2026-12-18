@@ -45,7 +45,6 @@
 #define IDC_GET_SCHEMATA                1002
 #define IDC_HOTKEYS                     1003
 #define IDC_COLOR_SCHEME                1004
-#define IDC_SELECT_FONT                 1005
 #define IDC_PREVIEW                     1006
 #define IDC_USER_DICT_LIST              1007
 #define IDC_BACKUP                      1008
@@ -74,19 +73,6 @@
 #define IDC_THEME_STYLE_LABEL           1032
 #define IDC_THEME_COUNT_LABEL           1033
 
-#define IDD_DIALOG_FONT          1999
-#define IDC_CBB_FONTPICKER       2000
-#define IDC_CKB_RANGEEN          2001
-#define IDC_EDIT_RANGESTART      2002
-#define IDC_EDIT_RANGEEND        2003
-#define IDC_BTN_ADDFONT          2004
-#define IDC_CBB_FONTFACE_NAME    2005
-#define IDC_EDIT_FONTFACE        2006
-#define IDC_CBB_FONTSTYLE        2007
-#define IDC_CBB_FONTWEIGHT       2008
-#define IDC_EDIT_PREVIEW_TEXT    2009
-#define IDC_CBB_FONTPOINT        2010
-#define IDC_STATIC_PREVIEW       2011
 #define IDC_STATIC1                     -1
 
 // Next default values for new objects

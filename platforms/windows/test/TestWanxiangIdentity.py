@@ -308,10 +308,138 @@ theme_rc = (ROOT / "WeaselDeployer/WeaselDeployer.rc").read_text(encoding="utf-1
 assert theme_rc.count("IDC_THEME_CODE_TEXT") == 3 and theme_rc.count("IDC_THEME_PREVIEW") == 3
 assert "IDC_THEME_PASTE" not in theme_rc and "IDC_THEME_COPY" not in theme_rc
 
-assert theme_rc.count('IDC_THEME_PREVIEW,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,107,283,72,16') == 3
-assert '"字体设置",IDC_SELECT_FONT,7,283,90,16' in theme_rc
+# Fonts belong to CandidateStyle, not to the theme dialog.
+assert theme_rc.count('IDC_THEME_PREVIEW,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,283,72,16') == 3
+assert "IDC_SELECT_FONT" not in theme_rc and "IDC_SELECT_FONT" not in theme_header
+assert "OnSelectFont" not in theme_editor
 assert "dis->CtlID == IDC_THEME_PREVIEW" not in theme_editor
 assert "CheckDlgButton(IDC_THEME_PREVIEW, preview ? BST_CHECKED : BST_UNCHECKED)" in mode
-assert "::EnableWindow(GetDlgItem(IDC_SELECT_FONT), preview)" in mode
 toggle = theme_editor.split("UIStyleSettingsDialog::OnTogglePreview", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
 assert "CheckDlgButton(IDC_THEME_PREVIEW, preview_mode_ ? BST_CHECKED : BST_UNCHECKED)" in toggle
+
+# The theme group owns separate color and candidate-style pages.
+general_page = center.split("void BuildGeneral(", 1)[1].split("void SaveGeneral(", 1)[0]
+candidate_page = center.split("void BuildCandidateStyle(", 1)[1].split("void BuildGeneral(", 1)[0]
+general_save = center.split("void SaveGeneral(", 1)[1].split("void BuildThemes(", 1)[0]
+assert "Page::General" in center and 'L"通用设置"' in center
+assert "case Page::General: BuildGeneral(width, y);" in center
+assert "case Page::CandidateStyle: BuildCandidateStyle(width, y);" in center
+assert "case Page::General: SaveGeneral();" in center
+assert "BuildFonts(width, y);" in candidate_page
+assert "BuildFonts(" not in general_page and "BuildFonts(" not in theme_page
+assert all(word in candidate_page for word in ("候选排列", "对齐方式", "竖排自动反转", "候选序号格式", "恢复候选样式默认"))
+assert "统一自定义字体" not in center
+assert "GeneralValid()" in general_save and "WithMaintenance(" in general_save
+assert "StoreFontChanges(root, effective, fonts_before, fonts)" in general_save
+assert "DeployVerified(" in general_save and "FontChangesMatch(" in general_save
+assert "WriteRegistry(" in general_save and "WithCustomizationRollback(" in general_save
+persistence = (ROOT / "include/WanxiangThemePersistence.h").read_text(encoding="utf-8-sig")
+assert "SaveNativeCustomization(" in general_save
+assert "PruneEmptyPersonalOverrides(root)" in general_save
+assert "customize_item(settings.get(), key.c_str(), nullptr)" in persistence
+assert "levers->save_settings(settings.get())" in persistence
+assert "SameConfig(patch, saved)" in persistence
+assert "SaveThemeFile(" not in center
+assert "GetAppearanceStyleKeys()" in theme_editor
+print("Verified independent candidate style, staged per-field changes and native persistence wiring.")
+
+# Runtime order matters: the very first IPC reply after a schema change must
+# contain the resolved app options and style, and focus must use session style.
+runtime = (ROOT / "RimeWithWeasel/RimeWithWeasel.cpp").read_text(encoding="utf-8-sig")
+prepare = runtime.split("bool RimeWithWeaselHandler::_PrepareSessionStatus(", 1)[1].split("void RimeWithWeaselHandler::_GetStatus", 1)[0]
+respond = runtime.split("bool RimeWithWeaselHandler::_Respond(", 1)[1].split("// Blend foreground", 1)[0]
+update = runtime.split("void RimeWithWeaselHandler::_UpdateUI(", 1)[1].split("void RimeWithWeaselHandler::_LoadSchemaSpecificSettings", 1)[0]
+add = runtime.split("DWORD RimeWithWeaselHandler::AddSession(", 1)[1].split("DWORD RimeWithWeaselHandler::RemoveSession", 1)[0]
+publish = runtime.split("void RimeWithWeaselHandler::_PublishGlobalAscii(", 1)[1].split("bool RimeWithWeaselHandler::_PrepareSessionStatus", 1)[0]
+assert "_ApplyAppOptions(ipc_id)" in prepare and "_LoadAppInlinePreeditSet(ipc_id)" in prepare
+assert respond.index("_PrepareSessionStatus(ipc_id, status)") < respond.index("status.ascii_mode=") < respond.index("config.inline_preedit=")
+assert "_HasAppOption(session_status.app_name, \"ascii_mode\")" in add
+assert add.index("_ReadClientInfo(ipc_id, buffer)") < add.index("m_global_ascii.Inherit")
+assert "m_global_ascii.Observe(app_override, value)" in publish and 'if (pair.first != ipc_id' in publish
+assert "m_ui->style() = session_status.style" in update and "if (!session_id)" in update
+assert "pair.second.status" not in runtime and "session_status.status" not in runtime
+print("Verified global ASCII isolation, live session style and schema-before-response wiring.")
+
+
+# The font section owns three editable roles, an in-page owner-drawn preview
+# and advanced fallback controls. Legacy dialogs are no longer built.
+font_block = center.split("void BuildFonts(", 1)[1].split("void ResetGeneralDraft(", 1)[0]
+assert "OpenFontEditor" not in center and "FontSettingDialog" not in center
+assert "IDD_DIALOG_FONT" not in theme_rc
+assert not (ROOT / "WeaselDeployer/FontSettingDialog.cpp").exists()
+assert not (ROOT / "WeaselDeployer/FontSettingDialog.h").exists()
+assert all(word in font_block for word in ("候选文字", "候选序号", "注释文字", "字体回退与字重",
+                                            "聪明的输入法懂我心意", "字形", "字重", "追加回退"))
+assert "FontDraftValid()" in center and "weasel::font_preview::Draw" in center
+assert "SS_OWNERDRAW" in font_block
+assert "SetFontFace(role, face)" in font_block and "RunJob(" not in font_block
+# Font selectors must not destroy their native combo/listbox while Windows is
+# still processing CBN_SELCHANGE. Structural rebuilds are drained by Run().
+family_change = font_block.split("weasel::font_preview::ReplacePrimary(FontExpression(role), choices[index])", 1)[1].split("});", 1)[0]
+assert "FontChanged()" in family_change and "BuildPage()" not in family_change
+assert "SetWindowTextW(font_expression_edits_[role]" in family_change
+build_page = center.split("void BuildPage()", 1)[1].split("void Heading(", 1)[0]
+assert build_page.index("if (combo_change_depth_)") < build_page.index("ClearPage()")
+assert "DeferPageRebuild()" in build_page
+flush_page = center.split("void FlushDeferredPageRebuild()", 1)[1].split("void BuildPage()", 1)[0]
+assert "CB_GETDROPPEDSTATE" in flush_page and "RebuildLayout()" in flush_page
+assert center.index("DispatchMessageW(&message)") < center.index("FlushDeferredPageRebuild();")
+assert "++combo_change_depth_" in center and "--combo_change_depth_" in center
+assert "kPageRebuildWake = WM_APP + 58" in center
+assert "kRequestBackgroundMaintenance = WM_APP + 57" in (ROOT / "WeaselDeployer/SettingsCenter.h").read_text(encoding="utf-8-sig")
+
+# Error 30 must no longer conflate language-list failure with machine cleanup.
+ime_setup = (ROOT / "WeaselSetup/imesetup.cpp").read_text(encoding="utf-8-sig")
+uninstall_setup = ime_setup.split("int uninstall(bool silent)", 1)[1].split("bool has_installed()", 1)[0]
+assert "language_clean" in uninstall_setup and "return language_clean ? 0 : 34" in uninstall_setup
+assert uninstall_setup.index("unregister_owned_text_service()") < uninstall_setup.index("remove_owned_system_dlls()")
+assert "return 31" in uninstall_setup and "return 32" in uninstall_setup
+assert "uninstall_ime_file(" not in ime_setup
+assert "RegDeleteTreeW(key, nullptr)" in ime_setup and "remove_view(KEY_WOW64_64KEY)" in ime_setup
+unsection = installer.split('Section "Uninstall"', 1)[1].split('SectionEnd', 1)[0]
+assert 'StrCmp $0 "34" un_language_warning' in unsection
+assert 'WanxiangMaintenanceOperationMutex' in unsection
+assert 'StrCmp $0 "31" un_registry_error' in unsection and 'StrCmp $0 "32" un_dll_error' in unsection
+print("Verified embedded font controls and dependency-independent TSF removal.")
+
+# Keep footer geometry stable on action-only pages and preserve a distinct
+# model cancellation slot. Disabled Apply must never perform a write.
+chrome = center.split("void UpdateChrome()", 1)[1].split("void RememberPageScroll()", 1)[0]
+assert "ShowWindow(primary_, SW_SHOW)" in chrome
+assert "CanApplyCurrentPage() && CurrentDirty()" in chrome
+assert "Place(cancel_, w - 332" in chrome and "Place(deploy_, w - 216" in chrome
+assert 'L"应用偏好"' in center and 'L"应用设置"' not in center
+app_save = center.split("void SaveAppRules()", 1)[1].split("void LoadThemes()", 1)[0]
+assert "WithCustomizationRollback(" in app_save and "DeployVerified(" in app_save
+assert "style = m_theme_base_style;" in runtime
+assert runtime.count("m_theme_base_style = m_ui->style();") == 2
+for method, next_method in (("SaveThemes", "RestoreThemeDraft"), ("OpenThemeEditor", "RemoveTheme")):
+    body = center.split("void " + method + "(", 1)[1].split("void " + next_method + "(", 1)[0]
+    assert "WithCustomizationRollback(" in body
+print("Verified stable disabled Apply slot, independent cancel slot, preference naming and rollback wiring.")
+
+# Friendly display order must not invert native ASCII boolean semantics.
+assert '{"ascii_mode", L"初始输入", L"中文", L"英文", false}' in center
+assert '{"ascii_punct", L"中标/英标", L"中标", L"英标", false}' in center
+assert '{"full_shape", L"全角/半角", L"全角", L"半角", true}' in center
+assert "*value == FirstAppOptionValue(key)" in center
+assert "index == 1 ? FirstAppOptionValue(key) : !FirstAppOptionValue(key)" in center
+custom_editor = center.split("void UpdateCustomAppOption()", 1)[1].split("void SaveAppRules()", 1)[0]
+assert all(item in custom_editor for item in ("RefreshCustomAppOptions()", "app_custom_keys_", 'L"添加"', 'L"更新"', 'L"删除"', "CommitCustomAppOption(false)", "CommitCustomAppOption(true)"))
+assert "RunJob(" not in custom_editor and "SaveThemeFile(" not in custom_editor
+print("Verified native boolean order and explicit multi-option draft controls.")
+
+# App preferences read top-to-bottom: explicit target selection precedes
+# the editor, and filtering must not silently select another executable.
+app_filter = center.split("void FilterApplications()", 1)[1].split("void UpdateCustomAppOption()", 1)[0]
+app_details = center.split("void UpdateAppDetails(bool changed)", 1)[1].split("void ChangeAppOption(", 1)[0]
+app_page = center.split("void BuildApplications(", 1)[1].split("void SaveAppRules()", 1)[0]
+assert app_page.index('L"1. 选择应用窗口"') < app_page.index("app_list_ = Control(")
+assert app_page.index("app_list_ = Control(") < app_page.index('L"2. 设置窗口内的输入行为"')
+assert app_page.index('L"2. 设置窗口内的输入行为"') < app_page.index("app_detail_ = Control(") < app_page.index("app_option_controls_[key] = Combo(")
+assert 'L"当前应用："' in app_details and 'L"请先选择应用"' in app_details
+assert "selected = 0" not in app_filter and "selected < 0 ? std::wstring() : app_visible_[selected]" in app_filter
+assert "EnableWindow(item.second, enabled)" in app_details and "EnableWindow(app_custom_name_, enabled)" in app_details
+assert 'Combo({L"不单独设置", field.first, field.second}' in app_page
+assert "SaveNativeCustomization(" not in app_page and "SaveNativeCustomization(" in app_save
+print("Verified guided application selection, explicit target and disabled unselected controls.")

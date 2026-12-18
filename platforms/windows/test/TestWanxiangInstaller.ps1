@@ -63,7 +63,7 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr data);
     [DllImport("user32.dll")]
-    private static extern bool IsWindowEnabled(IntPtr window);
+    public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -75,18 +75,148 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
     private static extern IntPtr QueryControl(IntPtr window, uint message, UIntPtr wParam,
         IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
-    public static bool ComboContains(IntPtr combo, string text) {
+    public static int ComboItemIndex(IntPtr combo, string text) {
         UIntPtr count;
         if (combo == IntPtr.Zero ||
             QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 100, out count) == IntPtr.Zero ||
-            count.ToUInt64() > 10000) return false;
+            count.ToUInt64() > 10000) return -1;
         for (uint i = 0; i < count.ToUInt64(); ++i) {
             var buffer = new StringBuilder(256);
             UIntPtr result;
             if (ReadControlText(combo, 0x0148, (UIntPtr)i, buffer, 0x0002, 100, out result) != IntPtr.Zero &&
-                buffer.ToString() == text) return true;
+                buffer.ToString() == text) return (int)i;
         }
-        return false;
+        return -1;
+    }
+    public static bool ComboContains(IntPtr combo, string text) {
+        return ComboItemIndex(combo, text) >= 0;
+    }
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern int GetDlgCtrlID(IntPtr window);
+    public static IntPtr[] FindFontCombos(IntPtr parent, string family) {
+        var matches = new System.Collections.Generic.List<IntPtr>();
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
+            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(window, cls, cls.Capacity);
+            if (cls.ToString() == "ComboBox" && ComboContains(window, family))
+                matches.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        matches.Sort((a, b) => GetDlgCtrlID(a).CompareTo(GetDlgCtrlID(b)));
+        return matches.ToArray();
+    }
+    public static IntPtr FindComboWith(IntPtr parent, string item) {
+        return FindComboWith(parent, item, true);
+    }
+    public static IntPtr FindComboWith(IntPtr parent, string item, bool enabledOnly) {
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
+            if (!IsWindowVisible(window) || (enabledOnly && !IsWindowEnabled(window))) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(window, cls, cls.Capacity);
+            if (cls.ToString() != "ComboBox" || !ComboContains(window, item)) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    private static int ListValue(IntPtr list, uint message) {
+        UIntPtr result;
+        if (list == IntPtr.Zero ||
+            QueryControl(list, message, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
+            result.ToUInt64() > Int32.MaxValue) return -1;
+        return (int)result.ToUInt64();
+    }
+    public static int ListCount(IntPtr list) { return ListValue(list, 0x018B); } // LB_GETCOUNT
+    public static int ListSelection(IntPtr list) { return ListValue(list, 0x0188); } // LB_GETCURSEL
+    public static bool SelectListItem(IntPtr list, uint index) {
+        UIntPtr result;
+        // LB_SETCURSEL does not send LBN_SELCHANGE by itself; deliver the
+        // same notification as an explicit click on a native list item.
+        if (!IsWindowEnabled(list) ||
+            QueryControl(list, 0x0186, (UIntPtr)index, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
+            result.ToUInt64() != index) return false;
+        uint command = ((uint)GetDlgCtrlID(list) & 0xFFFF) | (1u << 16);
+        return PostMessage(GetParent(list), 0x0111, new UIntPtr(command), list);
+    }
+    public static int ListItemIndex(IntPtr list, string item, bool exact) {
+        int count = ListCount(list);
+        if (count < 0 || count > 10000) return -1;
+        for (uint i = 0; i < (uint)count; ++i) {
+            UIntPtr length;
+            if (QueryControl(list, 0x018A, (UIntPtr)i, IntPtr.Zero, 0x0002, 100, out length) == IntPtr.Zero ||
+                length.ToUInt64() > 4096) continue;
+            var buffer = new StringBuilder((int)length.ToUInt64() + 1);
+            UIntPtr result;
+            if (ReadControlText(list, 0x0189, (UIntPtr)i, buffer, 0x0002, 100, out result) == IntPtr.Zero) continue;
+            string value = buffer.ToString();
+            if (exact ? value == item : value.IndexOf(item, StringComparison.OrdinalIgnoreCase) >= 0)
+                return (int)i;
+        }
+        return -1;
+    }
+    public static bool ListContains(IntPtr parent, string item) {
+        bool found = false;
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
+            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(window, cls, cls.Capacity);
+            if (cls.ToString() != "ListBox") return true;
+            if (ListItemIndex(window, item, true) >= 0) { found = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static bool SelectCombo(IntPtr combo, uint index) {
+        UIntPtr result;
+        if (QueryControl(combo, 0x014E, (UIntPtr)index, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
+            result.ToUInt64() != index) return false;
+        uint command = ((uint)GetDlgCtrlID(combo) & 0xFFFF) | (1u << 16);
+        return PostMessage(GetParent(combo), 0x0111, new UIntPtr(command), combo);
+    }
+    // Unlike SelectCombo's synthetic WM_COMMAND, exercise the native combo
+    // keyboard handler, which synchronously sends CBN_SELCHANGE to its parent.
+    // Starting adjacent to the desired family guarantees a one-key change.
+    public static bool SelectFontByKey(IntPtr combo, string text) {
+        int index = ComboItemIndex(combo, text);
+        if (index < 0) return false;
+        UIntPtr result, count;
+        if (QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out count) == IntPtr.Zero ||
+            count.ToUInt64() < 2) return false;
+        bool down = index > 0;
+        uint adjacent = (uint)(down ? index - 1 : index + 1);
+        if (QueryControl(combo, 0x014E, (UIntPtr)adjacent, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
+            result.ToUInt64() != adjacent) return false;
+        uint key = down ? 0x28u : 0x26u; // VK_DOWN/VK_UP
+        int controlId = GetDlgCtrlID(combo);
+        if (QueryControl(combo, 0x0100, (UIntPtr)key, new IntPtr(1), 0x0002, 3000, out result) == IntPtr.Zero ||
+            QueryControl(combo, 0x0101, (UIntPtr)key, new IntPtr(unchecked((int)0xC0000001)),
+                0x0002, 3000, out result) == IntPtr.Zero) return false;
+        return GetDlgCtrlID(combo) == controlId &&
+            QueryControl(combo, 0x0147, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out result) != IntPtr.Zero &&
+            result.ToUInt64() == (uint)index;
+    }
+    public static string ControlText(IntPtr window) {
+        var buffer = new StringBuilder(2048);
+        UIntPtr result;
+        return ReadControlText(window, 0x000D, (UIntPtr)(uint)buffer.Capacity, buffer,
+            0x0002, 2000, out result) == IntPtr.Zero ? null : buffer.ToString();
+    }
+    public static IntPtr[] FindEdits(IntPtr parent) {
+        var matches = new System.Collections.Generic.List<IntPtr>();
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
+            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(window, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase))
+                matches.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        matches.Sort((a, b) => GetDlgCtrlID(a).CompareTo(GetDlgCtrlID(b)));
+        return matches.ToArray();
     }
     public static bool SetControlText(IntPtr window, string text) {
         UIntPtr result;
@@ -96,9 +226,12 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll", EntryPoint = "PostMessageW", ExactSpelling = true)]
     public static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
     public static IntPtr FindControl(IntPtr parent, string type, string text) {
+        return FindVisibleControl(parent, type, text, true);
+    }
+    public static IntPtr FindVisibleControl(IntPtr parent, string type, string text, bool enabledOnly) {
         IntPtr found = IntPtr.Zero;
         EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
-            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            if (!IsWindowVisible(window) || (enabledOnly && !IsWindowEnabled(window))) return true;
             var cls = new StringBuilder(64);
             GetClassName(window, cls, cls.Capacity);
             if (!string.Equals(cls.ToString(), type, StringComparison.OrdinalIgnoreCase)) return true;
@@ -610,7 +743,7 @@ function Check-ResourceManagement {
         [void](Wait-GuideControl $settings $window 'Button' '词库导入')
         [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
         Click-GuideButton $settings $window '主题'
-        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Static' '配色')
         [void](Wait-GuideControl $settings $window 'Button' '词库导入')
         Click-GuideButton $settings $window '词库导入'
         [void](Wait-GuideControl $settings $window 'Static' '词库导入')
@@ -623,7 +756,139 @@ function Check-ResourceManagement {
         if ($settings.HasExited -or $window -ne [WanxiangPathCheck]::FindSettingsWindow()) {
             throw 'User dictionary shortcut did not activate the existing settings window'
         }
-        Click-GuideButton $settings $window '数据管理'
+        # The actual Apply button stays in its native footer slot on pages
+        # which use their own actions. No fake button or hidden spacer.
+        $apply = [WanxiangPathCheck]::FindVisibleControl($window, 'Button', '应用', $false)
+        if ($apply -eq [IntPtr]::Zero -or [WanxiangPathCheck]::IsWindowEnabled($apply)) {
+            throw 'Dictionary page lacks a visible disabled Apply button'
+        }
+        foreach ($page in @('应用偏好', '万象更新', '关于', '数据管理')) {
+            Click-GuideButton $settings $window $page
+            $heading = if ($page -eq '关于') { '万象输入法' } else { $page }
+            [void](Wait-GuideControl $settings $window 'Static' $heading)
+            $current = [WanxiangPathCheck]::FindVisibleControl($window, 'Button', '应用', $false)
+            if ($current -ne $apply -or [WanxiangPathCheck]::IsWindowEnabled($current)) {
+                throw "Apply slot moved, disappeared or became enabled on [$page]"
+            }
+            [void](Wait-GuideControl $settings $window 'Button' '部署')
+            if ($page -eq '应用偏好') {
+                [void](Wait-GuideControl $settings $window 'Static' '1. 选择应用窗口')
+                [void](Wait-GuideControl $settings $window 'Static' '2. 设置窗口内的输入行为')
+                [void](Wait-GuideControl $settings $window 'Static' '请先选择应用')
+                $list = Wait-GuideControl $settings $window 'ListBox' $null
+                $deadline = [DateTime]::UtcNow.AddSeconds(30)
+                # Saved rules can already populate the list before the
+                # asynchronous scan finishes. Wait for a real running EXE.
+                while ([WanxiangPathCheck]::ListItemIndex($list, 'WanxiangServer.exe', $false) -lt 0 -and
+                       [DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 100
+                }
+                if ([WanxiangPathCheck]::ListItemIndex($list, 'WanxiangServer.exe', $false) -lt 0) {
+                    throw 'Application discovery did not find the running input service'
+                }
+                if ([WanxiangPathCheck]::ListSelection($list) -ne -1) {
+                    throw 'Application discovery selected a program without user action'
+                }
+                $pairs = @(@('中文','英文'), @('中标','英标'), @('全角','半角'))
+                foreach ($pair in $pairs) {
+                    $combo = [WanxiangPathCheck]::FindComboWith($window, $pair[0], $false)
+                    if ($combo -eq [IntPtr]::Zero -or [WanxiangPathCheck]::IsWindowEnabled($combo) -or
+                        [WanxiangPathCheck]::ComboItemIndex($combo, '不单独设置') -ne 0 -or
+                        [WanxiangPathCheck]::ComboItemIndex($combo, $pair[0]) -ne 1 -or
+                        [WanxiangPathCheck]::ComboItemIndex($combo, $pair[1]) -ne 2) {
+                        throw "Missing, enabled before selection or wrong preference option order: $($pair -join '/')"
+                    }
+                }
+                $edits = @([WanxiangPathCheck]::FindEdits($window))
+                if ($edits.Count -ne 1) { throw 'Only the application search may be enabled before selection' }
+                $search = $edits[0]
+                # The running input service is a known discovered EXE on this CI
+                # runner. Searching alone must not choose it for the user.
+                if (-not [WanxiangPathCheck]::SetControlText($search, 'WanxiangServer.exe')) {
+                    throw 'Cannot search for a known running application'
+                }
+                if ([WanxiangPathCheck]::ListCount($list) -ne 1 -or
+                    [WanxiangPathCheck]::ListItemIndex($list, 'WanxiangServer.exe', $false) -ne 0 -or
+                    [WanxiangPathCheck]::ListSelection($list) -ne -1 -or
+                    [WanxiangPathCheck]::FindComboWith($window, '中文') -ne [IntPtr]::Zero) {
+                    throw 'Application search did not filter to the known EXE, or selected it automatically'
+                }
+                if (-not [WanxiangPathCheck]::SelectListItem($list, 0)) {
+                    throw 'Cannot explicitly select the discovered application'
+                }
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while ([WanxiangPathCheck]::FindComboWith($window, '中文') -eq [IntPtr]::Zero -and
+                       [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+                foreach ($pair in $pairs) {
+                    $combo = [WanxiangPathCheck]::FindComboWith($window, $pair[0])
+                    if ($combo -eq [IntPtr]::Zero) {
+                        throw "Preference editor did not enable after explicit selection: $($pair -join '/')"
+                    }
+                }
+                if ([WanxiangPathCheck]::IsWindowEnabled($apply)) { throw 'Selecting an application dirtied the draft' }
+                $edits = @([WanxiangPathCheck]::FindEdits($window))
+                if ($edits.Count -ne 2) { throw 'Custom option editor not enabled after selecting an application' }
+                $entry = $edits[1]
+                foreach ($key in @('ci_preference_one', 'ci_preference_two')) {
+                    if (-not [WanxiangPathCheck]::SetControlText($entry, $key)) { throw 'Cannot enter custom option' }
+                    Click-GuideButton $settings $window '添加'
+                    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                    while (-not [WanxiangPathCheck]::ListContains($window, "$key  ·  开启") -and
+                           [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+                    if (-not [WanxiangPathCheck]::ListContains($window, "$key  ·  开启")) {
+                        throw "Custom option not added: $key"
+                    }
+                }
+                if (-not [WanxiangPathCheck]::ListContains($window, 'ci_preference_one  ·  开启')) {
+                    throw 'Adding a second option overwrote the first'
+                }
+                [void](Wait-GuideControl $settings $window 'Button' '应用')
+                # Reopen the first rule in the editor and explicitly update it.
+                [void][WanxiangPathCheck]::SetControlText($entry, 'ci_preference_one')
+                $state = @([WanxiangPathCheck]::FindFontCombos($window, '开启') | Where-Object {
+                    [WanxiangPathCheck]::ComboItemIndex($_, '开启') -eq 0 -and
+                    [WanxiangPathCheck]::ComboItemIndex($_, '关闭') -eq 1
+                })
+                if ($state.Count -ne 1 -or -not [WanxiangPathCheck]::SelectCombo($state[0], 1)) {
+                    throw 'Custom state selector missing'
+                }
+                Click-GuideButton $settings $window '更新'
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while (-not [WanxiangPathCheck]::ListContains($window, 'ci_preference_one  ·  关闭') -and
+                       [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+                if (-not [WanxiangPathCheck]::ListContains($window, 'ci_preference_one  ·  关闭') -or
+                    -not [WanxiangPathCheck]::ListContains($window, 'ci_preference_two  ·  开启')) {
+                    throw 'Updating one custom option changed another'
+                }
+                foreach ($key in @('ci_preference_one', 'ci_preference_two')) {
+                    [void][WanxiangPathCheck]::SetControlText($entry, $key)
+                    Click-GuideButton $settings $window '删除'
+                    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                    while ([WanxiangPathCheck]::ControlText($entry) -eq $key -and
+                           [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+                }
+                if ([WanxiangPathCheck]::IsWindowEnabled($apply)) {
+                    throw 'Removing both staged options did not restore the clean draft'
+                }
+                # A search that excludes the selected target clears selection;
+                # clearing the search must not silently select the first result.
+                if (-not [WanxiangPathCheck]::SetControlText($search, ('missing-app-' + [guid]::NewGuid().ToString('N'))) -or
+                    [WanxiangPathCheck]::ListCount($list) -ne 0 -or
+                    [WanxiangPathCheck]::ListSelection($list) -ne -1 -or
+                    [WanxiangPathCheck]::FindComboWith($window, '中文') -ne [IntPtr]::Zero) {
+                    throw 'Filtering out the selected application did not disable its editor'
+                }
+                [void](Wait-GuideControl $settings $window 'Static' '未找到匹配的应用')
+                if (-not [WanxiangPathCheck]::SetControlText($search, '') -or
+                    [WanxiangPathCheck]::ListCount($list) -le 0 -or
+                    [WanxiangPathCheck]::ListSelection($list) -ne -1 -or
+                    [WanxiangPathCheck]::FindComboWith($window, '中文') -ne [IntPtr]::Zero -or
+                    [WanxiangPathCheck]::IsWindowEnabled($apply)) {
+                    throw 'Clearing search silently selected another application or changed the draft'
+                }
+                Write-Host 'Verified two-step application selection, disabled unselected editor, search, friendly option order and independent custom option rows.'
+            }
+        }
         [void](Wait-GuideControl $settings $window 'Button' '更改目录')
         if ([WanxiangPathCheck]::FindControl($window, 'Button', '强制刷新输入法') -ne [IntPtr]::Zero) {
             throw 'Removed manual input method refresh action remains on Data page'
@@ -808,7 +1073,9 @@ $installErrors = @{
     27 = 'Cannot remove obsolete shortcuts'
     28 = 'Settings, deployment, or another program still holds an installed file'
     29 = 'Upgrade/uninstall preflight could not verify or inspect the installed programs'
-    30 = 'Cannot unregister the Windows input method'
+    30 = 'Uninstall helper could not run'
+    31 = 'TSF registration could not be removed'
+    32 = 'System TSF DLL could not be removed'
 }
 function Check-GuiSubsystemAndHeadlessDeployment {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -1047,7 +1314,7 @@ function Check-RegularSettings([uint32]$service) {
     $settings = Start-Process -FilePath $exe -PassThru
     try {
         $window = Wait-SettingsWindow $settings
-        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Static' '配色')
         [void](Wait-GuideControl $settings $window 'Button' '输入方案')
         if ([WanxiangPathCheck]::FindControl($window, 'Static', '准备输入方案') -ne [IntPtr]::Zero) {
             throw 'Ordinary settings unexpectedly entered onboarding'
@@ -1101,7 +1368,7 @@ function Check-IncompleteGuide([uint32]$service) {
         $regular = Start-Process -FilePath $exe -Wait -PassThru
         if ($regular.ExitCode -ne 0) { throw 'Normal settings activation was refused' }
         $regular.Dispose()
-        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Static' '配色')
         [void](Wait-GuideControl $settings $window 'Button' '输入方案')
         if ($key.GetValue('SettingsOnboardingGeneration', 0) -eq $generation) {
             throw 'Leaving the wizard through normal settings marked onboarding complete'
@@ -1225,6 +1492,110 @@ try {
     Write-Host 'Verified fresh installation starts the input service without onboarding.'
     Check-IncompleteGuide $initialService
     Check-FirstRunWizard
+    $fontSettings = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -PassThru
+    try {
+        $fontWindow = Wait-SettingsWindow $fontSettings
+        Click-GuideButton $fontSettings $fontWindow '通用设置'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '通用设置')
+        if ([WanxiangPathCheck]::FindControl($fontWindow, 'Static', '字体与字号') -ne [IntPtr]::Zero) {
+            throw 'Font editor remained on the general page'
+        }
+        Click-GuideButton $fontSettings $fontWindow '主题'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '配色')
+        Click-GuideButton $fontSettings $fontWindow '候选样式'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '候选排列')
+        foreach ($label in @('字体与字号', '候选文字', '候选序号', '注释文字', '聪明的输入法懂我心意')) {
+            [void](Wait-GuideControl $fontSettings $fontWindow 'Static' $label)
+        }
+        if ([WanxiangPathCheck]::FindComboWith($fontWindow, '统一自定义字体') -ne [IntPtr]::Zero) {
+            throw 'Legacy font mode selector remained'
+        }
+        Click-GuideButton $fontSettings $fontWindow '字体回退与字重'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '收起字体高级设置')
+        # Prefer the exact reported family; Server CI images may not have
+        # Microsoft's optional East Asian fonts. Exercise real installed fonts
+        # even on those images, and explicitly report which families ran.
+        $primaryFont = $null
+        foreach ($family in @('微软雅黑', 'Microsoft YaHei', 'Segoe UI', 'Arial')) {
+            $matches = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $family))
+            if ($matches.Count -eq 4) { $primaryFont = $family; break }
+        }
+        if (-not $primaryFont) { throw 'Could not find three installed-font selectors' }
+        $alternateFont = $null
+        foreach ($family in @('Arial', 'Segoe UI', 'Tahoma')) {
+            if ($family -ne $primaryFont -and
+                @([WanxiangPathCheck]::FindFontCombos($fontWindow, $family)).Count -eq 4) {
+                $alternateFont = $family; break
+            }
+        }
+        if (-not $alternateFont) { throw 'No second installed family for font-switch regression' }
+        Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
+        Write-Host "Testing native keyboard font switches: [$primaryFont] and [$alternateFont]"
+        $fontCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
+        $fontIds = @($fontCombos | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) })
+        foreach ($family in @($alternateFont, $primaryFont, $alternateFont, $primaryFont)) {
+            foreach ($combo in $fontCombos) {
+                if (-not [WanxiangPathCheck]::SelectFontByKey($combo, $family)) {
+                    throw "Native font selection failed or replaced its own control: [$family]"
+                }
+            }
+            # Let owner-drawn preview and Windows paint messages run.
+            Start-Sleep -Milliseconds 150
+            if ($fontSettings.HasExited -or [WanxiangPathCheck]::FindSettingsWindow() -ne $fontWindow) {
+                throw "Settings crashed after selecting [$family]"
+            }
+            $now = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
+            if ($now.Count -ne 3 -or
+                (@($now | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) }) -join ',') -ne ($fontIds -join ',')) {
+                throw 'Font family selection recreated the settings controls'
+            }
+        }
+        Click-GuideButton $fontSettings $fontWindow '字体回退与字重'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '收起字体高级设置')
+        $advancedCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
+        $advancedEdits = @([WanxiangPathCheck]::FindEdits($fontWindow))
+        if ($advancedCombos.Count -ne 4 -or $advancedEdits.Count -lt 6) {
+            throw 'Advanced font controls missing'
+        }
+        # The first three edits are sizes; the next three are font expressions.
+        # Preserve existing fallback ranges and attributes when changing family.
+        $expression = $advancedEdits[3]
+        $before = [WanxiangPathCheck]::ControlText($expression)
+        if (-not $before -or ($before -split '[,:]', 2)[0].Trim() -ne $primaryFont) {
+            throw "Candidate draft did not match the selected family: [$before]"
+        }
+        $suffixIndex = $before.IndexOfAny([char[]]',:')
+        $expected = if ($suffixIndex -lt 0) { $alternateFont } else { $alternateFont + $before.Substring($suffixIndex) }
+        if (-not [WanxiangPathCheck]::SelectFontByKey($advancedCombos[0], $alternateFont) -or
+            [WanxiangPathCheck]::ControlText($expression) -ne $expected) {
+            throw 'Advanced font expression did not update in place'
+        }
+        Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
+        $size = Wait-GuideControl $fontSettings $fontWindow 'Edit' $null
+        if (-not [WanxiangPathCheck]::SetControlText($size, '201')) {
+            throw 'Embedded font size editor was not editable'
+        }
+        Start-Sleep -Milliseconds 150
+        if ([WanxiangPathCheck]::FindControl($fontWindow, 'Button', '应用') -ne [IntPtr]::Zero) {
+            throw 'Invalid embedded font size was accepted'
+        }
+        Click-GuideButton $fontSettings $fontWindow '恢复候选样式默认'
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
+        if ([WanxiangPathCheck]::FindControl($fontWindow, 'Button', '应用') -ne [IntPtr]::Zero) {
+            throw 'Reset should restore an unchanged draft on a clean installation'
+        }
+        if ([WanxiangPathCheck]::FindControl($fontWindow, 'Button', '设置字体与字号') -ne [IntPtr]::Zero) {
+            throw 'Legacy font popup button survived'
+        }
+        if (-not [WanxiangPathCheck]::PostMessage($fontWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $fontSettings.WaitForExit(5000)) { throw 'General settings did not close normally' }
+        Write-Host 'Verified repeated native font switches, advanced draft synchronization and simplified preview in native settings.'
+    } finally {
+        if (-not $fontSettings.HasExited) { Stop-Process -Id $fontSettings.Id -Force -ErrorAction SilentlyContinue }
+        $fontSettings.Dispose()
+    }
     foreach ($name in @('default.custom.yaml', 'weasel.custom.yaml', 'wanxiang.custom.yaml')) {
         if (Test-Path -LiteralPath (Join-Path (Split-Path $build -Parent) $name)) {
             throw "Unmodified installation unnecessarily created $name"
@@ -1385,7 +1756,7 @@ try {
             Start-Sleep -Milliseconds 100
         }
         if ($window -eq [IntPtr]::Zero) { throw 'Settings window did not open' }
-        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Static' '配色')
         [void](Wait-GuideControl $settings $window 'Button' '输入方案')
         Write-Host 'Upgrade using the registered custom install root with settings window open'
         Run-Silent $Installer
@@ -1413,47 +1784,60 @@ try {
     }
     Check-IncompleteGuide $updatedService
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
-    # Reproduce a failed language-profile cleanup. Neither architecture of
-    # the registered system DLL may be removed by the failed attempt.
+    # The old error 30 was reproduced by a missing or failing optional
+    # language-list helper. Also simulate incomplete system / installed DLLs.
+    # A repair installation must restore them without first requiring uninstall.
     $languageScript = Join-Path $root 'WanxiangLanguageProfile.ps1'
-    $hiddenScript = "$languageScript.ci-hidden"
-    $systemDlls = @((Join-Path $env:WINDIR 'SysWOW64/wanxiang.dll'),
-                    (Join-Path $env:WINDIR 'System32/wanxiang.dll'))
-    $systemHashes = @($systemDlls | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
-    Move-Item -LiteralPath $languageScript -Destination $hiddenScript
-    try {
-        # _?= executes the uninstaller directly so its real failure exit
-        # code, rather than the NSIS self-copy launcher, is observable.
-        $failed = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList "/S _?=$root" -Wait -PassThru
-        if ($failed.ExitCode -ne 30 -or -not (Test-Path $reg)) {
-            throw "Failed unregistration did not preserve installation: $($failed.ExitCode)"
-        }
-        for ($i = 0; $i -lt $systemDlls.Count; $i++) {
-            if ((Get-FileHash -LiteralPath $systemDlls[$i]).Hash -ne $systemHashes[$i]) {
-                throw "Failed language cleanup modified system DLL $($systemDlls[$i])"
-            }
-        }
-        Write-Host 'Verified failed language cleanup retains both TSF libraries and the registration.'
-    } finally {
-        Move-Item -LiteralPath $hiddenScript -Destination $languageScript
-    }
-
-    # An earlier uninstall or external cleanup can leave one system DLL
-    # missing while the other architecture and product registration remain.
-    $missingDll = $systemDlls[0]
+    $installedDll = Join-Path $root 'wanxiang.dll'
+    $missingDll = Join-Path $env:WINDIR 'SysWOW64/wanxiang.dll'
     $savedDll = "$missingDll.ci-$token"
+    Remove-Item -LiteralPath $languageScript, $installedDll -Force
     Move-Item -LiteralPath $missingDll -Destination $savedDll
     try {
+        Run-Silent $Installer
+        Check-InstallRoot
+        [void](Wait-ServiceReady 0 300)
+        foreach ($file in @($languageScript, $installedDll, $missingDll)) {
+            if (-not (Test-Path -LiteralPath $file)) { throw "Repair did not restore $file" }
+        }
+        if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) {
+            throw 'Repair removed user data'
+        }
+        Write-Host 'Verified repair over missing script and TSF DLLs without uninstall.'
+        # Reproduce the same fault again, this time require successful
+        # uninstallation even though neither x86 DLL is available to regsvr32.
+        Remove-Item -LiteralPath $languageScript, $installedDll -Force
+        Remove-Item -LiteralPath $savedDll -Force -ErrorAction SilentlyContinue
+        $savedDll = "$missingDll.ci-uninstall-$token"
+        Move-Item -LiteralPath $missingDll -Destination $savedDll
         Run-Silent (Join-Path $root 'uninstall.exe')
-        if (Test-Path $reg) { throw 'Uninstall retry did not remove product registration' }
-        Write-Host 'Verified uninstaller falls back to the installed TSF DLL of the missing architecture.'
-    } finally {
-        if (Test-Path $reg) {
-            if (-not (Test-Path -LiteralPath $missingDll)) {
-                Move-Item -LiteralPath $savedDll -Destination $missingDll
+        if (Test-Path $reg) { throw 'Optional language helper blocked uninstall' }
+        $clsid = '{CB0B825B-73F3-5BA8-8BDD-16542F398D0D}'
+        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry32,
+                            [Microsoft.Win32.RegistryView]::Registry64)) {
+            foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine,
+                                [Microsoft.Win32.RegistryHive]::CurrentUser)) {
+                $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                try {
+                    foreach ($path in @("Software\Classes\CLSID\$clsid",
+                                        "Software\Microsoft\CTF\TIP\$clsid")) {
+                        $leftover = $key.OpenSubKey($path)
+                        if ($null -ne $leftover) {
+                            $leftover.Dispose()
+                            throw "TSF registration survived uninstall: $hive $view $path"
+                        }
+                    }
+                } finally { $key.Dispose() }
             }
-        } else {
-            Remove-Item -LiteralPath $savedDll -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host 'Verified missing script and DLLs do not block native TSF unregistration.'
+    } finally {
+        if (Test-Path -LiteralPath $savedDll) {
+            if ((Test-Path $reg) -and -not (Test-Path -LiteralPath $missingDll)) {
+                Move-Item -LiteralPath $savedDll -Destination $missingDll
+            } else {
+                Remove-Item -LiteralPath $savedDll -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     Check-Original

@@ -683,6 +683,7 @@ accepted:
 FunctionEnd
 
 Section "Uninstall"
+  StrCpy $InstallMaintenanceMutex 0
   SetShellVarContext all
   ClearErrors
   ; The installed helper can safely wait for settings and the server, but
@@ -703,11 +704,32 @@ un_busy:
   SetErrorLevel 28
   Abort
 un_prepared:
+  StrCpy $FailureCode 28
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "WanxiangMaintenanceOperationMutex") p.r0 ?e'
+  Pop $1
+  StrCpy $InstallMaintenanceMutex $0
+  StrCmp $0 0 uninstall_failed
+  StrCmp $1 183 uninstall_failed
   StrCpy $FailureCode 30
   ClearErrors
   ExecWait '"$INSTDIR\WanxiangSetup.exe" /u' $0
   IfErrors uninstall_failed
-  StrCmp $0 "0" 0 uninstall_failed
+  StrCmp $0 "0" un_registered
+  StrCmp $0 "34" un_language_warning
+  StrCmp $0 "31" un_registry_error
+  StrCmp $0 "32" un_dll_error
+  DetailPrint "WanxiangSetup /u returned $0"
+  Goto uninstall_failed
+un_language_warning:
+  DetailPrint "系统输入法已注销；当前账户的语言列表未能自动刷新，可在 Windows 语言设置中删除残留的万象拼音条目。"
+  Goto un_registered
+un_registry_error:
+  StrCpy $FailureCode 31
+  Goto uninstall_failed
+un_dll_error:
+  StrCpy $FailureCode 32
+  Goto uninstall_failed
+un_registered:
   DeleteRegKey HKLM "${PRODUCT_KEY}"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
   ${If} ${RunningX64}
@@ -744,12 +766,25 @@ un_prepared:
 uninstall_failed:
   SetErrorLevel $FailureCode
   IfSilent uninstall_abort
+  StrCmp $FailureCode 28 0 +3
+  MessageBox MB_OK|MB_ICONEXCLAMATION "万象拼音正在运行维护任务（错误 28）。请等待任务完成后重试。"
+  Goto uninstall_abort
   StrCmp $FailureCode 29 0 unregister_failed
   MessageBox MB_OK|MB_ICONSTOP "无法准备卸载（错误 29）。请确认程序文件完整，必要时先使用安装包修复，再重新卸载。用户数据未被删除。"
   Goto uninstall_abort
 unregister_failed:
-  MessageBox MB_OK|MB_ICONSTOP "无法注销万象拼音的系统输入法注册（错误 30）。请重启 Windows 后重试卸载；若仍失败，请先使用安装包修复后重试。用户数据未被删除。"
+  StrCmp $FailureCode 31 0 +3
+  MessageBox MB_OK|MB_ICONSTOP "无法清除万象拼音的系统注册表项（错误 31）。请确认管理员权限，重启或修复安装后重试。用户数据未被删除。"
+  Goto uninstall_abort
+  StrCmp $FailureCode 32 0 +3
+  MessageBox MB_OK|MB_ICONSTOP "无法移除系统输入法 DLL（错误 32）。请关闭占用输入法的应用并重启后重试。用户数据未被删除，可使用安装包修复。"
+  Goto uninstall_abort
+  MessageBox MB_OK|MB_ICONSTOP "系统卸载助手运行失败（错误 30）。请先使用新版安装包修复后重试。用户数据未被删除。"
 uninstall_abort:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
   Abort
 uninstall_done:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
 SectionEnd

@@ -5,6 +5,7 @@
 #define YAML_CPP_STATIC_DEFINE
 #endif
 #include <yaml-cpp/yaml.h>
+#include <WanxiangBehavior.h>
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -27,6 +28,37 @@ inline YAML::Node Member(const YAML::Node& node, const std::string& key) {
   if (!node.IsMap()) return YAML::Node(YAML::NodeType::Undefined);
   const auto value = node[key];
   return value.IsDefined() ? value : YAML::Node(YAML::NodeType::Undefined);
+}
+
+// Compare actual Rime configuration values, independently of YAML map order.
+// The compiler's root build metadata contains timestamps, not user settings.
+inline bool SameConfig(const YAML::Node& a, const YAML::Node& b,
+                       bool ignore_build_info = false) {
+  if (!a.IsDefined() || !b.IsDefined()) return !a.IsDefined() && !b.IsDefined();
+  if (a.Type() != b.Type()) return false;
+  if (a.IsNull()) return true;
+  if (a.IsScalar()) return a.Scalar() == b.Scalar();
+  if (a.IsSequence()) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+      if (!SameConfig(a[i], b[i])) return false;
+    return true;
+  }
+  if (!a.IsMap()) return false;
+  size_t count_a = 0, count_b = 0;
+  for (const auto& item : a) {
+    if (!item.first.IsScalar()) return false;
+    const auto key = item.first.Scalar();
+    if (ignore_build_info && key == "__build_info") continue;
+    ++count_a;
+    if (!SameConfig(item.second, Member(b, key))) return false;
+  }
+  for (const auto& item : b) {
+    if (!item.first.IsScalar()) return false;
+    if (ignore_build_info && item.first.Scalar() == "__build_info") continue;
+    ++count_b;
+  }
+  return count_a == count_b;
 }
 
 inline YAML::Node Parse(const std::string& bytes) {
@@ -193,6 +225,139 @@ inline void Store(YAML::Node root, const std::string& id, const YAML::Node& them
   RemoveOwnPatch(root, id);
   if (!root["patch"].IsMap()) root["patch"] = YAML::Node(YAML::NodeType::Map);
   root["patch"][Path(id)] = YAML::Clone(theme);
+}
+
+// Personal font settings are not part of a theme document. Replace or remove
+// only this dedicated patch so themes and unrelated user settings round-trip.
+inline void StoreFontOverride(YAML::Node root, const YAML::Node& fonts) {
+  if (!root["patch"].IsMap()) root["patch"] = YAML::Node(YAML::NodeType::Map);
+  auto patch = root["patch"];
+  // Rime also accepts path-form patches. Remove any older/manual entries
+  // in our reserved namespace so they cannot shadow a replacement or reset.
+  std::vector<std::string> remove;
+  for (const auto& entry : patch) {
+    if (!entry.first.IsScalar()) continue;
+    const auto key = entry.first.Scalar();
+    if (key == "wanxiang_font_override" ||
+        key.rfind("wanxiang_font_override/", 0) == 0)
+      remove.push_back(key);
+  }
+  for (const auto& key : remove) patch.remove(key);
+  if (fonts.IsMap() && fonts.size())
+    patch["wanxiang_font_override"] = YAML::Clone(fonts);
+}
+
+// Only these two personal override groups have no bundled defaults. Do
+// not prune unrelated maps or an empty group with separate path patches.
+inline bool HasPersonalOverridePatch(const YAML::Node& root, const std::string& path) {
+  const auto patch = Member(root, "patch");
+  if (!patch.IsMap()) return false;
+  for (const auto& entry : patch)
+    if (entry.first.IsScalar() &&
+        (entry.first.Scalar() == path || entry.first.Scalar().rfind(path + "/", 0) == 0))
+      return true;
+  return false;
+}
+
+inline bool PruneEmptyPersonalOverrides(YAML::Node root) {
+  const auto patch = Member(root, "patch");
+  if (!patch.IsMap()) return false;
+  bool changed = false;
+  for (const auto* key : {font_settings::kPath, behavior::kPath}) {
+    const auto group = Member(patch, key);
+    if (!group.IsMap() || group.size()) continue;
+    const std::string prefix = std::string(key) + "/";
+    bool has_subpatch = false;
+    for (const auto& entry : patch)
+      if (entry.first.IsScalar() && entry.first.Scalar().rfind(prefix, 0) == 0)
+        has_subpatch = true;
+    if (!has_subpatch) {
+      root["patch"].remove(key);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+inline font_settings::Values ReadFontOverrides(const YAML::Node& compiled) {
+  font_settings::Values out;
+  const auto group = Member(compiled, font_settings::kPath);
+  if (group.IsMap())
+    for (const auto& entry : group)
+      if (entry.first.IsScalar() && entry.second.IsScalar() &&
+          font_settings::Valid(entry.first.Scalar(), entry.second.Scalar()))
+        out[entry.first.Scalar()] = entry.second.Scalar();
+  return out;
+}
+
+// Persist only the actual changed fields, including explicit per-field reset.
+// Preserve unknown/untouched fields and manual path-form patches.
+inline void StoreFontChanges(YAML::Node root, const YAML::Node& compiled,
+    const font_settings::Values& before, const font_settings::Values& after) {
+  if (before == after) return;
+  if (!root["patch"].IsMap()) root["patch"] = YAML::Node(YAML::NodeType::Map);
+  auto patch = root["patch"];
+  YAML::Node map(YAML::NodeType::Map);
+  const auto merge = [&](const YAML::Node& source) {
+    if (source.IsMap())
+      for (const auto& entry : source)
+        if (entry.first.IsScalar()) map[entry.first.Scalar()] = YAML::Clone(entry.second);
+  };
+  const std::string path = font_settings::kPath;
+  merge(Member(compiled, path));
+  merge(Member(patch, path));
+  merge(Member(patch, path + "/+"));
+  std::vector<std::string> remove;
+  for (const auto& entry : patch) {
+    if (!entry.first.IsScalar()) continue;
+    const auto key = entry.first.Scalar();
+    if (key.rfind(path + "/", 0) == 0 && key != path + "/+" &&
+        key.find('/', path.size() + 1) == std::string::npos) {
+      map[key.substr(path.size() + 1)] = YAML::Clone(entry.second);
+      remove.push_back(key);
+    }
+  }
+  for (const auto& key : remove) patch.remove(key);
+  patch.remove(path + "/+");
+  for (const auto& item : before)
+    if (!after.count(item.first)) map.remove(item.first);
+  for (const auto& item : after) {
+    const auto old = before.find(item.first);
+    if (old == before.end() || old->second != item.second) {
+      if (!font_settings::Valid(item.first, item.second))
+        throw std::runtime_error("Invalid font override");
+      map[item.first] = item.second;
+    }
+  }
+  if (map.size()) patch[path] = map;
+  else patch.remove(path);
+}
+
+inline bool FontChangesMatch(const YAML::Node& compiled,
+    const font_settings::Values& before, const font_settings::Values& after) {
+  const auto actual = ReadFontOverrides(compiled);
+  for (const auto& item : before)
+    if (!after.count(item.first) && actual.count(item.first)) return false;
+  for (const auto& item : after) {
+    const auto old = before.find(item.first);
+    if (old != before.end() && old->second == item.second) continue;
+    const auto found = actual.find(item.first);
+    if (found == actual.end() || found->second != item.second) return false;
+  }
+  return true;
+}
+
+inline bool FontOverrideMatches(const YAML::Node& compiled, const YAML::Node& expected) {
+  const auto actual = Member(compiled, font_settings::kPath);
+  if (!expected.IsMap() || !expected.size()) return !actual.IsDefined();
+  if (!actual.IsMap()) return false;
+  for (const auto& key : {"font_face", "label_font_face", "comment_font_face",
+                          "font_point", "label_font_point", "comment_font_point"}) {
+    const auto a = Member(actual, key), b = Member(expected, key);
+    if (!b.IsDefined()) { if (a.IsDefined()) return false; continue; }
+    if (!a.IsScalar() || !b.IsScalar() || a.Scalar() != b.Scalar()) return false;
+  }
+  return true;
 }
 
 inline std::string Code(const std::string& id, const YAML::Node& theme) {

@@ -3,6 +3,7 @@
 #include <EditorContextWire.h>
 #include <RuntimeSettingsWire.h>
 #include <StringAlgorithm.hpp>
+#include <vector>
 
 using namespace weasel;
 
@@ -27,9 +28,11 @@ HMODULE GetCurrentModule() {  // NB: XP+ solution!
 
 void ClientImpl::_InitializeClientInfo() {
   // get app name
-  WCHAR exe_path[MAX_PATH] = {0};
-  GetModuleFileName(NULL, exe_path, MAX_PATH);
-  std::wstring path = exe_path;
+  std::vector<wchar_t> exe_path(32768);
+  const DWORD length = GetModuleFileNameW(nullptr, exe_path.data(),
+                                          static_cast<DWORD>(exe_path.size()));
+  std::wstring path = length && length < exe_path.size()
+      ? std::wstring(exe_path.data(), length) : std::wstring();
   size_t separator_pos = path.find_last_of(L"\\/");
   if (separator_pos < path.size())
     app_name = path.substr(separator_pos + 1);
@@ -37,8 +40,10 @@ void ClientImpl::_InitializeClientInfo() {
     app_name = path;
   to_lower(app_name);
   // determine client type
-  GetModuleFileName(GetCurrentModule(), exe_path, MAX_PATH);
-  path = exe_path;
+  const DWORD module_length = GetModuleFileNameW(GetCurrentModule(), exe_path.data(),
+                                                 static_cast<DWORD>(exe_path.size()));
+  path = module_length && module_length < exe_path.size()
+      ? std::wstring(exe_path.data(), module_length) : std::wstring();
   to_lower(path);
   is_ime = ends_with(path, L".ime");
 }

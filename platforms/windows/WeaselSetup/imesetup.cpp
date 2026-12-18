@@ -1,6 +1,10 @@
 ﻿#include "stdafx.h"
 #include <string>
 #include <msctf.h>
+#include <atlcomcli.h>
+#include <vector>
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "uuid.lib")
 #include <shlobj.h>
 #pragma comment(lib, "shell32.lib")
 #include <strsafe.h>
@@ -20,6 +24,8 @@ static const GUID c_guidProfile = WANXIANG_GUID_PROFILE;
   L"Reporting\\LocalDumps\\WanxiangServer.exe"
 
 BOOL copy_file(const std::wstring& src, const std::wstring& dest) {
+  const DWORD source = GetFileAttributesW(src.c_str());
+  if (source == INVALID_FILE_ATTRIBUTES || (source & FILE_ATTRIBUTE_DIRECTORY)) return FALSE;
   BOOL ret = CopyFile(src.c_str(), dest.c_str(), FALSE);
   if (!ret) {
     for (int i = 0; i < 10; ++i) {
@@ -186,9 +192,11 @@ static user_language_profile_result update_user_language_profile(
                       &process_info))
     return user_language_profile_result::failed;
 
-  WaitForSingleObject(process_info.hProcess, INFINITE);
+  // The per-user language list is convenience state, not the machine
+  // registration. Do not wait indefinitely on a damaged International module.
   DWORD exit_code = 1;
-  GetExitCodeProcess(process_info.hProcess, &exit_code);
+  if (WaitForSingleObject(process_info.hProcess, 30000) == WAIT_OBJECT_0)
+    GetExitCodeProcess(process_info.hProcess, &exit_code);
   CloseHandle(process_info.hThread);
   CloseHandle(process_info.hProcess);
 
@@ -306,71 +314,99 @@ int install_ime_file(std::wstring& srcPath,
   return retval;
 }
 
-int uninstall_ime_file(const std::wstring& ext,
-                       const std::wstring& profile,
-                       bool silent,
-                       ime_register_func func) {
-  int retval = 0;
-  WCHAR path[MAX_PATH];
-  GetSystemDirectoryW(path, _countof(path));
-  std::wstring imePath(path);
-  imePath += L"\\wanxiang" + ext;
-  // Keep each library available until its unregistration actually succeeds.
-  // If a previous attempt already removed the system copy, use the installed
-  // copy of the same architecture to unregister our own TSF/COM identifiers.
-  // This also repairs an externally removed system DLL without ignoring
-  // unrelated errors such as access denied.
-  const std::wstring directory = module_directory();
-  const auto unregister_and_remove = [&](const std::wstring& system_path,
-                                         const wchar_t* installed_name,
-                                         bool native, bool arm32) -> int {
-    std::wstring unregister_path = system_path;
-    if (GetFileAttributesW(system_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-      const DWORD error = GetLastError();
-      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
-        return 1;
-      if (directory.empty()) return 1;
-      unregister_path = directory + L"\\" + installed_name + ext;
-    }
-    if (func && func(unregister_path, false, native, arm32, profile, silent))
-      return 1;
-    return delete_file(system_path) ? 0 : 1;
+// Unlike regsvr32 /u, this recovery does not need either architecture's
+// installed DLL (or its dependencies) to load. Use the product's immutable
+// TSF identity and remove only its exact machine/current-user registry keys.
+static bool remove_owned_registration(HKEY hive, const wchar_t* parent,
+                                      const std::wstring& id, REGSAM view) {
+  const std::wstring path = std::wstring(parent) + L"\\" + id;
+  const auto absent = [](LSTATUS result) {
+    return result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND;
   };
-  retval += unregister_and_remove(imePath, L"wanxiang", false, false);
-  if (is_wow64()) {
-    PVOID OldValue = NULL;
-    if (Wow64DisableWow64FsRedirection(&OldValue) == FALSE) {
-      MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRCANCELFSREDIRECT,
-                            IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
-      return 1;
+  HKEY key = nullptr;
+  LSTATUS result = RegOpenKeyExW(hive, path.c_str(), 0, KEY_READ | KEY_WRITE | DELETE | view, &key);
+  if (absent(result)) return true;
+  if (result != ERROR_SUCCESS) return false;
+  result = RegDeleteTreeW(key, nullptr);
+  RegCloseKey(key);
+  if (result != ERROR_SUCCESS && !absent(result)) return false;
+  result = RegDeleteKeyExW(hive, path.c_str(), view, 0);
+  if (result != ERROR_SUCCESS && !absent(result)) return false;
+  HKEY remaining = nullptr;
+  result = RegOpenKeyExW(hive, path.c_str(), 0, KEY_READ | view, &remaining);
+  if (remaining) RegCloseKey(remaining);
+  return absent(result);
+}
+
+static bool unregister_owned_text_service() {
+  // Best-effort deregister via the OS first: remove all registered language
+  // variants and categories, independently of the current user's profile.
+  CComPtr<ITfInputProcessorProfileMgr> profile_mgr;
+  if (SUCCEEDED(profile_mgr.CoCreateInstance(CLSID_TF_InputProcessorProfiles))) {
+    for (const auto* profile : {L"hans", L"hant", L"hongkong", L"macau", L"singapore"})
+      profile_mgr->UnregisterProfile(c_clsidTextService, profile_to_lang_id(profile), c_guidProfile, 0);
+  }
+  CComPtr<ITfInputProcessorProfiles> profiles;
+  if (SUCCEEDED(profiles.CoCreateInstance(CLSID_TF_InputProcessorProfiles))) {
+    for (const auto* profile : {L"hans", L"hant", L"hongkong", L"macau", L"singapore"}) {
+      const auto lang = profile_to_lang_id(profile);
+      profiles->EnableLanguageProfile(c_clsidTextService, lang, c_guidProfile, FALSE);
+      profiles->RemoveLanguageProfile(c_clsidTextService, lang, c_guidProfile);
     }
-
-    const bool arm64 = is_arm64_machine();
-    retval += unregister_and_remove(
-        imePath, arm64 ? L"wanxiangARM64X" : L"wanxiangx64", true, false);
-    if (arm64) {
-      WCHAR sysarm32[MAX_PATH];
-      if (get_wow_arm32_system_dir(sysarm32, _countof(sysarm32)) > 0) {
-        std::wstring imePathARM32 = std::wstring(sysarm32) + L"\\wanxiang" + ext;
-        retval += unregister_and_remove(imePathARM32, L"wanxiangARM", true, true);
-      }
-
-      std::wstring imePathX64 = imePath;
-      ireplace_last(imePathX64, ext, L"x64" + ext);
-      delete_file(imePathX64);
-
-      std::wstring imePathARM64 = imePath;
-      ireplace_last(imePathARM64, ext, L"ARM64" + ext);
-      delete_file(imePathARM64);
-    }
-
-    if (Wow64RevertWow64FsRedirection(OldValue) == FALSE) {
-      MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRRECOVERFSREDIRECT,
-                            IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
-      return 1;
+    profiles->Unregister(c_clsidTextService);
+  }
+  CComPtr<ITfCategoryMgr> categories;
+  if (SUCCEEDED(categories.CoCreateInstance(CLSID_TF_CategoryMgr))) {
+    CComPtr<IEnumGUID> enumerator;
+    if (SUCCEEDED(categories->EnumCategoriesInItem(c_clsidTextService, &enumerator)) && enumerator) {
+      std::vector<GUID> ids;
+      GUID id{};
+      ULONG fetched = 0;
+      while (enumerator->Next(1, &id, &fetched) == S_OK && fetched == 1)
+        ids.push_back(id);
+      for (const auto& category : ids)
+        categories->UnregisterCategory(c_clsidTextService, category, c_clsidTextService);
     }
   }
-  return retval;
+  WCHAR id[64]{};
+  if (!StringFromGUID2(c_clsidTextService, id, _countof(id))) return false;
+  bool ok = true;
+  const auto remove_view = [&](REGSAM view) {
+    for (const auto hive : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+      // Both COM and CTF are identity-scoped. Never delete the parent keys
+      // or another IME's registrations, even during a damaged-install retry.
+      if (!remove_owned_registration(hive, L"Software\\Classes\\CLSID", id, view))
+        ok = false;
+      if (!remove_owned_registration(hive, L"Software\\Microsoft\\CTF\\TIP", id, view))
+        ok = false;
+    }
+  };
+  remove_view(KEY_WOW64_32KEY);
+  if (is_wow64()) remove_view(KEY_WOW64_64KEY);
+  return ok;
+}
+
+static bool remove_owned_system_dlls() {
+  WCHAR path[MAX_PATH]{};
+  const UINT length = GetSystemDirectoryW(path, _countof(path));
+  if (!length || length >= _countof(path)) return false;
+  const std::wstring dll = std::wstring(path) + L"\\wanxiang.dll";
+  bool ok = !!delete_file(dll);
+  if (is_wow64()) {
+    PVOID old = nullptr;
+    if (!Wow64DisableWow64FsRedirection(&old)) return false;
+    // The native System32 image is separate from the redirected x86 one.
+    if (!delete_file(dll)) ok = false;
+    if (is_arm64_machine()) {
+      WCHAR arm32[MAX_PATH]{};
+      if (get_wow_arm32_system_dir(arm32, _countof(arm32)) > 0 &&
+          !delete_file(std::wstring(arm32) + L"\\wanxiang.dll")) ok = false;
+      for (const auto* name : {L"\\wanxiangx64.dll", L"\\wanxiangARM64.dll"})
+        if (!delete_file(std::wstring(path) + name)) ok = false;
+    }
+    if (!Wow64RevertWow64FsRedirection(old)) ok = false;
+  }
+  return ok;
 }
 
 // 注册IME输入法
@@ -407,8 +443,6 @@ int register_text_service(const std::wstring& tsf_path,
                           bool is_wowarm32,
                           const std::wstring& profile,
                           bool silent) {
-  using RegisterServerFunction = HRESULT(STDAPICALLTYPE*)();
-
   if (!register_ime)
     enable_profile(FALSE, profile);
 
@@ -419,33 +453,29 @@ int register_text_service(const std::wstring& tsf_path,
   // if (silent)  // always silent
   { params = L" /s " + params; }
 
-  if (!SetEnvironmentVariable(L"WANXIANG_TEXTSERVICE_PROFILE", profile.c_str())) {
-    throw std::runtime_error("SetEnvironmentVariable failed");
-  }
+  if (!SetEnvironmentVariable(L"WANXIANG_TEXTSERVICE_PROFILE", profile.c_str()))
+    return 1;
 
-  std::wstring app = L"regsvr32.exe";
-  if (is_wowarm32) {
-    WCHAR sysarm32[MAX_PATH];
-    get_wow_arm32_system_dir(sysarm32, _countof(sysarm32));
-
-    app = std::wstring(sysarm32) + L"\\" + app;
-  }
-
-  SHELLEXECUTEINFOW shExInfo = {0};
-  shExInfo.cbSize = sizeof(shExInfo);
-  shExInfo.fMask = SEE_MASK_NOCLOSEPROCESS;
-  shExInfo.hwnd = 0;
-  shExInfo.lpVerb = L"open";               // Operation to perform
-  shExInfo.lpFile = app.c_str();           // Application to start
-  shExInfo.lpParameters = params.c_str();  // Additional parameters
-  shExInfo.lpDirectory = 0;
-  shExInfo.nShow = SW_SHOW;
-  shExInfo.hInstApp = 0;
+  // Do not rely on PATH or ShellExecute's process architecture selection.
+  // install_ime_file scopes WOW64 redirection for the native DLL.
+  WCHAR system_dir[MAX_PATH]{};
+  UINT length = is_wowarm32
+      ? get_wow_arm32_system_dir(system_dir, _countof(system_dir))
+      : (!is_wow64 && ::is_wow64()
+          ? GetSystemWow64DirectoryW(system_dir, _countof(system_dir))
+          : GetSystemDirectoryW(system_dir, _countof(system_dir)));
+  if (!length || length >= _countof(system_dir)) return 1;
+  const std::wstring app = std::wstring(system_dir) + L"\\regsvr32.exe";
+  std::wstring command = L"\"" + app + L"\"" + params;
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION process{};
   DWORD exit_code = 1;
-  if (ShellExecuteExW(&shExInfo)) {
-    WaitForSingleObject(shExInfo.hProcess, INFINITE);
-    GetExitCodeProcess(shExInfo.hProcess, &exit_code);
-    CloseHandle(shExInfo.hProcess);
+  if (CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE,
+                     CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    if (WaitForSingleObject(process.hProcess, 60000) == WAIT_OBJECT_0)
+      GetExitCodeProcess(process.hProcess, &exit_code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
   }
   if (exit_code != 0) {
     WCHAR msg[100];
@@ -557,7 +587,6 @@ int install(const std::wstring& profile, bool silent) {
 
 int uninstall(bool silent) {
   // 注销输入法
-  int retval = 0;
 
   const WCHAR KEY[] = L"Software\\Wanxiang\\IME";
   HKEY hKey;
@@ -582,20 +611,13 @@ int uninstall(bool silent) {
     RegCloseKey(hKey);
   }
 
-  // If per-user language cleanup fails, leave the registered libraries intact
-  // so a retry can still unregister them. Do not partially remove the IME.
-  if (update_user_language_profile(profile, true) !=
-      user_language_profile_result::updated)
-    return 1;
-
-  // IMM/.ime support removed; only uninstall TSF/.dll
-  retval +=
-      uninstall_ime_file(L".dll", profile, silent, &register_text_service);
-
-  if (retval) return 1;
-
-  // Only remove the registration owned by this product.
-  RegDeleteKey(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY);
+  // Optional per-user language preferences must not trap the user in an
+  // uninstall/reinstall loop. Notify NSIS of a warning, but do not block
+  // verified removal of the real machine input-method registration.
+  const bool language_clean = update_user_language_profile(profile, true) ==
+      user_language_profile_result::updated;
+  if (!unregister_owned_text_service()) return 31;
+  if (!remove_owned_system_dlls()) return 32;
 
   // delete WER register,
   // "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error
@@ -603,13 +625,10 @@ int uninstall(bool silent) {
 
   auto flag_wow64 = is_wow64() ? KEY_WOW64_64KEY : 0;
   RegDeleteKeyEx(HKEY_LOCAL_MACHINE, WEASEL_WER_KEY, flag_wow64, 0);
-  if (retval)
-    return 1;
-
   MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_UNINSTALL_SUCCESS_INFO,
                         IDS_STR_UNINSTALL_SUCCESS_CAP,
                         MB_ICONINFORMATION | MB_OK);
-  return 0;
+  return language_clean ? 0 : 34;
 }
 
 bool has_installed() {
