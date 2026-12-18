@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -11,6 +12,7 @@ SYNC_WORKFLOW = ROOT / '.github/workflows/upstream-release-sync.yml'
 RELEASE_WORKFLOW = ROOT / '.github/workflows/release.yml'
 ANDROID_RELEASE_WORKFLOW = ROOT / '.github/workflows/android-release.yml'
 ANDROID_MANIFEST = ROOT / 'platforms/android/app/src/main/AndroidManifest.xml'
+CONFLICT_RESOLVER = ROOT / 'shared/tools/resolve_upstream_release_conflict.py'
 
 
 class UpstreamReleaseSyncTest(unittest.TestCase):
@@ -68,16 +70,91 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             self.assertEqual(self.git(repo, 'merge-base', 'HEAD', 'upstream'), upstream)
 
     def test_known_conflicts_have_deterministic_owners(self):
+        resolver = CONFLICT_RESOLVER.read_text(encoding='utf-8')
+        self.assertIn("'.github/workflows/windows-build.yml',", resolver)
+        self.assertIn("'platforms/windows/'", resolver)
         self.assertIn(
-            'git checkout "$upstream_sha" -- README.md docs/windows/migration.md '
-            '.release-please-manifest.json version.txt',
+            'python3 shared/tools/resolve_upstream_release_conflict.py',
             self.workflow,
         )
         self.assertIn(
-            'git checkout "$base_sha" -- .github/workflows/release.yml',
-            self.workflow,
+            'git checkout "$base_sha" -- .github/workflows/release.yml', self.workflow,
         )
-        self.assertIn('Unexpected upstream conflict in $path', self.workflow)
+        self.assertIn(
+            '! git diff --cached --quiet "$upstream_sha" --', self.workflow,
+        )
+        self.assertIn('.github/workflows/windows-build.yml platforms/windows', self.workflow)
+        self.assertNotIn('git checkout "$upstream_sha" --', self.workflow)
+        self.assertIn('git add .github/workflows/release.yml README.md', self.workflow)
+
+    def test_windows_modify_delete_and_nested_add_add_follow_upstream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self.git(repo, 'init', '--initial-branch=wanxiang')
+            self.git(repo, 'config', 'user.name', 'Test')
+            self.git(repo, 'config', 'user.email', 'test@example.com')
+            deleted = repo / 'platforms/windows/Deleted.txt'
+            deleted.parent.mkdir(parents=True)
+            deleted.write_text('base\n', encoding='utf-8')
+            windows_ci = repo / '.github/workflows/windows-build.yml'
+            windows_ci.parent.mkdir(parents=True)
+            windows_ci.write_text('base CI\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'base')
+            base = self.git(repo, 'rev-parse', 'HEAD')
+
+            self.git(repo, 'switch', '-c', 'upstream')
+            deleted.unlink()
+            windows_ci.unlink()
+            nested = repo / 'platforms/windows/nested/Added.txt'
+            nested.parent.mkdir(parents=True)
+            nested.write_text('upstream\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'upstream Windows changes')
+            upstream = self.git(repo, 'rev-parse', 'HEAD')
+
+            self.git(repo, 'switch', 'wanxiang')
+            deleted.write_text('Fork modification\n', encoding='utf-8')
+            windows_ci.write_text('Fork CI modification\n', encoding='utf-8')
+            nested.parent.mkdir(parents=True)
+            nested.write_text('Fork addition\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'Fork Windows changes')
+            merge = subprocess.run(
+                ['git', 'merge', '--no-ff', '--no-commit', upstream],
+                cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.assertNotEqual(merge.returncode, 0)
+
+            for path in (
+                'platforms/windows/Deleted.txt',
+                'platforms/windows/nested/Added.txt',
+                '.github/workflows/windows-build.yml',
+            ):
+                result = subprocess.run(
+                    [sys.executable, str(CONFLICT_RESOLVER), base, upstream, path], cwd=repo,
+                )
+                self.assertEqual(result.returncode, 0)
+            self.assertFalse(deleted.exists())
+            self.assertFalse(windows_ci.exists())
+            self.assertEqual(nested.read_text(encoding='utf-8'), 'upstream\n')
+            self.assertEqual(self.git(repo, 'diff', '--name-only', '--diff-filter=U'), '')
+            self.assertEqual(
+                self.git(repo, 'show', ':platforms/windows/nested/Added.txt'), 'upstream',
+            )
+
+    def test_unknown_conflict_is_rejected(self):
+        result = subprocess.run(
+            [sys.executable, str(CONFLICT_RESOLVER), '0' * 40, '1' * 40,
+             'platforms/android/app/src/main/AndroidManifest.xml'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unexpected upstream conflict', result.stderr)
+
+    def test_schedule_polls_four_times_per_hour_off_the_hour(self):
+        self.assertIn("- cron: '7,22,37,52 * * * *'", self.workflow)
+        self.assertNotIn("- cron: '17 * * * *'", self.workflow)
 
     def test_all_release_guards_use_aidl_package(self):
         release = RELEASE_WORKFLOW.read_text(encoding='utf-8')
@@ -98,6 +175,7 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             manifest,
         )
         self.assertIn('"application_id": "wanxiang.pinyin.ime.aidl"', release)
+        self.assertNotIn('windows-build.yml', release)
         for content in (self.workflow, release, android_release, manifest):
             self.assertNotIn('wanxiang.pinyin.ime.fork', content)
 
