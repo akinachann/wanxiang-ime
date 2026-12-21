@@ -12,7 +12,10 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
 import org.fcitx.fcitx5.android.input.bar.ui.IdleUi
+import org.fcitx.fcitx5.android.input.config.ButtonsLayoutConfig
 import org.fcitx.fcitx5.android.input.config.ConfigurableButton
+import org.fcitx.fcitx5.android.input.config.displayedKawaiiBarButtons
+import org.fcitx.fcitx5.android.input.config.displayedStatusAreaButtons
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
@@ -30,6 +33,19 @@ import java.time.Duration
 @Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class VoiceToolbarButtonsTest {
     private class HostActivity : SettingsUiActivity()
+
+    @Test fun toolbarConfigsKeepOnlineVoiceAndOfflineTools() {
+        val voice = ConfigurableButton("voice_input")
+        val tools = ConfigurableButton("js_tools")
+        val deploy = ConfigurableButton("reload_config")
+        val config = ButtonsLayoutConfig(
+            kawaiiBarButtons = listOf(voice, tools),
+            statusAreaButtons = listOf(deploy, voice),
+            statusAreaVersion = ButtonsLayoutConfig.STATUS_AREA_VERSION,
+        )
+        assertEquals(listOf(voice, tools), config.displayedKawaiiBarButtons())
+        assertEquals(listOf(deploy, voice), config.displayedStatusAreaButtons())
+    }
 
     @Test fun finishRecordingRemainsReachableWhileTheToolbarIsHidden() {
         val controller = Robolectric.buildActivity(HostActivity::class.java).setup()

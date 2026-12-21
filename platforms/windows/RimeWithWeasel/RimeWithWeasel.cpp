@@ -711,6 +711,17 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.is_last_page = ctx.menu.is_last_page;
 }
 
+bool RimeWithWeaselHandler::CanStartIdleMaintenance() {
+  if (!m_initialized || m_disabled) return false;
+  for (const auto& entry : m_session_status_map) {
+    const auto session = entry.second.session_id;
+    if (!session) continue;
+    const char* input = rime_api->get_input(session);
+    if (input && *input) return false;
+  }
+  return true;
+}
+
 bool RimeWithWeaselHandler::StartMaintenance() {
   // Finalize closes input sessions, UserDBs and read-only prewarm resources.
   // Only acknowledge the request after it has returned.

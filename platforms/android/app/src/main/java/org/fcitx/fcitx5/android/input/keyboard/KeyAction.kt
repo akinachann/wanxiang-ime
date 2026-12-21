@@ -101,7 +101,9 @@ sealed class KeyAction {
 
     data object SpaceLongPressAction : KeyAction()
 
-    data object VoiceInputHoldEnd : KeyAction()
+    data class VoiceInputHoldStart(val press: Any) : KeyAction()
+
+    data class VoiceInputHoldEnd(val press: Any, val cancelled: Boolean) : KeyAction()
 
     data class LayerSwitchAction(
         val mode: LayerSwitchMode,

@@ -2,6 +2,8 @@
 
 本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。Fork Release 宿主应用 ID 为 `wanxiang.pinyin.ime.aidl`，Debug 为 `wanxiang.pinyin.ime.debug`。Release 与 Debug 使用各自的 Provider Action；AIDL 接口包名保持不变。
 
+[按住空格的万象离线语音](docs/offline-voice.md)与 AIDL 在线语音并存；工具栏语音按钮和“首选语音输入”继续使用本文的 AIDL 兼容协议。
+
 ## 1. 协议文件（必须保持包名）
 
 位于 `lib/common`：
@@ -114,18 +116,22 @@ AIDL 接口保持原样。只有实现以下协议的 `FloatingService` 才会�
 
 ## 9. 内置兼容“说点啥”
 
-万象还内置 `builtin:asrkb-speech` Provider，将 IME 已采集的 PCM 音频转发到“说点啥”的公开 Binder 服务；录音、编辑器会话绑定、partial composing text 和最终提交仍由万象现有语音管理器处理。当前探测组件为：
+万象还内置“说点啥”Provider，将 IME 已采集的 PCM 音频转发到对应版本的公开 Binder 服务；录音、编辑器会话绑定、partial composing text 和最终提交仍由万象现有语音管理器处理。两个版本使用独立且稳定的 ID，同时安装时会分别出现在语音输入选项中：
 
-- `com.brycewg.asrkb.pro/com.brycewg.asrkb.api.ExternalSpeechService`
-- `com.brycewg.asrkb/com.brycewg.asrkb.api.ExternalSpeechService`
+- Pro：`builtin:asrkb-speech` → `com.brycewg.asrkb.pro/com.brycewg.asrkb.api.ExternalSpeechService`，显示为“说点啥 Pro”。
+- 普通版：`builtin:asrkb-speech-free` → `com.brycewg.asrkb/com.brycewg.asrkb.api.ExternalSpeechService`，显示为“说点啥”。
 
-适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在“说点啥”开启外部 AIDL 联动并安装提供上述服务组件的版本；若服务未安装，该 Provider 不会出现在语音输入选项中。当该服务可用时，若原有“首选语音输入”指向“说点啥”自身的键盘服务，万象会将该旧选择迁移为内置 PCM AIDL Provider，避免继续启动外部键盘流程。
+适配器按公开协议 descriptor `com.brycewg.asrkb.aidl.IExternalSpeechService` 和 `ISpeechCallback` 调用 PCM 事务；PCM 格式固定为 16 kHz、16-bit little-endian、单声道。客户端传空 `SpeechConfig`，因此识别供应商及服务端选项沿用“说点啥”应用自身配置。使用前需在对应版本开启外部 AIDL 联动并安装提供上述服务组件的版本；刷新 Provider 列表时，已卸载或不可用的版本会移除对应注册项。
 
-云端识别收尾可能超过普通插件的 3 秒等待时间，因此该 Provider 使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
+两个内置 Provider 由 `AsrkbVoiceInputProvider` 的私有注册表分别持有，再通过 `AidlVoiceInputBackend` 接入上游 `VoiceInputBackend` 会话管理；它们不经过通用插件组件名绑定。首选列表同时合并这两个内置项和通用 AIDL 插件服务，上游离线模型仍由独立后端处理。
+
+若原有“首选语音输入”指向“说点啥”自身的键盘服务，万象按原包名迁移到对应版本的内置 PCM AIDL Provider，避免继续启动外部键盘流程。旧版本普通版和 Pro 曾共用 `builtin:asrkb-speech`；为保留既有选择，该 ID 仍归属 Pro，只有 Pro 不可用且普通版可用时才迁移到普通版 ID。
+
+云端识别收尾可能超过普通插件的 3 秒等待时间，因此两个内置 ID 都使用 60 秒结束 watchdog；超时仍会销毁本次 Provider 会话，旧会话回调不能写入新编辑器。已接收的 PCM 帧与 `finishPcm` 在同一串行 Binder 队列中按入队顺序执行，结束请求之后不再接受新帧。万象侧不复制“说点啥”实现代码；协议字段与事务顺序以其公开 AIDL 为准：<https://github.com/BryceWG/BiBi-Keyboard/tree/main/app/src/main/aidl/com/brycewg/asrkb/aidl>。
 
 ## 10. Fork 上游 Release 同步与发行
 
-Fork 的 `.github/workflows/upstream-release-sync.yml` 每日 02:17 UTC（北京时间 10:17）检查上游最新正式 Release，也可从 Actions 手动运行。发现新版本时，工作流将上游 Release 内容以 squash commit 同步到 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建和验证 Android 正式 APK；校验通过后只发布 Android APK、校验和及发行清单，不构建或发布 Windows 安装包。已有草稿不会被每日任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
+Fork 的 `.github/workflows/upstream-release-sync.yml` 每 15 分钟检查上游最新正式 Release，也可从 Actions 手动运行；GitHub 定时任务可能延迟。发现新版本时，工作流将上游 Release 内容以单父提交同步到 `wanxiang`，保留 Fork 的 AIDL 和包名改动；若同步冲突或分支并发更新则停止，不会强推。随后创建同版本 Fork tag 与草稿 Release，并调用 `.github/workflows/release.yml` 构建和验证 Android 正式 APK；校验通过后只发布 Android APK、校验和及发行清单，不构建或发布 Windows 安装包。已有草稿不会被定时任务重复构建，可在 `release.yml` 手动填入 `retry_tag` 重试。
 
 自动发行需要在 Fork 仓库 Actions secrets 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`。工作流仅在同步、发布任务中申请 `contents: write`；无需开放 Actions 创建 PR 的权限，也无需启用全仓库的 PR 创建权限。
 

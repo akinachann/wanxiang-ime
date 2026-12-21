@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.voice.js.JsServiceDescriptor
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceField
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceFields
@@ -40,7 +39,7 @@ import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
  */
 class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
 
-    private var pluginId: String = JsVoiceProviders.QWEN_ASR_ID
+    private var pluginId = ""
     private var loaded = false
     private val secretStates = mutableMapOf<String, JsVoiceSettingsStore.SecretState>()
     private var refreshOverview: (() -> Unit)? = null
@@ -73,7 +72,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pluginId = arguments?.getString(ARG_PLUGIN_ID) ?: JsVoiceProviders.QWEN_ASR_ID
+        pluginId = arguments?.getString(ARG_PLUGIN_ID).orEmpty()
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -280,49 +279,21 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
     }
 
     private fun appendHostPermissionEntry() {
-        val appSpec = JsVoiceProviders.specOf(pluginId)
-        if (appSpec?.apps?.isNotEmpty() == true) {
-            managementSection("ui_permissions", R.string.ui_plugin_permissions, 9_000).addPreference(Preference(requireContext()).apply {
-                key = "js_app_revoke"
-                isPersistent = false
-                isIconSpaceReserved = false
-                order = 8_999
-                setTitle(R.string.js_app_revoke)
-                setSummary(R.string.js_app_revoke_summary)
-                setOnPreferenceClickListener {
-                    org.fcitx.fcitx5.android.input.voice.js.JsApps.onPluginAuthorizationChanging(pluginId)
-                    org.fcitx.fcitx5.android.input.voice.js.JsAppPermissions.revoke(pluginId)
-                    JsVoiceHostPermissions.revoke(pluginId)
-                    Toast.makeText(requireContext(), R.string.ui_plugin_revoked, Toast.LENGTH_SHORT).show()
-                    true
-                }
-            })
-            // Apps authorize each actual endpoint when it is first used.
-            if (!appSpec.hasVoice) return
-        }
-        val spec = JsVoiceProviders.specOf(pluginId) ?: return
-        val preference = Preference(requireContext()).apply {
-            key = "js_voice_network_permission"
+        managementSection("ui_permissions", R.string.ui_plugin_permissions, 9_000).addPreference(Preference(requireContext()).apply {
+            key = "js_app_revoke"
             isPersistent = false
             isIconSpaceReserved = false
-            isSingleLineTitle = false
-            order = 9_000
-            title = getString(R.string.js_voice_network_entry)
-        }
-        fun refresh() {
-            preference.summary = getString(
-                if (JsVoiceHostPermissions.isApproved(spec.id, spec.hosts)) {
-                    R.string.js_voice_network_granted
-                } else R.string.js_voice_network_pending,
-                spec.hosts.sorted().joinToString("\n"),
-            )
-        }
-        refresh()
-        preference.setOnPreferenceClickListener {
-            JsVoiceHostPermissionDialog.build(requireContext(), spec, ::refresh).show()
-            true
-        }
-        managementSection("ui_permissions", R.string.ui_plugin_permissions, 9_000).addPreference(preference)
+            order = 8_999
+            setTitle(R.string.js_app_revoke)
+            setSummary(R.string.js_app_revoke_summary)
+            setOnPreferenceClickListener {
+                org.fcitx.fcitx5.android.input.voice.js.JsApps.onPluginAuthorizationChanging(pluginId)
+                org.fcitx.fcitx5.android.input.voice.js.JsAppPermissions.revoke(pluginId)
+                JsVoiceHostPermissions.revoke(pluginId)
+                Toast.makeText(requireContext(), R.string.ui_plugin_revoked, Toast.LENGTH_SHORT).show()
+                true
+            }
+        })
     }
 
     /**
@@ -373,20 +344,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
                 toast(getString(R.string.js_plugin_source_failed, result.exceptionOrNull()?.message.orEmpty()))
                 return@launch
             }
-            // 插件没了，首选语音里那一项就成了永远识别不了的死选项，这里顺手清掉。
-            val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput
-            val preferredWasRemoved = preferred.getValue() == pluginId
-            if (preferredWasRemoved) preferred.setValue("")
-            Toast.makeText(
-                requireContext(),
-                if (preferredWasRemoved) {
-                    getString(R.string.js_voice_plugins_deleted, label) + "\n" +
-                        getString(R.string.js_voice_plugins_preferred_reset)
-                } else {
-                    getString(R.string.js_voice_plugins_deleted, label)
-                },
-                Toast.LENGTH_LONG
-            ).show()
+            toast(getString(R.string.js_voice_plugins_deleted, label))
             requireActivity().finish()
         }
     }

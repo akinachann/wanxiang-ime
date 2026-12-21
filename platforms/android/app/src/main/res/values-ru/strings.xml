@@ -34,7 +34,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">Префиксы имен пакетов плагинов</string>
     <string name="allowed_plugin_prefixes_dialog_message">Введите дополнительные префиксы имен пакетов (по одному в строке). Встроенный org.fcitx.fcitx5.android всегда разрешен.</string>
     <string name="allowed_plugin_prefixes_add_hint">Введите дополнительный префикс, например com.example.fcitx.plugin</string>
-    <string name="_not_available_">(Недоступно)</string>
     <string name="button_haptic_feedback">Вибрация при нажатии клавиши</string>
     <string name="button_up_haptic_feedback">Вибрация при отпускании клавиши</string>
     <string name="button_vibration_milliseconds">Длительность вибрации при нажатии клавиши</string>
@@ -232,13 +231,6 @@
     <string name="toolbar_num_row_on_password">Показывать строку с цифрами на панели инструментов при вводе пароля</string>
     <string name="allow_ime_in_password_fields">Разрешить метод ввода в полях пароля</string>
     <string name="allow_ime_in_password_fields_summary">Использовать Rime и в полях пароля. При вводе пароля обучение пользовательским словам, статистика ввода и голосовой ввод остаются отключёнными.</string>
-    <string name="space_long_press_behavior">Поведение при длительном нажатии клавиши пробела</string>
-    <string name="space_behavior_none">Нет</string>
-    <string name="space_behavior_enumerate">Переключаться между включёнными схемами Rime</string>
-    <string name="space_behavior_activate">Переключаться между текущей и первой схемой Rime</string>
-    <string name="space_behavior_picker">Показать меню схем Rime</string>
-    <string name="space_behavior_voice_input">Переключиться на голосовой ввод</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="show_lang_switch_key">Показывать клавишу переключения схемы</string>
     <string name="horizontal_candidate_style">Горизонтальный стиль кандидата</string>
     <string name="horizontal_candidate_never_fill">Никогда не заполнять ширину</string>
@@ -261,7 +253,6 @@
     <string name="path_conflict">Путь \"%1$s\" уже принадлежит %2$s</string>
     <string name="main_program">основная программа</string>
     <string name="edit_theme">Изменить тему</string>
-    <string name="show_voice_input_button">Показывать кнопку голосового ввода</string>
     <string name="fcitx_daemon">Демон Fcitx</string>
     <string name="restarting_fcitx">Перезапуск Fcitx</string>
     <string name="plugin_needs_reload">Обнаружены изменения плагина, нажмите здесь, чтобы перезагрузить</string>
@@ -347,7 +338,6 @@
     <string name="status_area">Область состояния</string>
     <string name="expand_candidates_list">Развернуть список кандидатов</string>
     <string name="hide_candidates_list">Скрыть список кандидатов</string>
-    <string name="switch_to_voice_input">Переключиться на голосовой ввод</string>
     <string name="hide_keyboard">Скрыть клавиатуру</string>
     <string name="private_mode">Приватный режим (нажмите, чтобы открыть область состояния)</string>
     <string name="return_to_toolbar">Вернуться на панель инструментов</string>
@@ -686,7 +676,6 @@
     <string name="fontset_saved_at">Сохранено</string>
     <string name="no_fonts_found">Файлы шрифтов не найдены в fonts/</string>
     <string name="popup_preset_saved_at">Сохранено</string>
-    <string name="preferred_voice_input">Предпочтительный голосовой ввод</string>
     <string name="split_keyboard_calibration_title">Калибровка раздельной клавиатуры</string>
     <string name="split_keyboard_enabled">Авто-разделение клавиатуры</string>
     <string name="split_keyboard_threshold">Порог раздельной клавиатуры</string>
@@ -755,7 +744,6 @@
     <string name="voice_status_opening">Запуск…</string>
     <string name="voice_status_loading">Загрузка…</string>
     <string name="voice_status_floating_ready">Готово</string>
-    <string name="voice_input_finish">Завершить запись</string>
     <string name="voice_status_recognizing">Распознавание</string>
     <string name="voice_status_listening">Прослушивание</string>
     <string name="voice_status_committed">Готово</string>

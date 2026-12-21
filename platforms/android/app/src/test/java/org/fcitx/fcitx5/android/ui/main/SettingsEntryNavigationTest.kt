@@ -5,12 +5,14 @@ import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Looper
+import android.os.UserManager
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.view.menu.MenuItemImpl
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.navigation.fragment.FragmentNavigator
@@ -47,6 +49,8 @@ import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeEngineManagerActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
@@ -62,6 +66,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
@@ -211,21 +216,59 @@ class SettingsEntryNavigationTest {
         assertEquals(listOf(R.string.about), indexed.pathRes)
     }
 
-    @Test fun jsPluginSettingsOpensTheSameManagerFromConvenienceAndVoice() = page { activity, current ->
+    @Test fun voicePreferencesOpenFromHomeAndJsToolsOpenFromConvenience() = page { activity, current ->
+        shadowOf(activity.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         current().preferenceScreen.find(activity.getString(R.string.settings_group_convenience)).performClick()
         val convenience = current() as SettingsGroupFragment
         convenience.preferenceScreen.find(activity.getString(R.string.js_voice_plugins_title)).performClick()
         val shortcut = shadowOf(activity).nextStartedActivity
         assertEquals(JsVoicePluginsActivity::class.java.name, shortcut.component?.className)
         assertTrue(convenience.findNavController().popBackStack())
-        current().preferenceScreen.find(activity.getString(R.string.settings_group_input)).performClick()
-        current().preferenceScreen.find(activity.getString(R.string.keyboard_category_voice)).performClick()
-        current().preferenceScreen.find(activity.getString(R.string.js_voice_plugins_title)).performClick()
-        val original = shadowOf(activity).nextStartedActivity
-        assertEquals(shortcut.component, original.component)
-        val indexed = SettingsSearchIndex.entries(activity).single { it.titleRes == R.string.js_voice_plugins_title }
-        assertEquals(JsVoicePluginsActivity::class.java, indexed.activityClass)
-        assertEquals(listOf(R.string.settings_search_group_android, R.string.settings_group_convenience), indexed.pathRes)
+        val voiceTitle = activity.getString(R.string.keyboard_category_voice)
+        val inputGroup = requireNotNull(SettingsGroupSpecs.find(SettingsGroupSpecs.ID_INPUT))
+        assertTrue(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
+        current().preferenceScreen.find(voiceTitle).performClick()
+        val voice = current() as KeyboardGroupFragment
+        val preferred = requireNotNull(voice.findPreference<Preference>("preferred_voice_input"))
+        assertEquals(activity.getString(R.string.preferred_voice_input), preferred.title)
+        val model = requireNotNull(
+            voice.findPreference<Preference>(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY)
+        )
+        assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
+        val voiceTools = requireNotNull(voice.findPreference<Preference>("tool_js_voice_plugins"))
+        assertEquals(activity.getString(R.string.js_voice_plugins_title), voiceTools.title)
+        model.performClick()
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        try {
+            assertEquals(activity.getString(R.string.offline_voice_download),
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        } finally {
+            dialog.dismiss()
+        }
+
+        val index = SettingsSearchIndex.entries(activity)
+        assertNull(AppPrefs.getInstance().keyboard.managedPreferences["space_long_press_behavior"])
+        assertFalse(index.any { it.preferenceKey == "space_long_press_behavior" })
+        val toolsEntries = index.filter { it.titleRes == R.string.js_voice_plugins_title }
+        assertEquals(2, toolsEntries.size)
+        val tools = toolsEntries.single {
+            it.pathRes == listOf(
+                R.string.settings_search_group_android,
+                R.string.settings_group_convenience,
+            )
+        }
+        assertEquals(JsVoicePluginsActivity::class.java, tools.activityClass)
+        val voiceToolsEntry = toolsEntries.single {
+            it.route == SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE)
+        }
+        assertEquals(voiceTools.key, voiceToolsEntry.preferenceKey)
+        val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
+        assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
+        assertEquals(model.key, modelEntry.preferenceKey)
+        val voiceEntry = index.single { it.titleRes == R.string.keyboard_category_voice }
+        assertEquals(voiceEntry.route, modelEntry.route)
+        assertEquals(listOf(R.string.settings_search_group_android), voiceEntry.pathRes)
+        assertEquals(voiceEntry.pathRes + R.string.keyboard_category_voice, modelEntry.pathRes)
     }
 
     @Test fun codeSelectorOpensFromTheThirdInputEntryWithDictionaryCodesByDefault() = page { activity, current ->
@@ -317,6 +360,7 @@ class SettingsEntryNavigationTest {
             listOf(
                 activity.getString(R.string.rime_schema_selector_title),
                 activity.getString(R.string.rime_resource_imports),
+                activity.getString(R.string.user_dictionaries),
                 activity.getString(R.string.settings_rime_section_data),
                 activity.getString(R.string.wanxiang_group),
                 activity.getString(R.string.rime_engine_variants_title)
@@ -345,6 +389,15 @@ class SettingsEntryNavigationTest {
         val data = rimeEngine.find(activity.getString(R.string.settings_rime_section_data))
         assertNotNull(data.icon)
         val search = SettingsSearchIndex.entries(activity)
+        val userDictionaries = search.single { it.titleRes == R.string.user_dictionaries }
+        assertEquals(indexedSchemes.pathRes, userDictionaries.pathRes)
+        assertEquals(RimeUserDictionariesActivity::class.java, userDictionaries.activityClass)
+        val webDav = search.single { it.titleRes == R.string.webdav_sync_title }
+        assertEquals(userDictionaries.pathRes + R.string.user_dictionaries, webDav.pathRes)
+        assertEquals(WebDavSyncActivity::class.java, webDav.activityClass)
+        rimeEngine.find(activity.getString(R.string.user_dictionaries)).performClick()
+        assertEquals(RimeUserDictionariesActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
         val indexedData = search.single { it.titleRes == R.string.settings_rime_section_data }
         assertEquals(SettingsRoute.InputMethodConfig(activity.getString(R.string.settings_rime_section_data), "rime"), indexedData.route)
         assertEquals(indexedSchemes.pathRes, indexedData.pathRes)

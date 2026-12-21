@@ -1,5 +1,6 @@
 #pragma once
 
+#include "WebDavSync.h"
 #include <WanxiangMaintenance.h>
 #include <cstddef>
 #include <filesystem>
@@ -44,7 +45,8 @@ class Configurator {
   // Share the existing server-maintenance boundary for short settings writes.
   int WithMaintenance(const std::function<int()>& work,
                       bool report_errors = false,
-                      weasel::MaintenanceKind kind = weasel::MaintenanceKind::None);
+                      weasel::MaintenanceKind kind = weasel::MaintenanceKind::None,
+                      bool when_idle = false);
   int DictManagement();
   static int ListDictionaries();
   int DictManagement(const std::vector<std::wstring>& args,
@@ -55,7 +57,16 @@ class Configurator {
   int RenameSyncId(const std::wstring& expected_id, const std::wstring& new_id,
                    SyncIdChange* outcome = nullptr);
   int SyncUserData(SyncOutcome* outcome = nullptr);
+  int SyncWebDav(const weasel::webdav::Settings& settings,
+                 weasel::webdav::Outcome& outcome,
+                 bool when_idle = false,
+                 const weasel::webdav::StopRequested& stop_requested = {},
+                 const std::function<void()>& on_started = {});
 
  private:
+  int SyncUserDataImpl(
+      SyncOutcome* outcome, bool show_notice,
+      const std::function<bool(const std::filesystem::path&)>& prepare = {},
+      bool when_idle = false, const std::function<void()>& on_started = {});
   size_t workspace_revision_ = 0;
 };

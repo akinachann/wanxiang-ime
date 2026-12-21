@@ -11,11 +11,8 @@ import org.junit.Test
 /**
  * 空格键 KeyDef 的结构约束。
  *
- * 空格键的划动与「长按重复」都由**设置**驱动、在 BaseKeyboard 里按视图绑定，因此
- * 绝不能写进 [KeyDef.behaviors]——这条如果被改回去，表现出来是"改了设置没反应"：
- * - `Behavior.Swipe` 会把 `swipeThresholdX` 改写成 `disabledSwipeThreshold`，直接废掉
- *   「划动空格键以移动光标」的横向移动；
- * - `Behavior.Repeat` 会让缓存行带着创建时的值，设置改变不会重建布局 → 开关失效。
+ * 划动留在 BaseKeyboard 的空格视图绑定里，避免通用 Swipe 覆盖横向移动光标的阈值。
+ * 长按固定走语音入口，布局仍可自定义点按和划动。
  *
  * 这是纯数据断言，不依赖 Android 运行时。
  */
@@ -47,7 +44,7 @@ class SpaceKeyDefTest {
         val plain = SpaceKey()
         val withSwipe = SpaceKey(swipe = swipeAction, swipeLabel = "←")
         assertTrue(
-            "长按重复必须留在设置驱动的视图绑定里，不能注册 Behavior.Repeat",
+            "长按空格用于语音，不重复输入空格",
             plain.behaviors.none { it is KeyDef.Behavior.Repeat } &&
                 withSwipe.behaviors.none { it is KeyDef.Behavior.Repeat }
         )
@@ -60,5 +57,15 @@ class SpaceKeyDefTest {
         val labelled = SpaceKey(swipe = swipeAction, swipeLabel = "←").appearance
         assertTrue(labelled is KeyDef.Appearance.AltText)
         assertEquals("←", (labelled as KeyDef.Appearance.AltText).altText)
+    }
+
+    @Test fun bothSpaceKeysKeepTheVoiceHoldWhenLoadingAnOlderLayout() {
+        for (key in listOf(SpaceKey(), MiniSpaceKey())) {
+            key.applyLayoutMacros(tap = swipeAction, up = swipeAction, down = null, long = swipeAction)
+            assertEquals(KeyAction.SpaceLongPressAction,
+                key.behaviors.filterIsInstance<KeyDef.Behavior.LongPress>().single().action)
+            assertEquals(swipeAction, key.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)
+            assertEquals(swipeAction, key.layoutMacros?.swipeUp)
+        }
     }
 }

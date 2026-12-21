@@ -5,6 +5,7 @@
 #include <WanxiangMaintenance.h>
 #include <WanxiangSyncResult.h>
 #include <WanxiangServiceControl.h>
+#include <WanxiangWebDavBackground.h>
 #include <fstream>
 #include <vector>
 #include "WeaselDeployer.h"
@@ -15,6 +16,7 @@
 #include <ShellScalingApi.h>
 #include <shellapi.h>
 #include <cstdio>
+#include <cwchar>
 #include <io.h>
 #include <fcntl.h>
 #include <iostream>
@@ -184,7 +186,48 @@ static void AttachCliOutput() {
   std::cerr.clear();
 }
 
+static int RunScheduledWebDav(const wchar_t* server_pid) {
+  using namespace weasel::webdav;
+  wchar_t* end = nullptr;
+  const auto pid = static_cast<DWORD>(std::wcstoul(server_pid, &end, 10));
+  const HWND server = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+  DWORD server_owner = 0;
+  if (server) GetWindowThreadProcessId(server, &server_owner);
+  if (!pid || end == server_pid || *end || pid != server_owner)
+    return kScheduledSyncDeferred;
+
+  const SyncHandle owner(OpenProcess(SYNCHRONIZE, FALSE, pid), &CloseHandle);
+  const SyncHandle stop(OpenEventW(SYNCHRONIZE, FALSE, ScheduledSyncStopEvent(pid).c_str()),
+                        &CloseHandle);
+  if (!owner || !stop) return kScheduledSyncDeferred;
+  const auto stopped = [&] {
+    return WaitForSingleObject(owner.get(), 0) != WAIT_TIMEOUT ||
+           WaitForSingleObject(stop.get(), 0) != WAIT_TIMEOUT;
+  };
+  if (stopped() || ReadScheduleConfiguration().schedule.mode == ScheduleMode::Off)
+    return kScheduledSyncDeferred;
+
+  std::wstring error;
+  auto settings = LoadSettings(error);
+  if (!settings) return 1;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
+  struct ComGuard {
+    ~ComGuard() { CoUninitialize(); }
+  } com;
+  LoadWeaselLogLevelFromRegistry();
+  Configurator configurator;
+  configurator.Initialize();
+  Outcome outcome;
+  const auto notify_started = [server] {
+    if (const auto message = ScheduledSyncStartedMessage())
+      PostMessageW(server, message, GetCurrentProcessId(), 0);
+  };
+  return configurator.SyncWebDav(*settings, outcome, true, stopped, notify_started);
+}
+
 static int RunApplication(int argc, wchar_t* argv[]) {
+  if (argc == 3 && IsOption(argv[1], weasel::webdav::kScheduledSyncCommand))
+    return RunScheduledWebDav(argv[2]);
   const auto menu_kind = MenuMaintenanceKind(argc, argv);
   const bool startup = argc == 2 && IsOption(argv[1], L"/startup-deploy");
   if (weasel::ValidMaintenanceKind(menu_kind) && weasel::MaintenanceOperationActive())

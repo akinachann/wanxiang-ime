@@ -65,6 +65,9 @@ struct Fake {
     std::string schema = "test", schemaName = "Test";
     // Ordered regardless of schema_list order: user.yaml restores the previously selected one.
     std::vector<std::pair<std::string, std::string>> schemas{{"test", "Test"}};
+    std::string syncDirectory = "user/sync";
+    std::string installationId = "old", activeSyncId = "old";
+    bool failInstallationUpdate = false;
     std::vector<std::pair<std::string, std::string>> inputOptions;
     std::string rawInput;
     size_t rawCaret = 0;
@@ -101,6 +104,9 @@ RimeApi api() {
     };
     a.finalize = [] { ++f.finalized; f.userDbHeld = false; };
     a.set_notification_handler = [](RimeNotificationHandler callback, void* context) { f.callback = callback; f.context = context; };
+    a.get_sync_dir_s = [](char* dir, size_t buffer_size) {
+        std::strncpy(dir, f.syncDirectory.c_str(), buffer_size);
+    };
     a.start_maintenance = [](Bool full) -> Bool {
         if (!full && f.failStartup) {
             if (f.callback) f.callback(f.context, 0, "deploy", "failure");
@@ -670,6 +676,10 @@ void testCandidateSequence() {
     f = {}; auto a = api();
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
     a.edit_candidate = [](RimeSessionId, size_t index, Bool page, const char* action) -> Bool {
+        if (std::string(action).find("can_") == 0) {
+            f.editIndex = index; f.editPage = page;
+            return index != 4 && std::string(action) != "can_manual_up";
+        }
         ++f.editCalls;
         f.editIndex = index; f.editPage = page; f.editAction = action;
         return f.editAction != "bogus";
@@ -678,7 +688,15 @@ void testCandidateSequence() {
     Engine engine(&a); engine.start("shared", "user");
     auto value = engine.begin(1, "editor");
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
-    CHECK(engine.candidateEditAvailable());
+    CHECK(engine.candidateEditMask(1, value.revision, 2, false) == 25);
+    CHECK(f.editIndex == 2 && f.editPage);
+    CHECK(engine.candidateEditMask(1, value.revision, 7, true) == 25);
+    CHECK(f.editIndex == 7 && !f.editPage);
+    CHECK(engine.candidateEditMask(1, value.revision, 4, true) == 0);
+    CHECK(engine.candidateEditMask(1, value.revision - 1, 2, false) == 0);
+    CHECK(engine.candidateEditMask(2, value.revision, 2, false) == 0);
+    CHECK(engine.candidateEditMask(1, value.revision, -1, false) == 0);
+    CHECK(f.editCalls == 0);
     value = engine.action(1, value.revision, 14, 2, "manual_up");
     CHECK(value.handled && f.editCalls == 1 && f.editIndex == 2 && f.editPage && f.editAction == "manual_up");
     value = engine.action(1, value.revision, 15, 7, "manual_down");
@@ -691,7 +709,7 @@ void testCandidateSequence() {
     CHECK(f.keys == 0);
     a.edit_candidate = nullptr;
 #endif
-    CHECK(!engine.candidateEditAvailable());
+    CHECK(engine.candidateEditMask(1, value.revision, 2, true) == 1);
     value = engine.action(1, value.revision, 15, 2, "auto_delete");
     CHECK(value.handled && f.deletedGlobal == 2);
     value = engine.action(1, value.revision, 15, 2, "manual_up");
@@ -854,6 +872,65 @@ void testSyncCompletion() {
     f.maintenance = true; CHECK(!engine.sync() && f.syncCalls == calls); f.maintenance = false;
     engine.stop(); CHECK(!engine.sync() && f.syncCalls == calls);
 }
+void testSyncDirectoryIsReadFromRime() {
+    f = {};
+    f.syncDirectory = "/storage/emulated/0/rime/external-sync";
+    auto a = api();
+    a.sync_user_data = []() -> Bool {
+        ++f.syncCalls;
+        if (f.callback) f.callback(f.context, 0, "deploy", "success");
+        return true;
+    };
+    Engine engine(&a);
+    engine.start("shared", "/storage/emulated/0/rime/profile");
+    CHECK(engine.syncDir() == f.syncDirectory);
+    CHECK(engine.sync());
+    CHECK(f.syncCalls == 1);
+    CHECK(engine.syncDir() == f.syncDirectory);
+    engine.stop();
+}
+
+void testUserDictionarySyncId() {
+    f = {};
+    auto a = api();
+    a.get_user_id = [] { return f.activeSyncId.c_str(); };
+    a.user_config_open = [](const char* name, RimeConfig* config) -> Bool {
+        if (std::strcmp(name, "installation")) return false;
+        config->ptr = &f;
+        return true;
+    };
+    a.config_get_cstring = [](RimeConfig*, const char* key) -> const char* {
+        return std::strcmp(key, "installation_id") == 0 ? f.installationId.c_str() : nullptr;
+    };
+    a.config_set_string = [](RimeConfig*, const char* key, const char* value) -> Bool {
+        if (std::strcmp(key, "installation_id")) return false;
+        f.installationId = value;
+        return true;
+    };
+    a.run_task = [](const char* task) -> Bool {
+        CHECK(std::strcmp(task, "installation_update") == 0);
+        if (f.failInstallationUpdate) {
+            f.failInstallationUpdate = false;
+            return false;
+        }
+        f.activeSyncId = f.installationId;
+        return true;
+    };
+
+    Engine engine(&a);
+    engine.start("shared", "user");
+    CHECK(engine.begin(1, "editor").gate == Ready);
+    CHECK(!engine.changeSyncId("stale", "new") && f.finalized == 0);
+    CHECK(engine.changeSyncId("old", "new"));
+    CHECK(f.finalized == 1 && f.installationId == "new" && engine.syncId() == "new");
+    CHECK(engine.begin(2, "editor").gate == Ready);
+    f.failInstallationUpdate = true;
+    CHECK(!engine.changeSyncId("new", "failed"));
+    CHECK(f.installationId == "new" && engine.syncId() == "new");
+    CHECK(engine.begin(3, "editor").gate == Ready);
+    engine.stop();
+}
+
 void testPresentationReuse() {
     Snapshot old;
     old.generation = 7; old.revision = 9; old.optionsRevision = 2; old.gate = Ready;
@@ -1392,8 +1469,9 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) { std::cerr << "usage: engine-test [--statistics]\n"; return 2; }
+        testUserDictionarySyncId();
         testEditorContext();
-        testInputContract(); testCodeChoiceDetails(); testCodeChoiceSecondLayer(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
+        testInputContract(); testCodeChoiceDetails(); testCodeChoiceSecondLayer(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testSyncDirectoryIsReadFromRime(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

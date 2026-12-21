@@ -13,45 +13,95 @@ RELEASE_WORKFLOW = ROOT / '.github/workflows/release.yml'
 ANDROID_RELEASE_WORKFLOW = ROOT / '.github/workflows/android-release.yml'
 ANDROID_MANIFEST = ROOT / 'platforms/android/app/src/main/AndroidManifest.xml'
 CONFLICT_RESOLVER = ROOT / 'shared/tools/resolve_upstream_release_conflict.py'
+SYNC_HELPER = ROOT / 'shared/tools/upstream_release_sync.py'
 
 
 class UpstreamReleaseSyncTest(unittest.TestCase):
     def setUp(self):
         self.workflow = SYNC_WORKFLOW.read_text(encoding='utf-8')
 
-    def test_workflow_uses_single_parent_squash_merge(self):
-        self.assertIn('git merge --squash "$upstream_sha"', self.workflow)
+    def test_workflow_uses_recorded_base_and_single_parent_merge(self):
+        self.assertIn('shared/tools/upstream_release_sync.py merge', self.workflow)
+        self.assertIn('shared/tools/upstream_release_sync.py record', self.workflow)
+        self.assertIn('shared/manifests/upstream-release.json', self.workflow)
+        self.assertNotIn('git merge --squash', self.workflow)
         self.assertNotIn('git merge --no-ff --no-commit', self.workflow)
         self.assertIn('if ! git diff --cached --quiet; then', self.workflow)
         self.assertNotIn('git rev-parse -q --verify MERGE_HEAD', self.workflow)
+        helper = SYNC_HELPER.read_text(encoding='utf-8')
+        self.assertIn('f"--merge-base={metadata[\'commit\']}", "HEAD", commit', helper)
 
-    def test_squash_merge_excludes_upstream_workflow_history(self):
+    def test_explicit_base_sync_preserves_fork_changes_across_releases(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
-            self.git(repo, 'init', '--initial-branch=wanxiang')
+            self.git(repo, 'init', '--initial-branch=upstream')
             self.git(repo, 'config', 'user.name', 'Test')
             self.git(repo, 'config', 'user.email', 'test@example.com')
-            (repo / 'code.txt').write_text('base\n', encoding='utf-8')
+            base_lines = ['base'] + [f'stable {line}' for line in range(2, 9)] + ['end']
+            (repo / 'code.txt').write_text('\n'.join(base_lines) + '\n', encoding='utf-8')
             self.git(repo, 'add', '.')
             self.git(repo, 'commit', '-m', 'base')
+            upstream_base = self.git(repo, 'rev-parse', 'HEAD')
 
-            self.git(repo, 'switch', '-c', 'upstream')
-            (repo / 'upstream.txt').write_text('upstream release\n', encoding='utf-8')
+            self.git(repo, 'switch', '-c', 'wanxiang')
+            metadata = repo / 'shared/manifests/upstream-release.json'
+            metadata.parent.mkdir(parents=True)
+            metadata.write_text(
+                '{\n  "schema_version": 1,\n'
+                '  "repository": "amzxyz/wanxiang-ime",\n'
+                '  "tag": "v0.1.0",\n'
+                f'  "commit": "{upstream_base}"\n' + '}\n', encoding='utf-8',
+            )
+            (repo / 'fork.txt').write_text('Fork identity\n', encoding='utf-8')
             self.git(repo, 'add', '.')
-            self.git(repo, 'commit', '-m', 'upstream release')
-            upstream = self.git(repo, 'rev-parse', 'HEAD')
+            self.git(repo, 'commit', '-m', 'Fork identity')
+            fork_base = self.git(repo, 'rev-parse', 'HEAD')
+
+            self.git(repo, 'switch', 'upstream')
+            upstream_one_lines = base_lines.copy()
+            upstream_one_lines[1] = 'upstream one'
+            (repo / 'code.txt').write_text('\n'.join(upstream_one_lines) + '\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'upstream one')
+            upstream_one = self.git(repo, 'rev-parse', 'HEAD')
 
             self.git(repo, 'switch', 'wanxiang')
-            (repo / 'fork.txt').write_text('Fork change\n', encoding='utf-8')
+            self.sync(repo, metadata, 'merge', 'v0.1.1', upstream_one)
+            self.sync(repo, metadata, 'record', 'v0.1.1', upstream_one)
             self.git(repo, 'add', '.')
-            self.git(repo, 'commit', '-m', 'Fork change')
-            fork = self.git(repo, 'rev-parse', 'HEAD')
-            self.assertNotEqual(fork, upstream)
+            self.git(repo, 'commit', '-m', 'sync upstream one')
+            first_sync = self.git(repo, 'rev-parse', 'HEAD')
+            self.assertEqual(
+                self.git(repo, 'rev-list', '--parents', '-1', 'HEAD').split()[1:], [fork_base],
+            )
             self.assertNotEqual(subprocess.run(
-                ['git', 'merge-base', '--is-ancestor', 'upstream', 'HEAD'], cwd=repo,
+                ['git', 'merge-base', '--is-ancestor', upstream_one, 'HEAD'], cwd=repo,
             ).returncode, 0)
 
-            self.git(repo, 'merge', '--squash', 'upstream')
+            fork_lines = upstream_one_lines.copy()
+            fork_lines[1] = 'Fork kept'
+            (repo / 'code.txt').write_text('\n'.join(fork_lines) + '\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'Fork behavior')
+            fork_behavior = self.git(repo, 'rev-parse', 'HEAD')
+
+            self.git(repo, 'switch', 'upstream')
+            upstream_two_lines = upstream_one_lines.copy()
+            upstream_two_lines[-1] = 'upstream two'
+            (repo / 'code.txt').write_text('\n'.join(upstream_two_lines) + '\n', encoding='utf-8')
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'upstream two')
+            upstream_two = self.git(repo, 'rev-parse', 'HEAD')
+
+            self.git(repo, 'switch', 'wanxiang')
+            self.sync(repo, metadata, 'merge', 'v0.1.2', upstream_two)
+            self.sync(repo, metadata, 'record', 'v0.1.2', upstream_two)
+            self.assertEqual(
+                (repo / 'code.txt').read_text(encoding='utf-8'),
+                '\n'.join(fork_lines[:-1] + ['upstream two']) + '\n',
+            )
+            self.git(repo, 'add', '.')
+            self.git(repo, 'commit', '-m', 'sync upstream two')
             merge_pending = subprocess.run(
                 ['git', 'rev-parse', '-q', '--verify', 'MERGE_HEAD'],
                 cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -60,14 +110,16 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
                 ['git', 'diff', '--cached', '--quiet'], cwd=repo,
             ).returncode
             self.assertFalse(merge_pending)
-            self.assertNotEqual(cached_diff, 0)
-            if cached_diff != 0:
-                self.git(repo, 'commit', '-m', 'sync upstream release')
+            self.assertEqual(cached_diff, 0)
             parents = self.git(repo, 'rev-list', '--parents', '-1', 'HEAD').split()
-            self.assertEqual(parents[1:], [fork])
+            self.assertEqual(parents[1:], [fork_behavior])
             self.assertNotEqual(subprocess.run(
-                ['git', 'merge-base', '--is-ancestor', 'upstream', 'HEAD'], cwd=repo,
+                ['git', 'merge-base', '--is-ancestor', upstream_two, 'HEAD'], cwd=repo,
             ).returncode, 0)
+            self.assertEqual(self.git(repo, 'merge-base', first_sync, upstream_two), upstream_base)
+
+            self.sync(repo, metadata, 'merge', 'v0.1.2', upstream_two)
+            self.assertEqual(self.git(repo, 'status', '--short'), '')
 
     def test_known_conflicts_have_deterministic_owners(self):
         resolver = CONFLICT_RESOLVER.read_text(encoding='utf-8')
@@ -92,7 +144,7 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
         self.assertIn('git diff --cached --quiet "$base_sha" --', self.workflow)
         self.assertNotIn('git checkout "$upstream_sha" --', self.workflow)
         self.assertIn(
-            'git add .github/workflows/release.yml .github/workflows/windows-build.yml README.md',
+            'git add .github/workflows/release.yml .github/workflows/windows-build.yml README.md "$sync_metadata"',
             self.workflow,
         )
 
@@ -110,6 +162,7 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             windows_ci.write_text('base CI\n', encoding='utf-8')
             self.git(repo, 'add', '.')
             self.git(repo, 'commit', '-m', 'base')
+            upstream_base = self.git(repo, 'rev-parse', 'HEAD')
 
             self.git(repo, 'switch', '-c', 'upstream')
             deleted.unlink()
@@ -126,14 +179,27 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             windows_ci.write_text('Fork CI modification\n', encoding='utf-8')
             nested.parent.mkdir(parents=True)
             nested.write_text('Fork addition\n', encoding='utf-8')
+            metadata = repo / 'shared/manifests/upstream-release.json'
+            metadata.parent.mkdir(parents=True)
+            metadata.write_text(
+                '{\n  "schema_version": 1,\n'
+                '  "repository": "amzxyz/wanxiang-ime",\n'
+                '  "tag": "v0.1.0",\n'
+                f'  "commit": "{upstream_base}"\n' + '}\n', encoding='utf-8',
+            )
             self.git(repo, 'add', '.')
             self.git(repo, 'commit', '-m', 'Fork Windows changes')
             fork = self.git(repo, 'rev-parse', 'HEAD')
-            merge = subprocess.run(
-                ['git', 'merge', '--no-ff', '--no-commit', upstream],
-                cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            self.sync(repo, metadata, 'merge', 'v0.1.1', upstream)
+            self.assertEqual(
+                set(self.git(repo, 'diff', '--name-only', '--diff-filter=U').splitlines()),
+                {
+                    'platforms/windows/Deleted.txt',
+                    'platforms/windows/nested/Added.txt',
+                    '.github/workflows/windows-build.yml',
+                },
+                self.git(repo, 'ls-files', '--stage'),
             )
-            self.assertNotEqual(merge.returncode, 0)
 
             for path in (
                 'platforms/windows/Deleted.txt',
@@ -207,6 +273,13 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
         return subprocess.check_output(
             ['git', *args], cwd=repo, env=env, text=True, stderr=subprocess.PIPE,
         ).strip()
+
+    @staticmethod
+    def sync(repo, metadata, command, tag, commit):
+        subprocess.run(
+            [sys.executable, str(SYNC_HELPER), command, str(metadata), tag, commit],
+            cwd=repo, check=True,
+        )
 
 
 if __name__ == '__main__':

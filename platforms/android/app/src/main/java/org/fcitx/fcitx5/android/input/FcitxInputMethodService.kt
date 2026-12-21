@@ -106,7 +106,6 @@ import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.voice.js.JsAppDialog
 import org.fcitx.fcitx5.android.input.voice.js.JsAppInputConnection
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
-import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLanguageModeTracker
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
@@ -410,10 +409,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private val composing = CursorRange()
     private var composingText = FormattedText.Empty
+    private var voiceComposingText: FormattedText? = null
 
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
+        voiceComposingText = null
     }
 
     private fun invalidateEditorContext(discontinuity: Boolean = true) {
@@ -555,6 +556,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputView(theme: Theme): InputView {
+        // An input view swap ends the touch stream before the old keyboard loses its listeners.
+        VoiceInputProviderManager.cancelOfflineHold(this)
         val startedAt = SystemClock.elapsedRealtime()
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)
@@ -1409,6 +1412,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         )
         composing.update(start, start + text.length)
         composingText = formatted
+        voiceComposingText = formatted
         selection.predict(composing.end)
         ic.setComposingText(formatted.toSpannedString(highlightColor), 1)
         Logx.i(LogTag.Voice, "voice composing set len=${text.length} range=$composing")
@@ -1416,7 +1420,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     fun clearVoiceComposingText() {
         val ic = currentInputConnection ?: return
-        if (composing.isEmpty()) return
+        if (composing.isEmpty() || composingText !== voiceComposingText) return
         resetComposingState()
         ic.setComposingText("", 1)
     }
@@ -2232,6 +2236,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         invalidateEditorContext()
+        inputView?.onEditorInputSessionStarting()
         statisticsStore?.endSession()
         jsAppDismiss?.invoke()
         anchorPosition.fill(0f)
@@ -2325,13 +2330,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun ensurePreferredVoiceInputProviderAvailable() {
         if (!userManager.isUserUnlocked) return
         val keyboardPrefs = AppPrefs.getInstance().keyboard
-        val voiceInputReachable =
-            keyboardPrefs.showVoiceInputButton.getValue() ||
-                keyboardPrefs.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.VoiceInput ||
-                keyboardPrefs.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.VoiceInputHold
-        if (!voiceInputReachable) return
-        val preferredVoiceInput = keyboardPrefs.preferredVoiceInput.getValue()
-        VoiceInputProviderManager.ensureProviderAvailable(this, preferredVoiceInput)
+        // Space long-press now always uses the offline backend. Only the visible online
+        // toolbar entry should prewarm its independently selected external AIDL provider.
+        if (!keyboardPrefs.showVoiceInputButton.getValue()) return
+        VoiceInputProviderManager.ensureProviderAvailable(
+            this,
+            keyboardPrefs.preferredVoiceInput.getValue(),
+        )
     }
 
     override fun onUpdateSelection(
@@ -2761,7 +2766,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         return dialog.dispatchKeyEvent(event)
     }
 
-    fun showDialog(dialog: Dialog) {
+    fun showDialog(dialog: Dialog, onDismiss: () -> Unit = {}) {
         // Menu data is resolved asynchronously; the editor may have gone away.
         if (!decorView.isShown || !decorView.isAttachedToWindow) return
         showingDialog?.dismiss()
@@ -2788,6 +2793,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             if (showingDialog === dialog) {
                 showingDialog = null
             }
+            onDismiss()
         }
         dialog.show()
         showingDialog = dialog

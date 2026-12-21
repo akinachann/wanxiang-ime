@@ -6,27 +6,13 @@
 package org.fcitx.fcitx5.android.input.keyboard
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.Lifecycle
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.fcitx.fcitx5.android.core.CapabilityFlag
-import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxAPI
-import org.fcitx.fcitx5.android.core.RimeSchema
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
-import org.fcitx.fcitx5.android.daemon.launchOnReady
-import org.fcitx.fcitx5.android.daemon.FcitxDaemon
-import org.fcitx.fcitx5.android.daemon.FcitxDisconnectedException
-import org.fcitx.fcitx5.android.input.InputMenuRequestTracker
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
-import org.fcitx.fcitx5.android.input.dependency.context
-import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
-import org.fcitx.fcitx5.android.input.dependency.inputView
-import org.fcitx.fcitx5.android.input.dialog.RimeSchemaMenuDialog
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Reset
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Selection
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Stopped
@@ -37,31 +23,18 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.LangSwitchAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.MoveSelectionAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.PickerSwitchAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.ShowInputMethodPickerAction
-import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SpaceLongPressAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SymAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.VoiceInputHoldEnd
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction.VoiceInputHoldStart
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
-import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
+import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.mechdancer.dependency.Dependent
 import org.fcitx.fcitx5.android.input.dependency.InputUniqueComponent
 import org.mechdancer.dependency.manager.ManagedHandler
 import org.mechdancer.dependency.manager.managedHandler
 import org.mechdancer.dependency.manager.must
-
-internal fun nextRimeSchemaId(schemas: List<RimeSchema>, selectedId: String): String? {
-    if (schemas.size < 2) return null
-    val index = schemas.indexOfFirst { it.id == selectedId }
-    return schemas[(index + 1) % schemas.size].id
-}
-
-internal suspend fun FcitxAPI.cycleRimeSchema(inputSession: Long) {
-    // Each queued switch finishes before the next reads the engine's selected schema.
-    nextRimeSchemaId(rimeSchemasCached, inputMethodEntryCached.schemaId)?.let {
-        selectRimeSchema(it, inputSession)
-    }
-}
 
 class CommonKeyActionListener :
     InputUniqueComponent<CommonKeyActionListener>(CommonKeyActionListener::class), Dependent, ManagedHandler by managedHandler() {
@@ -70,29 +43,14 @@ class CommonKeyActionListener :
         Stopped, Selection, Reset
     }
 
-    private val context by manager.context()
-    private val fcitx by manager.fcitx()
     private val service by manager.inputMethodService()
     private val preeditState: PreeditEmptyStateComponent by manager.must()
     private val horizontalCandidate: HorizontalCandidateComponent by manager.must()
     private val windowManager: InputWindowManager by manager.must()
-    private val owningInputView by manager.inputView()
-    private val schemaMenuRequests = InputMenuRequestTracker()
-    private var schemaMenuJob: Job? = null
 
     private var lastPickerType by AppPrefs.getInstance().internal.lastPickerType
 
-    private val kbdPrefs = AppPrefs.getInstance().keyboard
-
-    private val spaceKeyLongPressBehavior by kbdPrefs.spaceKeyLongPressBehavior
-    private val preferredVoiceInput by kbdPrefs.preferredVoiceInput
-
     private var backspaceSwipeState = Stopped
-
-    private var voiceHoldActive = false
-
-    // Store the prior non-first schema so toggling back from the first one restores it.
-    private var rimeSchemaToRestoreAfterFirst: String? = null
 
     // there should be a new fcitx API for this
     /**
@@ -118,88 +76,6 @@ class CommonKeyActionListener :
             service.finishComposing()
         }
         reset()
-    }
-
-    /**
-     * 处理用户在空格长按设置中选用的方案菜单。
-     */
-    private fun showRimeSchemaMenu() {
-        val ownerService = service
-        val ownerView = owningInputView
-        val ownerContext = context
-        val connection = fcitx
-        val editor = ownerService.editorSession.capture() ?: return
-        val inputSession = FcitxDaemon.currentInputSession
-        schemaMenuJob?.cancel()
-        val request = schemaMenuRequests.newRequest {
-            ownerService.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-                editor.isCurrent() && ownerService.inputView === ownerView &&
-                ownerView.isAttachedToWindow && ownerView.isShown &&
-                FcitxDaemon.currentInputSession == inputSession
-        }
-        schemaMenuJob = ownerService.lifecycleScope.launch {
-            val dialog = try {
-                schemaMenuRequests.loadIfCurrent(request) {
-                    connection.runOnReady { RimeSchemaMenuDialog.build(this, ownerService, ownerContext, request::isCurrent) }
-                }
-            } catch (_: FcitxDisconnectedException) { null } ?: return@launch
-            ownerService.showDialog(dialog)
-        }
-    }
-
-    private suspend fun FcitxAPI.toggleRimeSchema(inputSession: Long) {
-        val entries = rimeSchemasCached
-        if (entries.size < 2) return
-        val currentIndex = entries.indexOfFirst { it.id == inputMethodEntryCached.schemaId }
-        val targetIndex = when {
-            currentIndex == 0 -> entries.indexOfFirst {
-                it.id == rimeSchemaToRestoreAfterFirst
-            }.takeIf { it > 0 } ?: 1
-            currentIndex > 0 -> {
-                rimeSchemaToRestoreAfterFirst = entries[currentIndex].id
-                0
-            }
-            else -> 0
-        }
-        if (targetIndex != currentIndex) {
-            selectRimeSchema(entries[targetIndex].id, inputSession)
-        }
-    }
-
-    private fun switchToVoiceInput(): Boolean {
-        val isPasswordField = service.currentInputEditorInfo?.let {
-            CapabilityFlags.fromEditorInfo(it).has(CapabilityFlag.Password)
-        } ?: false
-        if (isPasswordField) return false
-        if (VoiceInputProviderManager.isProviderId(preferredVoiceInput)) {
-            return VoiceInputProviderManager.toggle(
-                service = service,
-                id = preferredVoiceInput,
-                onReady = {
-                    VoiceInputProviderManager.voiceReadyCallback?.invoke()
-                },
-                onPartialResult = {},
-                onError = { msg ->
-                    // The session is over, so a later key release must not try to stop it
-                    // (see VoiceInputHoldEnd).
-                    voiceHoldActive = false
-                    VoiceInputProviderManager.voiceErrorCallback?.invoke(msg)
-                },
-                onLevel = { rms ->
-                    VoiceInputProviderManager.voiceLevelCallback?.invoke(rms)
-                },
-                onFinished = {
-                    voiceHoldActive = false
-                    VoiceInputProviderManager.voiceFinishedCallback?.invoke()
-                },
-                onStatus = { status ->
-                    VoiceInputProviderManager.voiceStatusCallback?.invoke(status)
-                },
-            )
-        }
-        val (id, subtype) = InputMethodUtil.findVoiceSubtype(preferredVoiceInput) ?: return false
-        InputMethodUtil.switchInputMethod(service, id, subtype)
-        return true
     }
 
     val listener by lazy {
@@ -280,40 +156,10 @@ class CommonKeyActionListener :
                         windowManager.attachWindow(key)
                     }
                 }
-                is SpaceLongPressAction -> {
-                    when (spaceKeyLongPressBehavior) {
-                        SpaceLongPressBehavior.None -> {}
-                        // 重复输入空格不在这里处理：它由键盘侧的 KeyView.repeatEnabled 驱动
-                        // （见 BaseKeyboard.applySpaceRepeatBinding），这样重复节奏与抬手
-                        // 停止都复用退格键连删那套已验证的机制。此处仅作占位，保持 when 穷尽。
-                        SpaceLongPressBehavior.Repeat -> {}
-                        SpaceLongPressBehavior.Enumerate -> service.postRimeSchemaSwitch { cycleRimeSchema(it) }
-                        SpaceLongPressBehavior.ToggleActivate -> service.postRimeSchemaSwitch { toggleRimeSchema(it) }
-                        SpaceLongPressBehavior.ShowPicker -> showRimeSchemaMenu()
-                        SpaceLongPressBehavior.VoiceInput -> { switchToVoiceInput() }
-                        SpaceLongPressBehavior.VoiceInputHold -> {
-                            val started = switchToVoiceInput()
-                            if (VoiceInputProviderManager.isProviderId(preferredVoiceInput)) {
-                                voiceHoldActive = started
-                            }
-                        }
-                    }
-                }
-                is VoiceInputHoldEnd -> {
-                    // Releasing the key must stop the session, never start a new one.
-                    //
-                    // switchToVoiceInput() calls toggle(), which starts a session whenever none
-                    // is active. If the session had already ended on its own (silence timeout,
-                    // provider error, commit), voiceHoldActive was still true here, so the
-                    // release *opened a new recording* that nothing would ever stop — the
-                    // microphone stayed on until the process was killed.
-                    if (voiceHoldActive) {
-                        voiceHoldActive = false
-                        if (VoiceInputProviderManager.isActive()) {
-                            switchToVoiceInput()
-                        }
-                    }
-                }
+                is VoiceInputHoldStart ->
+                    VoiceInputProviderManager.startOfflineHold(service, action.press)
+                is VoiceInputHoldEnd ->
+                    VoiceInputProviderManager.endOfflineHold(service, action.press, action.cancelled)
                 else -> {}
             }
         }

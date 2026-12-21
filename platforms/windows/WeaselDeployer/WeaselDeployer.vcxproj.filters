@@ -48,6 +48,15 @@
     <ClInclude Include="ResourceImports.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="WebDavClient.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="WebDavSync.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\WanxiangWebDavPlan.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="UIStyleSettingsDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -72,6 +81,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ResourceImports.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="WebDavClient.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="WebDavSync.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="UIStyleSettingsDialog.cpp">

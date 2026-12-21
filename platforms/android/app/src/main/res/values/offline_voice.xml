@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_voice_settings_summary">Hold Space to speak and manage the offline model</string>
+    <string name="offline_voice_name">Wanxiang offline voice</string>
+    <string name="offline_voice_source">On-device recognition</string>
+    <string name="offline_voice_download_message">Download the Chinese–English model (about %1$s). Voice audio stays on this device.</string>
+    <string name="offline_voice_model_title">Offline voice model</string>
+    <string name="offline_voice_model_available">Download · about %1$s</string>
+    <string name="offline_voice_model_installed">Installed · about %1$s</string>
+    <string name="offline_voice_model_remove_title">Remove offline voice model?</string>
+    <string name="offline_voice_model_remove_message">Removing this model frees about %1$s. You can download it again when needed.</string>
+    <string name="offline_voice_model_remove">Remove model</string>
+    <string name="offline_voice_model_in_use">The model is in use. Finish voice input and try again.</string>
+    <string name="offline_voice_model_remove_failed">Unable to remove the model. Try again.</string>
+    <string name="offline_voice_download">Download model</string>
+    <string name="offline_voice_download_progress">Downloading model… %1$d%%</string>
+    <string name="offline_voice_unpacking">Checking and installing the model…</string>
+    <string name="offline_voice_download_done">Model ready. Hold Space to speak.</string>
+    <string name="offline_voice_download_failed">Unable to download the voice model. Try again.</string>
+    <string name="offline_voice_storage">Free some storage and try the model download again.</string>
+    <string name="offline_voice_unlock_required">Unlock the device to use offline voice.</string>
+    <string name="offline_voice_recognition_failed">Offline voice recognition failed.</string>
+    <string name="js_plugin_import_requires_app">The script must provide a JavaScript tool.</string>
+</resources>

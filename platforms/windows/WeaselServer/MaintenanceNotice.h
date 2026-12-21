@@ -3,6 +3,7 @@
 #include <WanxiangMaintenance.h>
 #include <WanxiangMenu.h>
 #include <WanxiangSyncResult.h>
+#include <optional>
 #include <string>
 #include <functional>
 #pragma comment(lib, "advapi32.lib")
@@ -47,6 +48,7 @@ class MaintenanceNotice {
     ReleaseVisuals();
     sync_result_.Destroy();
     active_ = awaiting_ = false;
+    scheduled_sync_ = false;
     startup_needed_ = {};
     owner_ = 0;
   }
@@ -54,6 +56,23 @@ class MaintenanceNotice {
   bool Busy() const {
     return active_ || awaiting_ || MaintenanceOperationActive() ||
            (launch_ && !launch_terminal_ && WaitForSingleObject(launch_, 0) == WAIT_TIMEOUT);
+  }
+
+  // A WebDAV transfer can run between two short Rime maintenance sessions.
+  // Reuse the display without taking ownership of ordinary maintenance.
+  void SetScheduledSyncPhase(std::optional<MaintenancePhase> phase) {
+    if (!phase) {
+      if (scheduled_sync_ && phase_ == MaintenancePhase::Working && window_) {
+        scheduled_sync_ = false;
+        ShowWindow(window_, SW_HIDE);
+        if (!startup_needed_ && !launch_) KillTimer(window_, kTimer);
+      }
+      return;
+    }
+    if (active_ || awaiting_ || sync_result_.Visible() ||
+        (window_ && IsWindowVisible(window_) && !scheduled_sync_))
+      return;
+    Show(MaintenanceKind::Sync, *phase, true);
   }
 
   // Called only on the server's message thread. A pending launch is also
@@ -139,6 +158,7 @@ class MaintenanceNotice {
   HANDLE launch_ = nullptr;
   bool registered_ = false, active_ = false, awaiting_ = false, launch_terminal_ = false;
   bool launch_startup_ = false;
+  bool scheduled_sync_ = false;
   std::wstring startup_executable_;
   std::function<bool()> startup_needed_;
   ULONGLONG startup_retry_ = 0;
@@ -156,7 +176,16 @@ class MaintenanceNotice {
   HFONT title_font_ = nullptr, detail_font_ = nullptr;
 
   int Px(int value) const { return (std::max)(1, MulDiv(value, dpi_, 96)); }
+  bool ShowingProgress() const {
+    return active_ || awaiting_ || (scheduled_sync_ && phase_ == MaintenancePhase::Working);
+  }
+
   const wchar_t* Title() const {
+    if (scheduled_sync_) {
+      if (phase_ == MaintenancePhase::Success) return L"定时同步完成";
+      if (phase_ == MaintenancePhase::Failure) return L"定时同步失败";
+      return L"定时同步中";
+    }
     if (phase_ == MaintenancePhase::Rejected)
       return L"暂不能执行";
     if (kind_ == MaintenanceKind::Sync) {
@@ -170,6 +199,8 @@ class MaintenanceNotice {
     return L"正在部署万象拼音";
   }
   const wchar_t* Detail() const {
+    if (scheduled_sync_)
+      return phase_ == MaintenancePhase::Failure ? L"可在 WebDAV 设置中重试" : L"WebDAV 用户词库";
     switch (phase_) {
       case MaintenancePhase::Preparing: return L"准备数据与维护环境…";
       case MaintenancePhase::Working:
@@ -184,11 +215,12 @@ class MaintenanceNotice {
     return L"";
   }
 
-  void Show(MaintenanceKind kind, MaintenancePhase phase) {
+  void Show(MaintenanceKind kind, MaintenancePhase phase, bool scheduled_sync = false) {
     if (!window_ && !Create()) return;
     const bool was_visible = IsWindowVisible(window_) != FALSE;
     kind_ = kind;
     phase_ = phase;
+    scheduled_sync_ = scheduled_sync;
     shown_ = GetTickCount64();
     if (!was_visible || phase == MaintenancePhase::Preparing || !monitor_) {
       POINT point{};
@@ -273,7 +305,7 @@ class MaintenanceNotice {
         now - shown_ >= (phase_ == MaintenancePhase::Success ? 2800 : 5000)) {
       ShowWindow(window_, SW_HIDE);
       if (!startup_needed_) KillTimer(window_, kTimer);
-    } else if (active_ || awaiting_) {
+    } else if (ShowingProgress()) {
       InvalidateRect(window_, nullptr, FALSE);
     } else if (!startup_needed_ && !launch_ && !IsWindowVisible(window_)) {
       KillTimer(window_, kTimer);
@@ -340,7 +372,7 @@ class MaintenanceNotice {
     SelectObject(target, old_font);
     const int left = Px(12), right = width_ - Px(12);
     const int top = height_ - Px(8), bottom = top + Px(3);
-    if (active_ || awaiting_) {
+    if (ShowingProgress()) {
       Fill(target, {left, top, right, bottom}, palette.separator);
       const int length = (std::max)(Px(12), (right - left) / 4);
       const int travel = (std::max)(1, right - left - length);
@@ -377,8 +409,10 @@ class MaintenanceNotice {
         const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(l);
         auto path = DecodeSyncCompletion(data);
         if (!path || !self->sync_result_.Show(*path)) return FALSE;
-        if (self->kind_ == MaintenanceKind::Sync)
+        if (self->kind_ == MaintenanceKind::Sync) {
+          self->scheduled_sync_ = false;
           ShowWindow(window, SW_HIDE);
+        }
         return TRUE;
       }
       case kMaintenanceNoticeMessage: {

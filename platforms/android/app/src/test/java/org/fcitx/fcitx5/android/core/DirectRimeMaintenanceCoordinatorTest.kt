@@ -526,6 +526,25 @@ class DirectRimeMaintenanceCoordinatorTest {
         assertTrue(fixture.gate.canProcess())
     }
 
+    @Test fun deferredSyncKeepsTheEditorAndAllowsTheNextAttempt() = exercise { fixture ->
+        val deferred = Failure("active composition")
+        val actual = failure {
+            fixture.coordinator.run(synchronizing = true, checkAdmission = { throw deferred }) {
+                fail("An active composition must defer background synchronization")
+            }
+        }
+        assertSame(deferred, actual)
+        assertEquals(1L, fixture.inputSession)
+        assertEquals(0, fixture.enters.get())
+        assertEquals(0, fixture.leaves.get())
+        assertTrue(fixture.gate.canProcess())
+
+        withTimeout(5_000) { fixture.coordinator.run(synchronizing = true) {} }
+        assertEquals(1, fixture.enters.get())
+        assertEquals(1, fixture.leaves.get())
+        assertTrue(fixture.gate.canProcess())
+    }
+
     @Test fun anEntryBarrierFailureDoesNotEnterRecoveryButReleasesTheMaintenanceMutex() = exercise { fixture ->
         val original = Failure("entry barrier failed")
         fixture.onEnter = { throw original }

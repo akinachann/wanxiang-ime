@@ -3,7 +3,6 @@ package org.fcitx.fcitx5.android.input.voice.js
 
 import android.content.Context
 import android.content.SharedPreferences
-import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
 import org.fcitx.fcitx5.android.utils.appContext
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
@@ -160,10 +159,6 @@ internal object JsVoicePluginStore {
         val previous = prefs().getString(KEY_PREFIX + id, null)
         val previousFile = scriptFile(id)
         val previousRecord = previous?.let(JsVoicePluginRecord::decode)
-        // Import validation normally reports this with a precise message. Keep the storage layer
-        // as the final invariant too: callers must not strand a saved voice-provider selection by
-        // replacing an existing voice plugin with an app-only record.
-        if (previousRecord?.meta?.voiceAsr != null && record.meta.voiceAsr == null) return false
         val stored = record.copy(
             scriptDigest = digest(bytes),
             overridesBuiltIn = record.overridesBuiltIn || previousRecord?.overridesBuiltIn == true,
@@ -244,7 +239,6 @@ internal object JsVoicePluginStore {
 
     private fun revokePermissions(id: String) {
         val pluginId = JsVoicePluginMeta.PROVIDER_ID_PREFIX + id
-        VoiceInputProviderManager.invalidateProvider(pluginId)
         JsApps.onPluginSourceChanging(pluginId)
         JsVoiceHostPermissions.revoke(pluginId)
         JsAppPermissions.revoke(pluginId)

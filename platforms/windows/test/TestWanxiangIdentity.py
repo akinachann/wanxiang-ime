@@ -244,12 +244,18 @@ assert 'snapshots.Publish()' in rename_id and 'snapshots.Restore()' in rename_id
 listing = configurator.split("int Configurator::ListDictionaries()", 1)[1].split("int Configurator::DictManagement(", 1)[0]
 assert "DiscoverLocalUserDictionaries" in listing and "WithMaintenance" not in listing
 assert '".userdb.txt"' not in configurator and 'L"*.userdb.tsv"' in center
-assert "client.StartMaintenance()" in configurator and "result = work();" in configurator
-assert configurator.index("client.StartMaintenance()") < configurator.index("result = work();")
 assert "kUserDictionaryRefreshTimer" in center and "RefreshUserDictionaryList()" in center
 assert "frontend-maintenance.log" in registry
 assert 'L"WanxiangServer.exe", L"/start"' in configurator
-assert configurator.index("rime_gate.Release()") < configurator.index("client.EndMaintenance()") < configurator.index("lifecycle.Finish(")
+maintenance = configurator.split("int Configurator::WithMaintenance(", 1)[1].split("\nnamespace {", 1)[0]
+# Manual and scheduled jobs share the same admission and resumption order.
+assert (
+    maintenance.index("client.StartMaintenance(")
+    < maintenance.index("result = work();")
+    < maintenance.index("rime_gate.Release()")
+    < maintenance.index("client.EndMaintenance()")
+    < maintenance.index("lifecycle.Finish(")
+)
 ipc = (ROOT / "WeaselIPCServer/WeaselServerImpl.cpp").read_text(encoding="utf-8-sig")
 assert ipc.index("resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0)") < ipc.index("std::lock_guard guard(g_api_mutex)")
 tray_icon = (ROOT / "WeaselServer/WeaselTrayIcon.cpp").read_text(encoding="utf-8-sig")

@@ -15,7 +15,7 @@ import org.fcitx.fcitx5.android.input.keyboard.MacroStep
 data class ConfigurableButton(
     /**
      * Unique identifier for the button action.
-     * Examples: "undo", "redo", "cursor_move", "floating_toggle", "clipboard", "voice_input", "theme_toggle",
+     * Examples: "undo", "redo", "cursor_move", "floating_toggle", "clipboard", "theme_toggle",
      *           "language_switch", "theme", "input_method_options", "reload_config", "virtual_keyboard", "one_handed_keyboard"
      */
     @SerialName("id")
@@ -137,7 +137,7 @@ data class ButtonsLayoutConfig(
 }
 
 /**
- * The status area has a fixed opener, so obsolete "more" buttons are not displayed.
+ * Ignore obsolete launcher IDs saved by older versions.
  * Respect the saved list: removing a default button must not add it back on the next load.
  */
 fun ButtonsLayoutConfig.displayedKawaiiBarButtons(): List<ConfigurableButton> =
@@ -152,7 +152,8 @@ internal val retiredStatusAreaButtonIds = setOf("input_method_options", "virtual
  * The editor writes the current version, so explicitly removing synchronization stays respected.
  */
 fun ButtonsLayoutConfig.displayedStatusAreaButtons(): List<ConfigurableButton> {
-    val buttons = statusAreaButtons.filterNot { it.id in retiredStatusAreaButtonIds }.distinctBy { it.id }
+    val buttons = statusAreaButtons.filterNot { it.id in retiredStatusAreaButtonIds }
+        .distinctBy { it.id }
     if (statusAreaVersion >= ButtonsLayoutConfig.STATUS_AREA_VERSION) return buttons
 
     val hasSync = (kawaiiBarButtons + buttons).any { it.id == "rime_sync" }

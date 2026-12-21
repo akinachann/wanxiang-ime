@@ -633,6 +633,70 @@ class TextKeyboardLabelsTest {
         assertEquals(listOf(preset), selected)
     }
 
+    @Test fun customSwipeLabelsStayIndependentOfEventsInEnglishPreviewAndRuntime() {
+        val customLayout = Json.parseToJsonElement("""
+            {"default":[[
+              {"type":"AlphabetKey","main":"q","swipeUpLabel":"1","swipeDownLabel":"!",
+                "swipeDown":{"macro":[{"type":"text","text":"1"}]}},
+              {"type":"AlphabetKey","main":"w","swipeUpLabel":"@","swipeDownLabel":"?",
+                "swipeUp":{"macro":[{"type":"tap","keys":[{"fcitx":"M"}]}]},
+                "swipeDown":{"macro":[{"type":"tap","keys":[{"fcitx":"1"}]}]}},
+              {"type":"AlphabetKey","main":"e","swipeUpLabel":"？","swipeDownLabel":"！",
+                "swipeUp":{"macro":[{"type":"tap","keys":[{"fcitx":"exclam"}]}]},
+                "swipeDown":{"macro":[{"type":"text","text":"M"}]}},
+              {"type":"MacroKey","label":"5","tap":{"macro":[{"type":"tap","keys":[{"fcitx":"5"}]}]},
+                "swipeUpLabel":"-","swipeDownLabel":"x",
+                "swipeUp":{"macro":[{"type":"text","text":"?"}]},
+                "swipeDown":{"macro":[{"type":"tap","keys":[{"fcitx":"2"}]}]}}
+            ]]}
+        """).jsonObject
+        val expected = listOf("1" to "!", "@" to "?", "？" to "！", "-" to "x")
+        val context = RuntimeEnvironment.getApplication()
+        SplitKeyboardStateManager.init(context)
+        val cache = org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache()
+        val chinese = cache.get(false, "wanxiang", "万象拼音", "Rime")
+        val english = cache.get(true, "wanxiang", "万象拼音", "Rime")
+        val previousPassword = TextKeyboard.isPasswordDefaultLayout()
+        TextKeyboard.setPasswordDefaultLayout(false)
+        try {
+            TextKeyboard.withPreviewLayout(customLayout) {
+                // Reproduce the English layout editor preview even without a live ASCII IME.
+                val preview = TextKeyboard(context, ThemePreset.Pulan, initialIme = chinese,
+                    isPreview = true, previewEnglishLayout = true)
+                fun check(keyboard: TextKeyboard) {
+                    val keys = keyboard.allViews.filterIsInstance<AltTextKeyView>().toList()
+                    assertEquals(expected, keys.map { it.altText.text.toString() to it.altText1.text.toString() })
+                    val qSwipe = keys[0].boundBehaviors.filterIsInstance<KeyDef.Behavior.Swipe>().single()
+                    assertEquals(MacroAction(listOf(MacroStep.Text("1"))), qSwipe.downMacro)
+                    val wSwipe = keys[1].boundBehaviors.filterIsInstance<KeyDef.Behavior.Swipe>().single()
+                    assertEquals(MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx("M"))))), wSwipe.upMacro)
+                    assertEquals(MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx("1"))))), wSwipe.downMacro)
+                }
+                try {
+                    preview.onInputMethodUpdate(chinese)
+                    check(preview)
+                    preview.caps()
+                    preview.onCompositionStateChanged(true)
+                    preview.refreshStyle()
+                    check(preview)
+                } finally { preview.onDetach() }
+
+                // Use the same draft with the real runtime mode-switch path.
+                val keyboard = TextKeyboard(context, ThemePreset.Pulan, initialIme = chinese)
+                try {
+                    for (ime in listOf(chinese, english, chinese)) {
+                        keyboard.onInputMethodUpdate(ime)
+                        check(keyboard)
+                        keyboard.refreshStyle()
+                        check(keyboard)
+                    }
+                } finally { keyboard.onDetach() }
+            }
+        } finally {
+            TextKeyboard.setPasswordDefaultLayout(previousPassword)
+        }
+    }
+
     @Test fun directLabelsFollowActionsRatherThanACharacterConversionTable() {
         assertEquals(".", directActionLabel("。", KeyAction.FcitxKeyAction("."), true))
         assertEquals("。", directActionLabel("。", KeyAction.FcitxKeyAction("."), false))
@@ -642,6 +706,19 @@ class TextKeyboardLabelsTest {
         assertEquals("自定义", directActionLabel("自定义", KeyAction.FcitxKeyAction("."), true))
         assertEquals("！", directActionLabel("！", MacroAction(listOf(MacroStep.Text("！"))), true))
         assertEquals("*", directActionLabel("×", MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx("KP_Multiply"))))), true))
+        // A custom label is not the output of its event, in either direction.
+        assertEquals("!", directActionLabel("!", MacroAction(listOf(MacroStep.Text("1"))), true))
+        assertEquals("!", directActionLabel("!", MacroAction(listOf(MacroStep.Tap(listOf(KeyRef.Fcitx("M"))))), true))
+        assertEquals("?", directActionLabel("?", KeyAction.FcitxKeyAction("exclam"), true))
+        assertEquals("1", directActionLabel("1", KeyAction.FcitxKeyAction("M"), true))
+        assertEquals("a", directActionLabel("a", KeyAction.FcitxKeyAction("1"), true))
+        assertEquals("？", directActionLabel("？", KeyAction.FcitxKeyAction("exclam"), true))
+        assertEquals("！", directActionLabel("！", MacroAction(listOf(MacroStep.Text("M"))), true))
+        assertEquals("←", directActionLabel("←", KeyAction.FcitxKeyAction("question"), true))
+        assertEquals("？", directActionLabel("？", MacroAction(listOf(MacroStep.Text("、", "\\"))), true))
+        assertEquals(",", directActionLabel("，", KeyAction.FcitxKeyAction("comma"), true))
+        assertEquals("/", directActionLabel("÷", KeyAction.FcitxKeyAction("/"), true))
+        assertEquals("\\", directActionLabel("、", KeyAction.FcitxKeyAction("backslash"), true))
         val action = MacroAction(listOf(MacroStep.Text("、", "\\")))
         val codec = org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
         assertEquals(action, codec.parseMacroAction(codec.macroActionToJson(action)))

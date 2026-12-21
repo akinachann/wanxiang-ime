@@ -135,36 +135,35 @@ class JsAppSelectionTest {
         assertPreferred("js:llm-assistant", "llm_assistant")
     }
 
-    @Test fun ordinaryImportedVoiceUpgradeCannotDropItsVoiceCapability() = runBlocking {
-        val voiceScript = """
-            foxy.plugin.register({id:'$firstId',hosts:['example.com'],
-              features:[{type:'voice.asr',id:'recognizer'}],
-              start:function(){return 'session';},audio:function(){},stop:function(){}});
-        """.trimIndent()
-        val original = JsVoiceImporter.inspect(
-            script = voiceScript,
-            locale = "en",
-            builtInIds = JsVoiceProviders.builtInIds(),
-        ) as JsVoiceImportResult.Success
-        assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(original.meta, "voice.js", 1), voiceScript))
+    @Test fun legacyVoiceOnlyRecordCanBeReimportedAsASelectableTextTool() = runBlocking {
+        // An older installation could already have a voice-only script on disk.
+        val legacy = requireNotNull(JsVoicePluginMeta.parse("""
+            {"id":"$firstId","name":"Legacy ASR","version":"1","hosts":[],
+             "features":[{"type":"voice.asr","id":"recognizer"}]}
+        """.trimIndent()))
+        assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(legacy, "voice.js", 1), "// Legacy ASR"))
         JsVoiceProviders.reload()
+        assertNull(JsVoiceProviders.specOf(legacy.providerId))
 
         val appOnly = """
             foxy.plugin.register({id:'$firstId',hosts:[],features:[]});
             foxy.app.register({id:'tool',permissions:[],onOpen:function(){return {close:true};}});
         """.trimIndent()
-        val rejected = JsVoiceImporter.inspect(
+        val result = JsVoiceImporter.inspect(
             script = appOnly,
             locale = "en",
             builtInIds = JsVoiceProviders.builtInIds(),
             importedIds = JsVoicePluginStore.importedIds(),
             existingImportedSpecs = JsVoiceProviders.all().associateBy { it.id },
         )
-        assertTrue(rejected is JsVoiceImportResult.Failure)
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET,
-            (rejected as JsVoiceImportResult.Failure).reason,
-        )
+        assertTrue("Expected a text-tool replacement, got $result", result is JsVoiceImportResult.Success)
+        val replacement = result as JsVoiceImportResult.Success
+        assertTrue(replacement.replacesExisting)
+        assertNull(replacement.meta.voiceAsr)
+        assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(replacement.meta, "tool.js", 2), appOnly))
+        JsVoiceProviders.reload()
+        assertTrue(JsAppSelection.select(legacy.providerId, "tool"))
+        assertPreferred(legacy.providerId, "tool")
     }
 
     @Test fun malformedRestoredSelectionIsClearedWithoutMatchingAnAppByName() {

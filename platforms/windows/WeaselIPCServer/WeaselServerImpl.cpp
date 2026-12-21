@@ -2,6 +2,7 @@
 #include "WeaselServerImpl.h"
 #include <EditorContextWire.h>
 #include <RuntimeSettingsWire.h>
+#include <WanxiangWebDavBackground.h>
 #include <mutex>
 #include <chrono>
 #include <Windows.h>
@@ -425,11 +426,21 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+bool ServerImpl::CanStartIdleMaintenance() {
+  std::unique_lock lock(g_api_mutex, std::try_to_lock);
+  return lock.owns_lock() && m_pRequestHandler &&
+         m_pRequestHandler->CanStartIdleMaintenance();
+}
+
 DWORD ServerImpl::OnStartMaintenance(WEASEL_IPC_COMMAND uMsg,
                                      DWORD wParam,
                                      DWORD lParam) {
+  if (!m_pRequestHandler) return 0;
+  if (wParam && (!webdav::IdleForScheduledSync() ||
+                 !m_pRequestHandler->CanStartIdleMaintenance()))
+    return 0;
   StopPrewarm();
-  return m_pRequestHandler && m_pRequestHandler->StartMaintenance() ? 1 : 0;
+  return m_pRequestHandler->StartMaintenance() ? 1 : 0;
 }
 
 DWORD ServerImpl::OnEndMaintenance(WEASEL_IPC_COMMAND uMsg,
@@ -618,6 +629,10 @@ void Server::AddMenuHandler(UINT uID, CommandHandler handler) {
 
 void Server::SetTrayRefreshCallback(std::function<void(bool, bool)> callback) {
   m_pImpl->SetTrayRefreshCallback(callback);
+}
+
+bool Server::CanStartIdleMaintenance() {
+  return m_pImpl->CanStartIdleMaintenance();
 }
 
 HWND Server::GetHWnd() {

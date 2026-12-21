@@ -7,6 +7,9 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.webeditor
 import android.content.res.Configuration
 import android.os.Looper
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -18,10 +21,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
+import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.CustomThemeSerializer
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -33,6 +35,12 @@ import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.input.config.ButtonIconFile
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.config.BuiltinLayoutCatalog
+import org.fcitx.fcitx5.android.input.config.KeyboardLayoutCatalog
+import org.fcitx.fcitx5.android.input.config.KeyboardLayoutDefinition
+import org.fcitx.fcitx5.android.input.config.KeyboardLayoutLibrary
+import org.fcitx.fcitx5.android.input.config.KeyboardLibraryFile
+import org.fcitx.fcitx5.android.input.config.KeyboardLibraryStore
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.share.LayoutQrTransferCodec
 import org.fcitx.fcitx5.android.utils.appContext
 import timber.log.Timber
@@ -43,6 +51,7 @@ import java.io.InputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
+import java.util.UUID
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.ArrayBlockingQueue
@@ -67,11 +76,12 @@ object ImeWebEditorBridgeServer {
         val apiBaseUrl: String get() = "http://$host:$port"
     }
 
-    // The external editor currently comes from the compatible upstream fork.
-    // It supports NumPadKey/MiniSpaceKey editing and LayoutSwitchKey switch targets.
-    // Do not substitute an unverified Wanxiang Pages URL.
-    private const val UPSTREAM_EDITOR_BASE = "https://sandyyur.github.io/f5a-see-me/"
-    private const val UPSTREAM_EDITOR_INDEX = "${UPSTREAM_EDITOR_BASE}index.html"
+    // The web editor front-end is bundled in the APK under assets/webeditor and is served
+    // from there, so opening the editor never touches the network.
+    private const val EDITOR_ASSET_ROOT = "webeditor"
+    private val EDITOR_ASSET_EXTENSIONS = setOf(
+        "html", "css", "js", "mjs", "json", "svg", "png", "gif", "jpg", "jpeg", "webp", "txt"
+    )
     private const val CACHE_TTL_MS = 10 * 60 * 1000L
 
     /**
@@ -134,7 +144,6 @@ object ImeWebEditorBridgeServer {
         isLenient = true
         prettyPrint = false
     }
-    private val httpClient = OkHttpClient.Builder().build()
     private val running = AtomicBoolean(false)
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -161,6 +170,10 @@ object ImeWebEditorBridgeServer {
         // must have room for it on top of the connection handlers.
         ioExecutor.execute { acceptLoop(socket) }
         scheduleAutoStop()
+        // Keep the process out of Android's cached-app freezer while the bridge is up:
+        // otherwise switching to a phone browser starves the HTTP server and the page times out.
+        runCatching { WebEditorBridgeService.start(appContext) }
+            .onFailure { Timber.w(it, "Unable to start web editor foreground service") }
         return session!!
     }
 
@@ -175,6 +188,7 @@ object ImeWebEditorBridgeServer {
         // scheduler alive for the rest of the process.
         runCatching { ioExecutor.shutdownNow() }
         runCatching { autoStopScheduler.shutdownNow() }
+        runCatching { WebEditorBridgeService.stop(appContext) }
     }
 
     fun currentSession(): Session? = session?.takeIf { running.get() }
@@ -273,49 +287,120 @@ object ImeWebEditorBridgeServer {
                         put("ok", JsonPrimitive(true))
                         put("server", JsonPrimitive("f5a-ime-bridge"))
                         put("apiVersion", JsonPrimitive(1))
-                        put("profile", JsonPrimitive(currentLayoutProfile()))
+                        put("profile", JsonPrimitive(defaultLibraryLayoutId()))
                         put("activeTheme", JsonPrimitive(ThemeManager.activeTheme.name))
                     }
                     writeJson(output, payload)
                 }
                 request.method == "GET" && path == "/api/v1/layout" -> {
-                    val profile = UserConfigFiles.normalizeTextKeyboardLayoutProfile(query["profile"] ?: "")
-                        ?: currentLayoutProfile()
-                    val file = UserConfigFiles.textKeyboardLayoutJson(profile)
-                        ?: throw IllegalStateException("Cannot resolve layout file")
-                    val jsonText = if (file.exists()) file.readText() else "{}\n"
+                    val catalog = KeyboardLibraryStore.read()
+                    val requested = query["profile"]?.trim().orEmpty()
+                    val layout = if (requested.isEmpty()) {
+                        catalog.layouts[BuiltinLayoutCatalog.CHINESE_ID]
+                            ?: catalog.layouts.values.firstOrNull()
+                            ?: throw IllegalStateException("Keyboard library is empty")
+                    } else {
+                        catalog.layouts[requested]
+                            ?: return writeResponse(output, 404, "Not Found", "text/plain; charset=utf-8",
+                                "unknown keyboard layout: $requested", extraHeaders = securityHeaders())
+                    }
+                    val document = buildJsonObject { put("default", layout.content) }
                     writeJson(output, buildJsonObject {
-                        put("profile", JsonPrimitive(profile))
-                        put("json", JsonPrimitive(jsonText))
-                    })
-                }
-                request.method == "GET" && path == "/api/v1/layout/profiles" -> {
-                    val current = currentLayoutProfile()
-                    val profiles = UserConfigFiles.listTextKeyboardLayoutProfiles()
-                    val profileArray = kotlinx.serialization.json.JsonArray(
-                        profiles.map { JsonPrimitive(it) }
-                    )
-                    writeJson(output, buildJsonObject {
-                        put("currentProfile", JsonPrimitive(current))
-                        put("profiles", profileArray)
+                        put("ok", JsonPrimitive(true))
+                        put("profile", JsonPrimitive(layout.id))
+                        put("name", JsonPrimitive(layout.name))
+                        put("role", JsonPrimitive(layout.role.name))
+                        put("uppercaseLetters", JsonPrimitive(layout.uppercaseLetters))
+                        put("json", JsonPrimitive(json.encodeToString(document)))
                     })
                 }
                 request.method == "PUT" && path == "/api/v1/layout" -> {
                     val body = parseBodyJson(request)
-                    val profile = UserConfigFiles.normalizeTextKeyboardLayoutProfile(
-                        body["profile"]?.jsonPrimitive?.contentOrNull ?: query["profile"].orEmpty()
-                    ) ?: currentLayoutProfile()
+                    val requested = (body["profile"]?.jsonPrimitive?.contentOrNull ?: query["profile"].orEmpty()).trim()
+                    val catalog = KeyboardLibraryStore.read()
+                    val layout = catalog.layouts[requested]
+                        ?: throw IllegalArgumentException("unknown keyboard layout: $requested")
                     val rawJson = body["json"]?.jsonPrimitive?.contentOrNull
                         ?: throw IllegalArgumentException("layout json is required")
                     val normalized = LayoutQrTransferCodec.normalizeLayoutJson(rawJson)
-                    val file = UserConfigFiles.textKeyboardLayoutJson(profile)
-                        ?: throw IllegalStateException("Cannot resolve layout file")
-                    file.parentFile?.mkdirs()
-                    FileUtil.writeAtomically(file, normalized)
-                    ConfigProviders.ensureWatching()
+                    val document = json.parseToJsonElement(normalized).jsonObject
+                    val content = document["default"]
+                        ?: throw IllegalArgumentException("layout json must contain the default layer")
+                    if (!KeyboardLibraryStore.validContent(content)) {
+                        throw IllegalArgumentException("layout content has no valid rows")
+                    }
+                    val uppercaseLetters = body["uppercaseLetters"]?.let { value ->
+                        (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+                            ?: throw IllegalArgumentException("uppercaseLetters must be a boolean")
+                    }
+                    val saved = layout.copy(
+                        content = content,
+                        uppercaseLetters = uppercaseLetters ?: layout.uppercaseLetters,
+                    )
+                    KeyboardLibraryStore.saveLayout(saved, preserveCompanions = true)
                     writeJson(output, buildJsonObject {
                         put("ok", JsonPrimitive(true))
-                        put("profile", JsonPrimitive(profile))
+                        put("profile", JsonPrimitive(saved.id))
+                        put("uppercaseLetters", JsonPrimitive(saved.uppercaseLetters))
+                    })
+                }
+                request.method == "GET" && path == "/api/v1/keyboard/library" -> {
+                    writeJson(output, keyboardLibraryPayload())
+                }
+                request.method == "GET" && path == "/api/v1/keyboard/schemes" -> {
+                    writeJson(output, buildJsonObject {
+                        put("ok", JsonPrimitive(true))
+                        put("schemaBindings", readRimeSchemeBindingEntries())
+                    })
+                }
+                request.method == "PUT" && path == "/api/v1/keyboard/library/binding" -> {
+                    val body = parseBodyJson(request)
+                    val schemaId = body["schema"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    require(schemaId.isNotEmpty()) { "schema is required" }
+                    val layoutId = body["layoutId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    KeyboardLibraryStore.bind(schemaId, layoutId)
+                    writeJson(output, keyboardLibraryPayload())
+                }
+                request.method == "POST" && path == "/api/v1/keyboard/library/import" -> {
+                    val body = parseBodyJson(request)
+                    val raw = body["json"]?.jsonPrimitive?.contentOrNull
+                        ?: throw IllegalArgumentException("library json is required")
+                    val parsed = json.decodeFromJsonElement<KeyboardLibraryFile>(json.parseToJsonElement(raw))
+                    require(parsed.version in 1..2) { "Unsupported keyboard library version" }
+                    val incoming = parsed.library.layouts
+                    require(incoming.isNotEmpty()) { "keyboard library has no layouts" }
+                    require(incoming.all { it.id.isNotBlank() && it.name.isNotBlank() }) { "keyboard layout id and name are required" }
+                    require(incoming.all { KeyboardLibraryStore.validContent(it.content) }) { "keyboard layout has no valid rows" }
+                    // 按 id 合并：同名 id 用文件里的内容替换，其余键盘保持不动。
+                    val incomingIds = incoming.map { it.id }.toSet()
+                    KeyboardLibraryStore.update { library ->
+                        library.copy(layouts = library.layouts.filterNot { it.id in incomingIds } + incoming)
+                    }
+                    writeJson(output, keyboardLibraryPayload())
+                }
+                request.method == "GET" && path == "/api/v1/keyboard/library/export" -> {
+                    val groupId = query["group"]?.trim().orEmpty()
+                    require(groupId.isNotEmpty()) { "group is required" }
+                    val catalog = KeyboardLibraryStore.read()
+                    val group = catalog.layouts[groupId]
+                        ?: throw IllegalArgumentException("unknown keyboard group: $groupId")
+                    require(group.isGroup) { "not a keyboard group: $groupId" }
+                    val ids = linkedSetOf(group.id)
+                    group.companions?.let { companions ->
+                        companions.mainId?.let(ids::add)
+                        ids += companions.englishId
+                        ids += companions.numberId
+                        ids += companions.symbolId
+                    }
+                    val layouts = ids.mapNotNull { catalog.layouts[it] }
+                    val file = KeyboardLibraryFile(library = KeyboardLayoutLibrary(layouts))
+                    val text = Json { encodeDefaults = true; prettyPrint = true }.encodeToString(file)
+                    writeJson(output, buildJsonObject {
+                        put("ok", JsonPrimitive(true))
+                        put("group", JsonPrimitive(group.id))
+                        put("name", JsonPrimitive(group.name))
+                        put("layoutCount", JsonPrimitive(layouts.size))
+                        put("json", JsonPrimitive(text))
                     })
                 }
                 request.method == "GET" && path == "/api/v1/popup" -> {
@@ -657,7 +742,7 @@ object ImeWebEditorBridgeServer {
                     })
                 }
                 request.method == "GET" && !path.startsWith("/api/") -> {
-                    proxyUpstreamAsset(request.path, output)
+                    serveEditorAsset(request.path, output)
                 }
                 else -> {
                     writeResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "not found", extraHeaders = securityHeaders())
@@ -678,9 +763,14 @@ object ImeWebEditorBridgeServer {
     private fun escapeForJson(raw: String): String =
         raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
 
+    /** 配对页也需要标签页图标，但此时浏览器还没有配对 cookie，所以用内联 data URI。 */
+    private fun pairingFaviconLink(): String = readEditorAsset("favicon.svg")?.let {
+        """<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,${Base64.encodeToString(it, Base64.NO_WRAP)}">"""
+    }.orEmpty()
+
     private fun pairingHtml(message: String = "请在手机的网页编辑器对话框中查看 6 位配对码。") = """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1"><title>万象拼音 · 网页编辑器</title></head>
+        <meta name="viewport" content="width=device-width,initial-scale=1"><title>万象拼音 · 网页编辑器</title>${pairingFaviconLink()}</head>
         <body><main style="max-width:28rem;margin:4rem auto;padding:1rem;font:18px sans-serif">
         <h1>连接手机</h1><p>$message</p>
         <form method="post" action="/pair"><label>配对码 / Pairing code<br>
@@ -775,10 +865,104 @@ object ImeWebEditorBridgeServer {
         }
     }
 
-    private fun currentLayoutProfile(): String {
-        return UserConfigFiles.normalizeTextKeyboardLayoutProfile(
-            AppPrefs.getInstance().keyboard.textKeyboardLayoutProfile.getValue()
-        ) ?: UserConfigFiles.DEFAULT_TEXT_KEYBOARD_LAYOUT_PROFILE
+    private fun defaultLibraryLayoutId(): String {
+        val catalog = KeyboardLibraryStore.read()
+        return catalog.layouts[BuiltinLayoutCatalog.CHINESE_ID]?.id
+            ?: catalog.layouts.values.firstOrNull()?.id
+            ?: ""
+    }
+
+    private fun KeyboardLayoutDefinition.toWebJson(catalog: KeyboardLayoutCatalog): JsonObject = buildJsonObject {
+        put("id", JsonPrimitive(id))
+        put("name", JsonPrimitive(name))
+        put("role", JsonPrimitive(role.name))
+        put("alias", JsonPrimitive(alias))
+        put("author", JsonPrimitive(author))
+        put("isGroup", JsonPrimitive(isGroup))
+        put("uppercaseLetters", JsonPrimitive(uppercaseLetters))
+        if (isGroup) {
+            val resolved = catalog.companionsFor(this@toWebJson)
+            put("companions", buildJsonObject {
+                put("mainId", resolved.mainId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("englishId", JsonPrimitive(resolved.englishId))
+                put("numberId", JsonPrimitive(resolved.numberId))
+                put("symbolId", JsonPrimitive(resolved.symbolId))
+            })
+        }
+    }
+
+    private fun keyboardLibraryPayload(): JsonObject {
+        val catalog: KeyboardLayoutCatalog = KeyboardLibraryStore.read()
+        val bindings = KeyboardLibraryStore.bindings()
+        val schemaIds = (BuiltinLayoutCatalog.DEFAULT_CHINESE_SCHEMA_IDS + bindings.keys)
+            .distinct().filter { it.isNotBlank() }
+        return buildJsonObject {
+            put("ok", JsonPrimitive(true))
+            put("layouts", kotlinx.serialization.json.JsonArray(catalog.layouts.values.map { it.toWebJson(catalog) }))
+            put("bindings", buildJsonObject { bindings.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+            put("schemaBindings", kotlinx.serialization.json.JsonArray(schemaIds.map { schemaId ->
+                val explicit = bindings[schemaId]?.takeIf { catalog.layouts[it]?.isGroup == true }
+                val effective = catalog.groupFor(schemaId, bindings)
+                buildJsonObject {
+                    put("schemaId", JsonPrimitive(schemaId))
+                    put("explicitGroupId", explicit?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("effectiveGroupId", effective?.let { JsonPrimitive(it.id) } ?: JsonNull)
+                }
+            }))
+            put("symbolPickerId", JsonPrimitive(BuiltinLayoutCatalog.SYMBOL_PICKER_ID))
+        }
+    }
+
+    /**
+     * 读取 Rime 当前实际安装/可用的方案（与设置页「输入方案」使用的 schema-selector 同一份数据）。
+     * 自定义方案只要被导入并部署进 Rime，就无需改代码，会出现在网页「方案绑定」列表里。
+     * 列表不可用时返回空数组，前端会退回 keyboardLibraryPayload 自带的默认 4 + 已绑定方案。
+     */
+    private fun readRimeSchemeBindingEntries(): kotlinx.serialization.json.JsonArray {
+        val clientName = "web-editor-schemes-${UUID.randomUUID()}"
+        val connection = try {
+            FcitxDaemon.connect(clientName)
+        } catch (e: Exception) {
+            Timber.w(e, "Web editor could not connect to Rime for the scheme list")
+            return kotlinx.serialization.json.JsonArray(emptyList())
+        }
+        try {
+            val payload = runBlocking {
+                withTimeoutOrNull(3_500L) {
+                    connection.runOnReady {
+                        getAddonSubConfig("rime", "schema-selector").findByName("Items")?.value.orEmpty()
+                    }
+                }
+            } ?: return kotlinx.serialization.json.JsonArray(emptyList())
+            if (payload.isBlank()) return kotlinx.serialization.json.JsonArray(emptyList())
+            val catalog = KeyboardLibraryStore.read()
+            val bindings = KeyboardLibraryStore.bindings()
+            val seen = mutableSetOf<String>()
+            val rows = mutableListOf<JsonObject>()
+            payload.lineSequence().forEach { line ->
+                val parts = line.split('\t', limit = 3)
+                if (parts.size < 2) return@forEach
+                val schemaId = parts[1].trim()
+                if (schemaId.isEmpty() || !seen.add(schemaId)) return@forEach
+                val label = parts.getOrNull(2)?.trim().orEmpty().ifBlank { schemaId }
+                val explicit = bindings[schemaId]?.takeIf { catalog.layouts[it]?.isGroup == true }
+                val effective = catalog.groupFor(schemaId, bindings)
+                rows += buildJsonObject {
+                    put("schemaId", JsonPrimitive(schemaId))
+                    put("label", JsonPrimitive(label))
+                    put("explicitGroupId", explicit?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("effectiveGroupId", effective?.let { JsonPrimitive(it.id) } ?: JsonNull)
+                }
+            }
+            return kotlinx.serialization.json.JsonArray(rows)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Web editor failed to read the Rime scheme list")
+            return kotlinx.serialization.json.JsonArray(emptyList())
+        } finally {
+            runCatching { FcitxDaemon.disconnect(clientName) }
+        }
     }
 
     private fun parseBodyJson(request: HttpRequest): JsonObject {
@@ -801,53 +985,52 @@ object ImeWebEditorBridgeServer {
     private fun getEditorBootstrapHtml(): String {
         val now = System.currentTimeMillis()
         cachedEditorHtml?.takeIf { now - cachedAt < CACHE_TTL_MS }?.let { return it }
-        val upstream = fetchUpstreamEditorHtml()
-        val rewritten = rewriteEditorHtml(upstream)
+        val bundled = readEditorAsset("index.html")
+            ?: throw IllegalStateException("Bundled web-editor index is missing")
+        val rewritten = rewriteEditorHtml(bundled.toString(Charsets.UTF_8))
         cachedEditorHtml = rewritten
         cachedAt = now
         return rewritten
     }
 
-    private fun fetchUpstreamEditorHtml(): String {
-        val req = Request.Builder().url(UPSTREAM_EDITOR_INDEX).build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("Failed to fetch web-editor index: ${resp.code}")
-            return resp.body?.string() ?: throw IllegalStateException("Empty web-editor index")
-        }
-    }
-
-    private fun proxyUpstreamAsset(pathWithQuery: String, output: BufferedOutputStream) {
-        val normalizedPath = pathWithQuery.trim().let {
-            if (it.isEmpty() || it == "/") "index.html" else it.removePrefix("/")
-        }
-        val url = "$UPSTREAM_EDITOR_BASE$normalizedPath"
-        val req = Request.Builder().url(url).build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                writeResponse(
-                    output = output,
-                    statusCode = resp.code,
-                    statusText = resp.message.ifBlank { "Upstream Error" },
-                    contentType = "text/plain; charset=utf-8",
-                    body = "upstream ${resp.code}",
-                    extraHeaders = securityHeaders()
-                )
-                return
-            }
-            val body = resp.body?.bytes() ?: ByteArray(0)
-            val contentType = resp.header("Content-Type")
-                ?.takeIf { it.isNotBlank() }
-                ?: guessContentType(pathWithQuery)
-            writeBinaryResponse(
+    private fun serveEditorAsset(pathWithQuery: String, output: BufferedOutputStream) {
+        val requestPath = pathWithQuery.substringBefore('?').trim()
+        val normalizedPath = if (requestPath.isEmpty() || requestPath == "/") "index.html" else requestPath.removePrefix("/")
+        val assetPath = safeEditorAssetPath(normalizedPath)
+        val body = assetPath?.let { readEditorAsset(it) }
+        if (assetPath == null || body == null) {
+            writeResponse(
                 output = output,
-                statusCode = 200,
-                statusText = "OK",
-                contentType = contentType,
-                bytes = body,
+                statusCode = 404,
+                statusText = "Not Found",
+                contentType = "text/plain; charset=utf-8",
+                body = "not found",
                 extraHeaders = securityHeaders()
             )
+            return
         }
+        writeBinaryResponse(
+            output = output,
+            statusCode = 200,
+            statusText = "OK",
+            contentType = guessContentType(assetPath),
+            bytes = body,
+            extraHeaders = securityHeaders()
+        )
     }
+
+    private fun safeEditorAssetPath(path: String): String? {
+        val segments = path.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (segments.any { segment -> segment.any { it == '\\' || it.code < 0x20 } }) return null
+        val extension = path.substringAfterLast('.', "").lowercase()
+        if (extension !in EDITOR_ASSET_EXTENSIONS) return null
+        return path
+    }
+
+    private fun readEditorAsset(path: String): ByteArray? = runCatching {
+        appContext.assets.open("$EDITOR_ASSET_ROOT/$path").use { it.readBytes() }
+    }.getOrNull()
 
     private fun rewriteEditorHtml(rawHtml: String): String {
         val rewrittenHtml = rawHtml
@@ -981,6 +1164,7 @@ object ImeWebEditorBridgeServer {
             path.endsWith(".html") -> "text/html; charset=utf-8"
             path.endsWith(".css") -> "text/css; charset=utf-8"
             path.endsWith(".js") -> "application/javascript; charset=utf-8"
+            path.endsWith(".mjs") -> "application/javascript; charset=utf-8"
             path.endsWith(".json") -> "application/json; charset=utf-8"
             path.endsWith(".png") -> "image/png"
             path.endsWith(".jpg") || path.endsWith(".jpeg") -> "image/jpeg"

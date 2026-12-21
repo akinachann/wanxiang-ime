@@ -128,6 +128,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // Existing keyboard instances receive scale changes through setTextScale(); apply the
         // current value once here for a newly created instance instead of on every re-attach.
         if (currentTextScale != 1.0f) keyboard.setTextScale(currentTextScale)
+        keyboard.captureSpaceEditor = service.editorSession::capture
         keyboards[name] = keyboard
         return keyboard
     }
@@ -319,6 +320,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
                 it.target?.let(service::postCandidateTabAction)
             }
             KeyAction.MacroConsumedAction -> consumeOneShotLayerIfNeeded(it)
+            is KeyAction.VoiceInputHoldStart, is KeyAction.VoiceInputHoldEnd ->
+                commonKeyActionListener.listener.onKeyAction(it, source)
             else -> {
                 commonKeyActionListener.listener.onKeyAction(it, source)
                 consumeOneShotLayerIfNeeded(it)

@@ -12,6 +12,7 @@
 
 #include "WeaselTrayIcon.h"
 #include "MaintenanceNotice.h"
+#include "WebDavScheduleRunner.h"
 
 namespace fs = std::filesystem;
 
@@ -61,5 +62,6 @@ class WeaselServerApp {
   weasel::UI m_ui;
   WeaselTrayIcon tray_icon;
   weasel::MaintenanceNotice maintenance_notice_;
+  weasel::webdav::WebDavScheduleRunner webdav_schedule_;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
 };

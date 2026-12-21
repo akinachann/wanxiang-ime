@@ -10,7 +10,7 @@ import org.fcitx.fcitx5.android.input.voice.js.JsVoiceProviders
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 
 /**
- * 单个 JS 语音插件的设置页。
+ * 单个 JS 工具插件的设置页。
  *
  * 页面内容不是写死的偏好项，而是插件自己在 `configure(ui, locale)` 里声明的字段 ——
  * 会话启动时读的是同一份声明，所以「设置页能改的」与「引擎会读的」不可能对不上。
@@ -24,7 +24,7 @@ class JsVoicePluginSettingsActivity : SettingsUiActivity() {
         findViewById<MaterialToolbar>(R.id.toolbar).also { setSupportActionBar(it) }
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        val pluginId = intent.getStringExtra(EXTRA_PLUGIN_ID) ?: JsVoiceProviders.QWEN_ASR_ID
+        val pluginId = intent.getStringExtra(EXTRA_PLUGIN_ID) ?: return finish()
         supportActionBar?.title = JsVoiceProviders.specOf(pluginId)?.label
             ?: getString(R.string.js_voice_settings_title)
 
@@ -47,7 +47,7 @@ class JsVoicePluginSettingsActivity : SettingsUiActivity() {
     companion object {
         const val EXTRA_PLUGIN_ID = "plugin_id"
 
-        fun intent(context: Context, pluginId: String = JsVoiceProviders.QWEN_ASR_ID): Intent =
+        fun intent(context: Context, pluginId: String): Intent =
             Intent(context, JsVoicePluginSettingsActivity::class.java)
                 .putExtra(EXTRA_PLUGIN_ID, pluginId)
     }

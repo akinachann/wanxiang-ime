@@ -5,6 +5,7 @@ import org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.core.editorUnicode
+import java.text.Normalizer
 
 /** Real non-Rime input and password direct input are literal; unknown previews stay Chinese. */
 internal fun isDirectKeyboardInput(ime: InputMethodEntry?, password: Boolean, preview: Boolean = false): Boolean =
@@ -34,9 +35,23 @@ internal fun KeyAction?.directKeyText(): String? {
     return MacroKey.keyDisplayText(code).takeIf { it.length == 1 && it[0] in '!'..'~' }
 }
 
-/** Only ordinary punctuation labels follow actual bound output; named macros remain named. */
+/**
+ * A keycap belongs to the layout, not to its event. Only equivalent punctuation
+ * (or an explicit normal/direct text pair) may change for direct input.
+ */
 internal fun directActionLabel(original: String, action: KeyAction?, direct: Boolean): String {
-    if (!direct || !original.isSinglePunctuationLabel()) return original
-    return (action.literalMacroText(true) ?: action.directKeyText())
-        ?.takeIf { it.length == 1 } ?: original
+    if (!direct || !original.isSinglePunctuationLabel() || original[0].code < 128) return original
+    val output = (action.literalMacroText(true) ?: action.directKeyText())
+        ?.takeIf { it.isSinglePunctuationLabel() } ?: return original
+    // directText is explicitly bound to the normal text, not to an unrelated custom label.
+    if (action.literalMacroText(false) == original) return output
+    // Validate the relationship to the bound output; never substitute an unbound character.
+    val equivalent = when (original) {
+        "。" -> output == "."
+        "、" -> output == "\\"
+        "×" -> output == "*"
+        "÷" -> output == "/"
+        else -> Normalizer.normalize(original, Normalizer.Form.NFKC) == output
+    }
+    return if (equivalent) output else original
 }

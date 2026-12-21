@@ -95,7 +95,7 @@ def dependencies(data):
 def verify(path):
     # libquickjs.so 是 JS 语音插件的 QuickJS 运行时，只依赖系统库
     # （liblog/libm/libdl/libc），不含 Fcitx 组件。
-    allowed = {"libdirect-rime.so", "libc++_shared.so", "libquickjs.so"}
+    allowed = {"libdirect-rime.so", "libc++_shared.so", "libquickjs.so", "libsherpa-onnx-jni.so"}
     system = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so"}
     with zipfile.ZipFile(path) as apk:
         # aapt2 writes UTF-8 names without consistently setting ZIP's UTF-8 flag.
@@ -139,10 +139,17 @@ def verify(path):
         libs = sorted(n for n in names if n.startswith("lib/") and n.endswith(".so"))
         assert libs, "APK has no native engine"
         assert not any(n.endswith(".so") and not n.startswith("lib/") for n in names), "Native libraries must not be hidden in assets"
-        alignments = {n.split('/')[1]: 16384 if n.split('/')[1] in {"arm64-v8a", "x86_64"} else 4096 for n in libs}
-        for abi in {n.split('/')[1] for n in libs}:
+        def abi_libraries(abi):
+            # The upstream static AAR still uses a separate ORT library for 32-bit x86.
+            return allowed | ({"libonnxruntime.so"} if abi == "x86" else set())
+
+        alignments = {
+            abi: 16384 if abi in {"arm64-v8a", "x86_64"} else 4096
+            for abi in sorted({n.split("/")[1] for n in libs})
+        }
+        for abi in alignments:
             packaged = {n.split('/')[2] for n in libs if n.split('/')[1] == abi}
-            assert packaged == allowed, f"Unexpected {abi} libraries: {packaged}"
+            assert packaged == abi_libraries(abi), f"Unexpected {abi} libraries: {packaged}"
         native_dependencies = {}
         native_compression = {}
         for name in libs:
@@ -151,7 +158,7 @@ def verify(path):
             native_compression[name] = {"bytes": info.file_size, "compressed_bytes": info.compress_size}
             needed = dependencies(apk.read(name))
             native_dependencies[name] = needed
-            assert set(needed) <= allowed | system, f"Unexpected dependency in {name}: {needed}"
+            assert set(needed) <= abi_libraries(name.split('/')[1]) | system, f"Unexpected dependency in {name}: {needed}"
         assert not any(n.startswith("assets/usr/share/fcitx5/") for n in names), "Fcitx assets remain"
         assert not any(n.startswith("assets/usr/lib/fcitx5/") for n in names), "Fcitx addon assets remain"
         assert not any(n.endswith(".a") for n in names), "Static build archives must not be packaged"
@@ -170,6 +177,13 @@ def verify(path):
                     if line.strip() and not line.lstrip().startswith("#")]
         assert settings == ["config_version: '0'", "schema_list: []"], "Shared workspace must be empty"
         descriptor = json.loads(apk.read("assets/descriptor.json"))
+        voice_license_files = {
+            "X-ASR-LICENSE.txt", "sherpa-onnx-LICENSE.txt",
+            "onnxruntime-LICENSE.txt", "onnxruntime-ThirdPartyNotices.txt",
+        }
+        assert all(f"assets/offline-voice-licenses/{name}" in names for name in voice_license_files), (
+            "Missing offline voice license files"
+        )
         assert "usr/share/rime-data/opencc" not in descriptor.get("symlinks", {})
         assert not any(n.startswith("usr/share/opencc") for n in descriptor["files"])
         assert "README.md" not in descriptor["files"], "Descriptor must not synchronize the obsolete README"

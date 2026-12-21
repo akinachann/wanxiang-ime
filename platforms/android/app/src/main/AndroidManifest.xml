@@ -17,6 +17,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -105,9 +106,21 @@
             android:exported="false"
             android:label="@string/rime_resource_imports" />
         <activity
+            android:name=".ui.main.settings.im.RimeUserDictionariesActivity"
+            android:exported="false"
+            android:label="@string/user_dictionaries" />
+        <activity
             android:name=".ui.main.settings.im.RimeEngineManagerActivity"
             android:exported="false"
             android:label="@string/rime_engine_variants_title" />
+        <activity
+            android:name=".ui.main.settings.behavior.webdav.WebDavSyncActivity"
+            android:exported="false"
+            android:label="@string/webdav_sync_title" />
+        <activity
+            android:name=".ui.main.settings.behavior.webdav.WebDavScheduleActivity"
+            android:exported="false"
+            android:label="@string/webdav_sync_schedule_open" />
         <activity
             android:name=".ui.main.stats.InputStatsActivity"
             android:exported="false"
@@ -275,6 +288,14 @@
             android:theme="@style/Theme.DialogTheme"
             android:windowSoftInputMode="stateAlwaysVisible|adjustPan" />
 
+        <activity
+            android:name=".ui.main.settings.voice.VoiceInputPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity=".ui.main.settings.voice.VoiceInputPermissionActivity"
+            android:theme="@style/Theme.TransparentOverlayActivity" />
+
         <service
             android:name=".input.FcitxInputMethodService"
             android:directBootAware="true"
@@ -315,6 +336,17 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Keeps the local web-editor bridge alive while the browser is in front. -->
+        <service
+            android:name=".ui.main.settings.behavior.webeditor.WebEditorBridgeService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local web editor bridge" />
+        </service>
 
         <activity
             android:name=".clipboardsync.ui.ClipboardSyncSettingsActivity"

@@ -112,7 +112,7 @@ object SettingsSearchIndex {
         listOf(R.string.settings_search_group_android, R.string.settings_home_category_more)
     private val P_CONVENIENCE =
         listOf(R.string.settings_search_group_android, R.string.settings_group_convenience)
-    /** 「输入与候选」：候选、语音输入、预编辑显示及密码框输入。 */
+    /** 「输入与候选」：候选、预编辑显示及密码框输入。 */
     private val P_INPUT =
         listOf(R.string.settings_search_group_android, R.string.settings_group_input)
     /** 「中州韵引擎」：首页分栏及其子页面。 */
@@ -135,7 +135,7 @@ object SettingsSearchIndex {
      * 标题 → 目标页内的偏好键，用于搜索跳转后的「滚动定位」。
      *
      * 做成集中一张表而不是写进每个条目，是因为这些键与 `AppPrefs` 里的键一一对应、
-     * 且同一个键可能被多条条目共用（例如「空格键长按行为」既是分组项也是独立项）。
+     * 且同一个键可能被多条条目共用（例如「工具栏大小」可以作为独立条目检索）。
      * 集中维护让「改键名」只需要动一处。
      *
      * ⚠️ 这里只登记**确实会在目标页单独成行**的项。分组/页面级条目（如「键盘」「候选窗口」）
@@ -166,7 +166,6 @@ object SettingsSearchIndex {
         R.string.keyboard_long_press_delay to "keyboard_long_press_delay",
         R.string.swipe_symbol_behavior to "swipe_symbol_behavior",
         R.string.reset_keyboard_on_focus_change to "reset_keyboard_on_focus_change",
-        R.string.space_long_press_behavior to "space_long_press_behavior",
         R.string.space_swipe_move_cursor to "space_swipe_move_cursor",
         R.string.show_lang_switch_key to "show_lang_switch_key",
         R.string.allow_ime_in_password_fields to "allow_ime_in_password_fields",
@@ -186,6 +185,10 @@ object SettingsSearchIndex {
         R.string.inline_suggestions to "inline_suggestions",
         R.string.toolbar_num_row_on_password to "toolbar_num_row_on_password",
 
+        /* 键盘 · 语音 */
+        R.string.show_voice_input_button to "show_voice_input_button",
+        R.string.preferred_voice_input to "preferred_voice_input",
+
         /* 键盘 · 候选栏样式 */
         R.string.horizontal_candidate_style to "horizontal_candidate_style",
         R.string.horizontal_candidate_overflow_scroll to
@@ -199,10 +202,6 @@ object SettingsSearchIndex {
         /* 输入与候选 · 编码筛选器 */
         R.string.code_choice_display to "code_choice_display",
         R.string.code_choice_second_layer to "code_choice_second_layer",
-
-        /* 键盘 · 语音 */
-        R.string.show_voice_input_button to "show_voice_input_button",
-        R.string.preferred_voice_input to "preferred_voice_input",
 
         /* 键盘形态（原先无入口的两个功能） */
         R.string.floating_keyboard_enabled to "floating_mode_enabled",
@@ -290,13 +289,9 @@ object SettingsSearchIndex {
         val bundledAvailable = BundledWanxiang.available(context)
         return buildEntries(context).filter {
             it.titleRes != R.string.bundled_wanxiang_restore || bundledAvailable
-        }.map { original ->
-            val entry = if (original.route == keyboard(VOICE)) {
-                original.copy(pathRes = if (original.titleRes == R.string.keyboard_category_voice) P_INPUT
-                    else P_INPUT + R.string.keyboard_category_voice)
-            } else original
-            entry.preferenceKey?.let { entry }
-                ?: entry.copy(preferenceKey = PREFERENCE_KEYS[entry.titleRes])
+        }.map { entry ->
+            if (entry.preferenceKey != null) entry
+            else entry.copy(preferenceKey = PREFERENCE_KEYS[entry.titleRes])
         }
     }
 
@@ -343,6 +338,11 @@ object SettingsSearchIndex {
             )
         ),
         SettingsSearchEntry(
+            R.string.user_dictionaries, P_RIME,
+            listOf("用户词库", "词典备份", "恢复用户词", "导入词库", "导出词库", "同步 ID", "user dictionaries"),
+            activityClass = org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity::class.java
+        ),
+        SettingsSearchEntry(
             R.string.rime_resource_imports, P_RIME,
             listOf("dictionary", "packs", "词库", "导入词库", "置顶短语", "滤镜数据", "辅助码数据"),
             activityClass = org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity::class.java
@@ -384,6 +384,33 @@ object SettingsSearchIndex {
             R.string.settings_group_input, P_ANDROID,
             listOf("input", "输入", "候选"),
             route = groupRoute(SettingsGroupSpecs.ID_INPUT)
+        ),
+        SettingsSearchEntry(
+            R.string.keyboard_category_voice, P_ANDROID,
+            listOf("voice", "hold space", "语音", "yuyin", "话筒", "按住说话", "长按空格"),
+            route = keyboard(VOICE)
+        ),
+        SettingsSearchEntry(
+            R.string.offline_voice_model_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音", "移除语音"),
+            route = keyboard(VOICE),
+            preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
+        ),
+        SettingsSearchEntry(
+            R.string.show_voice_input_button, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice button", "microphone", "语音按钮", "话筒按钮", "麦克风"),
+            route = keyboard(VOICE)
+        ),
+        SettingsSearchEntry(
+            R.string.preferred_voice_input, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("preferred voice", "speech provider", "asr provider", "首选语音", "语音提供方", "语音识别"),
+            route = keyboard(VOICE)
+        ),
+        SettingsSearchEntry(
+            R.string.js_voice_plugins_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice tools", "AI 助手", "语音工具", "JS 插件设置"),
+            route = keyboard(VOICE),
+            preferenceKey = "tool_js_voice_plugins"
         ),
         SettingsSearchEntry(
             R.string.settings_group_convenience, P_ANDROID,
@@ -699,11 +726,6 @@ object SettingsSearchIndex {
             route = keyboard(BEHAVIOR)
         ),
         SettingsSearchEntry(
-            R.string.space_long_press_behavior, P_KEYBOARD,
-            listOf("space", "空格", "kongge", "长按"),
-            route = keyboard(BEHAVIOR)
-        ),
-        SettingsSearchEntry(
             R.string.space_swipe_move_cursor, P_KEYBOARD,
             listOf("cursor", "光标", "guangbiao", "划动空格"),
             route = keyboard(BEHAVIOR)
@@ -839,29 +861,12 @@ object SettingsSearchIndex {
             listOf("candidate scroll", "候选滚动", "长候选", "候选词过长", "横向滚动"),
             route = keyboard(CANDIDATE)
         ),
-        // 语音是一种输入方式，已从工具栏组拆出。
-        SettingsSearchEntry(
-            R.string.keyboard_category_voice, P_KEYBOARD,
-            listOf("voice", "语音", "yuyin", "话筒"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.show_voice_input_button, P_KEYBOARD,
-            listOf("voice button", "显示语音按钮", "话筒"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.preferred_voice_input, P_KEYBOARD,
-            listOf("voice input", "首选语音", "语音服务"),
-            route = keyboard(VOICE)
-        ),
         SettingsSearchEntry(
             R.string.js_voice_plugins_title, P_CONVENIENCE,
             listOf(
-                "js voice", "voice plugin", "api key", "import", "custom plugin",
+                "api key", "import", "custom plugin",
                 "JS 插件设置", "AI 助手", "LLM", "大模型", "端点", "润色", "翻译",
-                "语音插件", "语音密钥", "导入插件", "自定义插件", "语音",
-                "yuyin chajian", "daoru chajian", "qwen", "doubao", "通义", "千问", "豆包", "asr"
+                "导入插件", "自定义插件", "daoru chajian", "qwen", "doubao", "通义", "千问", "豆包"
             ),
             activityClass = JsVoicePluginsActivity::class.java
         ),
@@ -1122,6 +1127,11 @@ object SettingsSearchIndex {
             R.string.browse_user_data_dir, P_DATA,
             listOf("data dir", "用户数据目录", "文件", "目录"),
             route = SettingsRoute.DataBackup
+        ),
+        SettingsSearchEntry(
+            R.string.webdav_sync_title, P_RIME + R.string.user_dictionaries,
+            listOf("webdav", "用户词库", "同步", "sync", "nextcloud", "备份", "backup"),
+            activityClass = org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity::class.java
         ),
 
         SettingsSearchEntry(

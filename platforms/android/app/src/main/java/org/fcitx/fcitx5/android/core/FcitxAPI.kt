@@ -6,6 +6,10 @@ package org.fcitx.fcitx5.android.core
 
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
+
+internal class RimeUserDataSyncDeferred : Exception()
 
 /** Client API for the Rime backend. Native operations run on the engine owner. */
 interface FcitxAPI {
@@ -67,6 +71,32 @@ interface FcitxAPI {
     fun translate(str: String, domain: String = "fcitx5"): String
 
     suspend fun save()
+
+    /**
+     * Return the sync root used by the active Rime deployment. This is owned by librime because
+     * `installation.yaml` may override the default location.
+     */
+    suspend fun userDataSyncDirectory(): String? = null
+
+    /**
+     * Run Rime's user-dictionary sync and return the exact root it wrote to.
+     * An idle-only request defers before changing an active input session.
+     */
+    suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean = false): String? = null
+
+    suspend fun userDictionaryState(): RimeUserDictionaryState? = null
+
+    suspend fun userDictionaryOperation(
+        state: RimeUserDictionaryState,
+        operation: RimeUserDictionaryOperation,
+        dictionary: String,
+        snapshot: String = ""
+    ): Int = error("User dictionaries are unavailable")
+
+    suspend fun changeUserDictionarySyncId(
+        state: RimeUserDictionaryState,
+        replacement: String
+    ): Unit = error("User dictionaries are unavailable")
 
     /**
      * Save the input method profile and non-Rime addon state.
@@ -152,7 +182,9 @@ interface FcitxAPI {
 
     suspend fun getCandidates(offset: Int, limit: Int): Array<CandidateWord>
 
-    suspend fun getCandidateActions(idx: Int): Array<CandidateAction>
+    suspend fun getCandidateActions(
+        idx: Int, global: Boolean, expected: CandidateActionContext
+    ): Array<CandidateAction>
     suspend fun triggerCandidateAction(idx: Int, actionIdx: Int)
 
     suspend fun triggerCandidateActionIfCurrent(

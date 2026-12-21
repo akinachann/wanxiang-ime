@@ -78,20 +78,20 @@ class PluginSettingsUiTest {
         }
     }
 
-    @Test fun pluginRefreshReusesUnchangedRowsAndShowsCapabilities() {
+    @Test fun pluginRefreshReusesUnchangedRowsAndListsTools() {
         val fragment = JsVoicePluginsFragment()
         show(fragment)
         val screen = fragment.preferenceScreen
         val first = screen.getPreference(1)
         ReflectionHelpers.callInstanceMethod<Unit>(fragment, "rebuild")
         assertSame(first, screen.getPreference(1))
-        assertTrue((0 until screen.preferenceCount).map { screen.getPreference(it).summary.toString() }
-            .any { it.contains(activity.getString(R.string.ui_plugin_voice)) })
+        val titles = (0 until screen.preferenceCount).map { screen.getPreference(it).title.toString() }
+        assertTrue(JsVoiceProviders.all().all { it.label in titles })
         capture("plugins")
     }
 
     @Test fun groupedSettingsKeepConditionalCredentialsAndImmediateChanges() {
-        val fragment = JsVoicePluginSettingsFragment.newInstance(JsVoiceProviders.QWEN_ASR_ID)
+        val fragment = JsVoicePluginSettingsFragment.newInstance("js:llm-assistant")
         show(fragment)
         // Wait for the real, local bundled script description before exercising a declared form.
         val deadline = System.nanoTime() + 10_000_000_000L
@@ -131,7 +131,10 @@ class PluginSettingsUiTest {
         show(fragment)
         val groups = (0 until fragment.preferenceScreen.preferenceCount).map { fragment.preferenceScreen.getPreference(it) }
         assertEquals(
-            listOf(activity.getString(R.string.ui_operation_status), activity.getString(R.string.settings_group_data)),
+            listOf(
+                activity.getString(R.string.ui_operation_status),
+                activity.getString(R.string.data_backup_user_data_category)
+            ),
             groups.filterIsInstance<PreferenceCategory>().map { it.title }
         )
         ReflectionHelpers.callInstanceMethod<Unit>(fragment, "showOperation",

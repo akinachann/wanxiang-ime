@@ -717,7 +717,8 @@ class MiniSpaceKey(
         shadowColorMonet = shadowColorMonet
     ),
     setOf(
-        Behavior.Press(KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space)))
+        Behavior.Press(KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space))),
+        Behavior.LongPress(KeyAction.SpaceLongPressAction)
     ),
     iconSlot = "keys.space"
 )

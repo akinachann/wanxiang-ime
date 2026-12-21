@@ -34,7 +34,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">플러그인 패키지 이름 접두사</string>
     <string name="allowed_plugin_prefixes_dialog_message">추가 패키지 이름 접두사를 입력하세요(한 줄에 하나). 내장된 org.fcitx.fcitx5.android는 항상 허용됩니다.</string>
     <string name="allowed_plugin_prefixes_add_hint">추가 접두사 입력, 예: com.example.fcitx.plugin</string>
-    <string name="_not_available_">(사용할 수 없음)</string>
     <string name="add">추가</string>
     <string name="edit">편집</string>
     <string name="add_background_image">배경 이미지 추가…</string>
@@ -631,7 +630,6 @@
     <string name="popup_on_key_press">키 입력 시 팝업 표시</string>
     <string name="popup_preset_saved_at">저장됨</string>
     <string name="portrait">세로</string>
-    <string name="preferred_voice_input">선호 음성 입력</string>
     <string name="private_mode">개인정보 모드 (눌러서 상태 영역 열기)</string>
     <string name="return_to_toolbar">도구 모음으로 돌아가기</string>
     <string name="punctuation_pos_bottom">하단</string>
@@ -650,15 +648,7 @@
     <string name="share">공유</string>
     <string name="show_candidates_window">후보 창 표시</string>
     <string name="show_lang_switch_key">스키마 전환 키 표시</string>
-    <string name="show_voice_input_button">음성 입력 버튼 표시</string>
     <string name="skip">건너뛰기</string>
-    <string name="space_behavior_activate">현재 Rime 스키마와 첫 번째 스키마 간 전환</string>
-    <string name="space_behavior_enumerate">활성화된 Rime 스키마 순환</string>
-    <string name="space_behavior_none">없음</string>
-    <string name="space_behavior_picker">Rime 스키마 메뉴 표시</string>
-    <string name="space_behavior_voice_input">음성 입력으로 전환</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
-    <string name="space_long_press_behavior">스페이스 키 길게 누르기 동작</string>
     <string name="space_swipe_move_cursor">스페이스 키를 밀어서 커서 이동</string>
     <string name="split_keyboard_calibration_title">분할 키보드 보정</string>
     <string name="split_keyboard_enabled">자동 분할 키보드</string>
@@ -669,7 +659,6 @@
     <string name="swipe_symbol_behavior">기호 숨김 시 기호 스와이프 방향</string>
     <string name="swipe_up">위로 스와이프</string>
     <string name="swipe_auto">자동</string>
-    <string name="switch_to_voice_input">음성 입력으로 전환</string>
     <string name="system_default">시스템 기본값</string>
     <string name="table_already_exists">테이블 입력기 설정 파일 "%1$s"가 이미 존재합니다</string>
     <string name="table_dict_replace_message">테이블 입력기 사전 "%1$s"가 이미 존재합니다. 새 사전을 가져와 교체할 수 있습니다.</string>
@@ -757,7 +746,6 @@
     <string name="voice_status_opening">시작 중…</string>
     <string name="voice_status_loading">로드 중…</string>
     <string name="voice_status_floating_ready">준비됨</string>
-    <string name="voice_input_finish">녹음 종료</string>
     <string name="voice_status_recognizing">인식 중</string>
     <string name="voice_status_listening">듣는 중</string>
     <string name="voice_status_committed">완료</string>

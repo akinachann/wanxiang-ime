@@ -3,8 +3,6 @@ package org.fcitx.fcitx5.android.input.voice.js
 
 import kotlinx.coroutines.runBlocking
 import org.fcitx.fcitx5.android.FcitxApplication
-import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderRegistry
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.utils.appContext
 import org.junit.Assert.*
@@ -25,7 +23,6 @@ class JsAppBundledProviderTest {
     @Test fun bundledTranslationAppHasNoVoiceProviderAndUsesItsOwnHost() {
         val spec = JsVoiceProviders.builtInSpecOf("js:youdao-free-translate")!!
         assertTrue(spec.builtIn)
-        assertFalse(spec.hasVoice)
         assertEquals("1.0.0", spec.version)
         assertEquals(setOf("aidemo.youdao.com"), spec.hosts)
         assertEquals("youdao_translate", spec.apps.single().id)
@@ -40,7 +37,6 @@ class JsAppBundledProviderTest {
     @Test fun bundledBilibiliAppDeclaresItsOwnHostAndNoVoiceProvider() {
         val spec = JsVoiceProviders.builtInSpecOf("js:bilibili-translate")!!
         assertTrue(spec.builtIn)
-        assertFalse(spec.hasVoice)
         assertEquals("1.5", spec.version)
         assertEquals(setOf("index-translate.bilibili.com"), spec.hosts)
         assertEquals("bilibili_translate", spec.apps.single().id)
@@ -136,63 +132,9 @@ class JsAppBundledProviderTest {
         } finally { JsVoicePluginStore.delete("llm-assistant"); JsVoiceProviders.reload() }
     }
 
-    @Test fun restoringAnAppOnlyBundledSourceClearsAJsVoiceSelectionAddedByItsOverride() = runBlocking {
-        val hybrid = customScript.replace(
-            "features:[]",
-            "features:[{type:'voice.asr',id:'recognizer'}]",
-        ).replace("hosts:[]", "hosts:['example.com']")
-        val imported = JsVoiceImporter.inspect(
-            hybrid, "en", JsVoiceProviders.builtInIds(), targetPluginId = assistantId,
-        ) as JsVoiceImportResult.Success
-        val preference = AppPrefs.getInstance().keyboard.preferredVoiceInput
-        try {
-            assertTrue(JsVoicePluginStore.save(
-                JsVoicePluginRecord(imported.meta, "hybrid.js", 1, overridesBuiltIn = true),
-                hybrid,
-            ))
-            JsVoiceProviders.reload()
-            assertNotNull(VoiceInputProviderRegistry.get(assistantId))
-            preference.setValue(assistantId)
-
-            assertTrue(JsVoicePluginStore.restoreBuiltIn("llm-assistant"))
-            JsVoiceProviders.reload()
-            assertNull(VoiceInputProviderRegistry.get(assistantId))
-            assertEquals("", preference.getValue())
-        } finally {
-            preference.setValue("")
-            JsVoicePluginStore.delete("llm-assistant")
-            JsVoiceProviders.reload()
-        }
-    }
-
-    @Test fun restoringABundledVoiceSourceKeepsItsValidJsVoiceSelection() = runBlocking {
-        val pluginId = JsVoiceProviders.QWEN_ASR_ID
-        val rawId = pluginId.removePrefix("js:")
-        val customVoice = """
-            foxy.plugin.register({id:'$rawId',name:'Custom voice',version:'0.1',
-              hosts:['example.com'],features:[{type:'voice.asr',id:'recognizer'}],
-              start:function(){return 'session';},audio:function(){},stop:function(){}});
-        """.trimIndent()
-        val imported = JsVoiceImporter.inspect(
-            customVoice, "en", JsVoiceProviders.builtInIds(), targetPluginId = pluginId,
-        ) as JsVoiceImportResult.Success
-        val preference = AppPrefs.getInstance().keyboard.preferredVoiceInput
-        try {
-            assertTrue(JsVoicePluginStore.save(
-                JsVoicePluginRecord(imported.meta, "custom-voice.js", 1, overridesBuiltIn = true),
-                customVoice,
-            ))
-            JsVoiceProviders.reload()
-            preference.setValue(pluginId)
-
-            assertTrue(JsVoicePluginStore.restoreBuiltIn(rawId))
-            JsVoiceProviders.reload()
-            assertNotNull(VoiceInputProviderRegistry.get(pluginId))
-            assertEquals(pluginId, preference.getValue())
-        } finally {
-            preference.setValue("")
-            JsVoicePluginStore.delete(rawId)
-            JsVoiceProviders.reload()
-        }
+    @Test fun bundledCatalogueContainsNoCloudSpeechProvider() {
+        val retired = setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr")
+        assertTrue(JsVoiceProviders.builtInIds().intersect(retired).isEmpty())
+        assertTrue(JsVoiceProviders.all().all { it.apps.isNotEmpty() })
     }
 }

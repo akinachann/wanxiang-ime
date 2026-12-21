@@ -29,3 +29,6 @@
 -keep class org.fcitx.directrime.Snapshot { *; }
 -keep class org.fcitx.directrime.RawInputState { *; }
 -keep class org.fcitx.directrime.Native { *; }
+
+# sherpa-onnx JNI resolves recognizer configuration and result classes by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

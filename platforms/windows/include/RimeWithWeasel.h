@@ -73,6 +73,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void SetEditorContext(WeaselSessionId ipc_id,
                         const weasel::EditorContext* context) override;
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
+  bool CanStartIdleMaintenance() override;
   bool StartMaintenance() override;
   bool EndMaintenance() override;
   virtual void SetOption(WeaselSessionId ipc_id,
