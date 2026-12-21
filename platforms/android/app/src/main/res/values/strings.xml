@@ -1275,6 +1275,8 @@
     <string name="voice_engine_system">System voice input</string>
     <string name="voice_engine_javascript">JavaScript plugin</string>
     <string name="voice_engine_plugin">Voice service plugin</string>
+    <string name="voice_engine_asrkb_aidl_label">%1$s (AIDL)</string>
+    <string name="voice_engine_asrkb_aidl_source">Built-in PCM speech bridge</string>
     <string name="js_voice_network_title">Approve plugin network access</string>
     <string name="js_voice_network_message">%1$s can send audio and saved credentials to these hosts:\n\n%2$s\n\nOnly approve hosts you trust.</string>
     <string name="js_voice_network_approve">Approve hosts</string>

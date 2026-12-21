@@ -27,6 +27,7 @@ import java.util.concurrent.FutureTask
 /** Uses BiBi's public PCM Binder protocol; editor ownership stays in the host manager. */
 internal object AsrkbVoiceInputProvider {
     const val ID = "builtin:asrkb-speech"
+    const val FREE_ID = "builtin:asrkb-speech-free"
     const val FINISH_WATCHDOG_MS = 60_000L
     private const val PRO_PACKAGE = "com.brycewg.asrkb.pro"
     private const val FREE_PACKAGE = "com.brycewg.asrkb"
@@ -35,10 +36,19 @@ internal object AsrkbVoiceInputProvider {
     private const val SERVICE_DESCRIPTOR = "com.brycewg.asrkb.aidl.IExternalSpeechService"
     private const val CALLBACK_DESCRIPTOR = "com.brycewg.asrkb.aidl.ISpeechCallback"
     private const val SAMPLE_RATE = 16_000
-    private val servicePackages = listOf(PRO_PACKAGE, FREE_PACKAGE)
-    private val legacyImeIds = servicePackages
-        .map { ComponentName(it, LEGACY_IME_CLASS).flattenToString() }
-        .toSet()
+    private data class Installation(val id: String, val packageName: String, val label: String) {
+        val component = ComponentName(packageName, SERVICE_CLASS)
+    }
+    private val installations = listOf(
+        Installation(ID, PRO_PACKAGE, "说点啥 Pro"),
+        Installation(FREE_ID, FREE_PACKAGE, "说点啥"),
+    )
+    private val legacyImeComponents = installations.flatMap { (id, packageName) ->
+        listOf(
+            ComponentName(packageName, LEGACY_IME_CLASS),
+            ComponentName(packageName, "$packageName.ime.AsrKeyboardService"),
+        )
+    }
     private val io = Executors.newSingleThreadExecutor { task -> Thread(task, "asrkb-binder") }
 
     private fun available(context: Context, component: ComponentName): Boolean = try {
@@ -54,29 +64,54 @@ internal object AsrkbVoiceInputProvider {
     }
 
     fun install(context: Context = appContext) {
-        val component = servicePackages
-            .map { ComponentName(it, SERVICE_CLASS) }.firstOrNull { available(context, it) }
-        val current = VoiceInputProviderRegistry.get(ID)
-        if (component == null) {
-            if (current != null) VoiceInputProviderRegistry.unregister(ID)
-        } else {
-            migrateLegacySelection()
-            if (current?.packageName != component.packageName) {
+        val availableInstallations = installations.filter { available(context, it.component) }
+        installations.forEach { installation ->
+            val current = VoiceInputProviderRegistry.get(installation.id)
+            if (installation !in availableInstallations) {
+                if (current != null) VoiceInputProviderRegistry.unregister(installation.id)
+            } else if (current?.packageName != installation.packageName) {
                 VoiceInputProviderRegistry.register(VoiceInputProviderRegistry.Entry(
-                    ID, "说点啥", component.packageName, Provider(context.applicationContext, component),
+                    installation.id,
+                    installation.label,
+                    installation.packageName,
+                    Provider(context.applicationContext, installation.component),
                 ))
             }
         }
+        if (availableInstallations.isNotEmpty()) {
+            migrateLegacySelection(availableInstallations.mapTo(mutableSetOf()) { it.packageName })
+        }
     }
 
-    internal fun migrateLegacySelection(selected: String): String =
-        if (selected in legacyImeIds) ID else selected
+    internal fun isBuiltInId(id: String?): Boolean = id == ID || id == FREE_ID
 
-    private fun migrateLegacySelection() {
+    internal fun isLegacyIme(selected: String): Boolean {
+        val component = ComponentName.unflattenFromString(selected) ?: return false
+        return legacyImeComponents.any {
+            it.packageName == component.packageName && it.className == component.className
+        }
+    }
+
+    internal fun migrateLegacySelection(selected: String): String {
+        if (!isLegacyIme(selected)) return selected
+        val component = ComponentName.unflattenFromString(selected)!!
+        return if (component.packageName == FREE_PACKAGE) FREE_ID else ID
+    }
+
+    internal fun migrateLegacySelection(selected: String, availablePackages: Set<String>): String {
+        val migrated = migrateLegacySelection(selected)
+        return if (selected == ID && PRO_PACKAGE !in availablePackages && FREE_PACKAGE in availablePackages) {
+            FREE_ID
+        } else {
+            migrated
+        }
+    }
+
+    private fun migrateLegacySelection(availablePackages: Set<String>) {
         if (!AppPrefs.isInitialized()) return
         val preference = AppPrefs.getInstance().keyboard.preferredVoiceInput
         val selected = preference.getValue()
-        val migrated = migrateLegacySelection(selected)
+        val migrated = migrateLegacySelection(selected, availablePackages)
         if (migrated != selected) preference.setValue(migrated)
     }
 

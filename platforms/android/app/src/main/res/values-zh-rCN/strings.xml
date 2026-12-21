@@ -1271,6 +1271,8 @@
     <string name="voice_engine_system">系统语音输入</string>
     <string name="voice_engine_javascript">JavaScript 插件</string>
     <string name="voice_engine_plugin">语音服务插件</string>
+    <string name="voice_engine_asrkb_aidl_label">%1$s（AIDL）</string>
+    <string name="voice_engine_asrkb_aidl_source">内置 PCM 语音桥接</string>
     <string name="js_voice_network_title">批准插件网络访问</string>
     <string name="js_voice_network_message">%1$s 可以向以下主机发送音频和已保存的凭据：\n\n%2$s\n\n只批准你信任的主机。</string>
     <string name="js_voice_network_approve">批准主机</string>

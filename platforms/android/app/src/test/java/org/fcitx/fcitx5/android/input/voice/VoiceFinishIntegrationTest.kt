@@ -110,6 +110,18 @@ class VoiceFinishIntegrationTest {
         assertNotNull(ReflectionHelpers.getField<Job?>(manager, "finishWatchdogJob"))
     }
 
+    @Test fun bothAsrkbEditionsUseTheExtendedFinishWatchdog() {
+        assertEquals(
+            AsrkbVoiceInputProvider.FINISH_WATCHDOG_MS,
+            manager.finishWatchdogBudget(original, AsrkbVoiceInputProvider.ID),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.FINISH_WATCHDOG_MS,
+            manager.finishWatchdogBudget(original, AsrkbVoiceInputProvider.FREE_ID),
+        )
+        assertEquals(3_000L, manager.finishWatchdogBudget(original, "plugin:example.VoiceService"))
+    }
+
     @Test fun repeatedFinishOnlyEndsTheStreamOnce() {
         beginFinish()
         manager.finish(service)

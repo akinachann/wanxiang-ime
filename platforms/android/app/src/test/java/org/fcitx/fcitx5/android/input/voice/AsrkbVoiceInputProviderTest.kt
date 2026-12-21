@@ -7,11 +7,15 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -31,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference
 @LooperMode(LooperMode.Mode.PAUSED)
 class AsrkbVoiceInputProviderTest {
     private val component = ComponentName("com.brycewg.asrkb.pro", "com.brycewg.asrkb.api.ExternalSpeechService")
+    private val freeComponent = ComponentName("com.brycewg.asrkb", "com.brycewg.asrkb.api.ExternalSpeechService")
     private class Worker : Executor {
         private val tasks = LinkedBlockingQueue<Runnable>()
         override fun execute(command: Runnable) { tasks.add(command) }
@@ -112,9 +117,61 @@ class AsrkbVoiceInputProviderTest {
     private lateinit var remote: Remote
     private lateinit var results: Results
     @Before fun setup() {
+        VoiceInputProviderRegistry.clear()
         context = BindContext(); worker = Worker(); remote = Remote(); results = Results()
         provider = AsrkbVoiceInputProvider.Provider(context, component, worker)
     }
+    @After fun tearDown() {
+        VoiceInputProviderRegistry.clear()
+    }
+
+    private fun installService(component: ComponentName) {
+        val applicationInfo = ApplicationInfo().apply {
+            packageName = component.packageName
+            enabled = true
+            flags = ApplicationInfo.FLAG_INSTALLED
+        }
+        val serviceInfo = ServiceInfo().apply {
+            packageName = component.packageName
+            name = component.className
+            this.applicationInfo = applicationInfo
+            enabled = true
+            exported = true
+        }
+        shadowOf(context.packageManager).installPackage(PackageInfo().apply {
+            packageName = component.packageName
+            this.applicationInfo = applicationInfo
+            services = arrayOf(serviceInfo)
+        })
+    }
+
+    @Test fun installRegistersBothEditionsAndCleansUpRemovedPackages() {
+        installService(component)
+        installService(freeComponent)
+        AsrkbVoiceInputProvider.install(context)
+
+        val pro = VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID)
+        val free = VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID)
+        assertEquals("说点啥 Pro", pro?.label)
+        assertEquals(component.packageName, pro?.packageName)
+        assertEquals("说点啥", free?.label)
+        assertEquals(freeComponent.packageName, free?.packageName)
+
+        AsrkbVoiceInputProvider.install(context)
+        assertSame(pro?.provider, VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID)?.provider)
+        assertSame(free?.provider, VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID)?.provider)
+
+        shadowOf(context.packageManager).removePackage(component.packageName)
+        AsrkbVoiceInputProvider.install(context)
+        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID))
+        assertNotNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID))
+
+        shadowOf(context.packageManager).removePackage(freeComponent.packageName)
+        AsrkbVoiceInputProvider.install(context)
+        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID))
+        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID))
+    }
+
     @Test fun legacySayWhatKeyboardSelectionMigratesToPcmProvider() {
         assertEquals(
             AsrkbVoiceInputProvider.ID,
@@ -124,18 +181,84 @@ class AsrkbVoiceInputProviderTest {
             ),
         )
         assertEquals(
-            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.FREE_ID,
             AsrkbVoiceInputProvider.migrateLegacySelection(
                 ComponentName("com.brycewg.asrkb", "com.brycewg.asrkb.ime.AsrKeyboardService")
                     .flattenToString(),
             ),
         )
+        assertEquals(
+            AsrkbVoiceInputProvider.FREE_ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection("com.brycewg.asrkb/.ime.AsrKeyboardService"),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection("com.brycewg.asrkb.pro/.ime.AsrKeyboardService"),
+        )
     }
+
+    @Test fun legacyBuiltInIdMovesToFreeEditionOnlyWhenProIsUnavailable() {
+        val freeOnly = setOf(freeComponent.packageName)
+        val both = setOf(component.packageName, freeComponent.packageName)
+        assertEquals(
+            AsrkbVoiceInputProvider.FREE_ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(AsrkbVoiceInputProvider.ID, freeOnly),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(AsrkbVoiceInputProvider.ID, both),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(AsrkbVoiceInputProvider.ID, setOf(component.packageName)),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(AsrkbVoiceInputProvider.ID, emptySet()),
+        )
+    }
+
+    @Test fun legacyImeMigrationDoesNotUseBuiltInAvailabilityFallback() {
+        val freeOnly = setOf(freeComponent.packageName)
+        val legacyPro = ComponentName(
+            "com.brycewg.asrkb.pro",
+            "com.brycewg.asrkb.ime.AsrKeyboardService",
+        ).flattenToString()
+        val legacyFree = ComponentName(
+            "com.brycewg.asrkb",
+            "com.brycewg.asrkb.ime.AsrKeyboardService",
+        ).flattenToString()
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(legacyPro, freeOnly),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(
+                "com.brycewg.asrkb.pro/.ime.AsrKeyboardService",
+                freeOnly,
+            ),
+        )
+        assertEquals(
+            AsrkbVoiceInputProvider.FREE_ID,
+            AsrkbVoiceInputProvider.migrateLegacySelection(legacyFree, setOf(component.packageName)),
+        )
+    }
+
     @Test fun legacyMigrationLeavesOtherVoiceSelectionsAlone() {
         assertEquals(
             "plugin:com.example.voice/.VoiceService",
             AsrkbVoiceInputProvider.migrateLegacySelection("plugin:com.example.voice/.VoiceService"),
         )
+    }
+    @Test fun legacyRecognitionNormalizesShortAndFullComponentNames() {
+        assertTrue(AsrkbVoiceInputProvider.isLegacyIme("com.brycewg.asrkb/.ime.AsrKeyboardService"))
+        assertTrue(AsrkbVoiceInputProvider.isLegacyIme(
+            "com.brycewg.asrkb/com.brycewg.asrkb.ime.AsrKeyboardService"
+        ))
+        assertFalse(AsrkbVoiceInputProvider.isLegacyIme("com.brycewg.asrkb/.api.AsrRecognitionService"))
+        assertFalse(AsrkbVoiceInputProvider.isLegacyIme("com.example.voice/.ime.AsrKeyboardService"))
+        assertFalse(AsrkbVoiceInputProvider.isLegacyIme("builtin:asrkb-speech"))
     }
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
     private fun connect(results: Results = this.results) {

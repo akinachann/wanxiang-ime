@@ -1408,13 +1408,7 @@ object VoiceInputProviderManager {
             logW("no IME service context: finish watchdog not armed")
             return
         }
-        // JS and built-in speech adapters may need longer finalization budgets; other providers use 3s.
-        val budget = when {
-            activeProvider is org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider ->
-                org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider.FINISH_WATCHDOG_MS
-            activeProviderId == AsrkbVoiceInputProvider.ID -> AsrkbVoiceInputProvider.FINISH_WATCHDOG_MS
-            else -> FINISH_WATCHDOG_MS
-        }
+        val budget = finishWatchdogBudget(activeProvider, activeProviderId)
         finishWatchdogJob?.cancel()
         finishWatchdogJob = service.lifecycleScope.launch {
             delay(budget)
@@ -1429,6 +1423,15 @@ object VoiceInputProviderManager {
             if (sessionGeneration == generation && editor?.isCurrent() == true) voiceFinishedCallback?.invoke()
         }
     }
+
+    // JS and built-in speech adapters may need longer finalization budgets; other providers use 3s.
+    internal fun finishWatchdogBudget(provider: IVoiceInputProvider?, providerId: String?): Long =
+        when {
+            provider is org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider ->
+                org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider.FINISH_WATCHDOG_MS
+            AsrkbVoiceInputProvider.isBuiltInId(providerId) -> AsrkbVoiceInputProvider.FINISH_WATCHDOG_MS
+            else -> FINISH_WATCHDOG_MS
+        }
 
     private fun finishRequest(context: Context, generation: Int, callback: IVoiceInputCallback?): SessionBoundVoiceFinish {
         val provider = activeProvider
