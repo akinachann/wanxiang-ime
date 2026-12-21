@@ -506,6 +506,7 @@
     <ClInclude Include="WeaselService.h" />
     <ClInclude Include="WeaselTrayIcon.h" />
     <ClInclude Include="MaintenanceNotice.h" />
+    <ClInclude Include="WebDavScheduleRunner.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="WeaselServer.rc" />

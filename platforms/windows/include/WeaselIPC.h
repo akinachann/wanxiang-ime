@@ -92,6 +92,7 @@ struct RequestHandler {
   virtual void FocusIn(DWORD param, DWORD session_id) {}
   virtual void FocusOut(DWORD param, DWORD session_id) {}
   virtual void UpdateInputPosition(RECT const& rc, DWORD session_id) {}
+  virtual bool CanStartIdleMaintenance() { return false; }
   virtual bool StartMaintenance() { return false; }
   virtual bool EndMaintenance() { return false; }
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
@@ -132,7 +133,7 @@ class Client {
   // 結束會話
   void EndSession();
   // 進入維護模式
-  bool StartMaintenance();
+  bool StartMaintenance(bool when_idle = false);
   // 退出維護模式
   bool EndMaintenance();
   bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
@@ -186,6 +187,7 @@ class Server {
   // Callback on the server message thread. The bool requests a theme check
   // after a system settings broadcast, independently of a pipe worker update.
   void SetTrayRefreshCallback(std::function<void(bool, bool)> callback);
+  bool CanStartIdleMaintenance();
 
  private:
   ServerImpl* m_pImpl;

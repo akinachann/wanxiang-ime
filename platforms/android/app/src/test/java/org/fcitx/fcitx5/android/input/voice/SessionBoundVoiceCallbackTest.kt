@@ -1,7 +1,6 @@
 package org.fcitx.fcitx5.android.input.voice
 
 import android.app.Application
-import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
 import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,7 +13,7 @@ import org.robolectric.annotation.Config
 class SessionBoundVoiceCallbackTest {
     private val pending = ArrayDeque<() -> Unit>()
     private val received = mutableListOf<String>()
-    private val delegate = object : IVoiceInputCallback.Stub() {
+    private val delegate = object : VoiceInputEvents {
         override fun onReady() { received += "ready" }
         override fun onVolumeLevel(rms: Int) { received += "volume:$rms" }
         override fun onPartialResult(text: String?) { received += "partial:$text" }
@@ -23,7 +22,7 @@ class SessionBoundVoiceCallbackTest {
         override fun onError(code: Int, message: String?) { received += "error:$code" }
     }
     private fun drain() { while (pending.isNotEmpty()) pending.removeFirst().invoke() }
-    private fun sendAll(callback: IVoiceInputCallback) {
+    private fun sendAll(callback: VoiceInputEvents) {
         callback.onReady(); callback.onVolumeLevel(7); callback.onPartialResult("partial")
         callback.onSegmentFinal("final"); callback.onSessionEnded(); callback.onError(3, "error")
     }

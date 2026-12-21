@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -30,6 +31,7 @@ import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.annotation.FloatRange
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -56,6 +58,7 @@ import splitties.views.dsl.core.wrapContent
 import splitties.views.existingOrNewId
 import splitties.views.imageResource
 import splitties.views.padding
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -156,6 +159,7 @@ abstract class KeyView(
     internal var statisticsKeyLabel: String? = null
     internal var onStatisticsPress: ((KeyView) -> Unit)? = null
     private var statisticsTouchActive = false
+    private var spaceVoiceIconPaint: Paint? = null
 
     /**
      * [KeyView] contains 2 parts: `TouchEventView` and `AppearanceView`.
@@ -391,6 +395,43 @@ abstract class KeyView(
             )
         }
         super.onLayout(changed, left, top, right, bottom)
+    }
+
+    protected open fun spaceVoiceIconContentBottom(): Float = appearanceView.top + appearanceView.height / 2f
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (boundKeyDef !is SpaceKey && boundKeyDef !is MiniSpaceKey) return
+
+        val keyBottom = appearanceView.bottom - vMargin
+        val contentBottom = spaceVoiceIconContentBottom() + dp(2f)
+        val bottom = max(keyBottom - dp(5f), min(keyBottom - dp(2f), contentBottom + dp(6f)))
+        val iconHeight = min(dp(6f), bottom - contentBottom)
+        if (iconHeight < dp(1.5f)) return
+        val step = min(dp(4.7f), (appearanceView.width - hMargin * 2) / 6f)
+        if (step <= 0f) return
+
+        val centerX = appearanceView.left + appearanceView.width / 2f
+        val centerY = bottom - iconHeight / 2f
+        val barRadius = min(dp(0.85f), step / 3f)
+        val paint = spaceVoiceIconPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).also { spaceVoiceIconPaint = it }
+        val tint = if (theme.isDark) 0xffa3b5d0.toInt() else 0xff586e90.toInt()
+        val background = waterRippleFillColor ?: theme.keyboardColor
+        paint.color = if (Color.alpha(background) == 255 && ColorUtils.calculateContrast(tint, background) < 3.0) {
+            resolveTextColor(when (renderedAppearance.variant) {
+                Variant.Normal -> theme.keyTextColor
+                Variant.AltForeground, Variant.Alternative -> theme.altKeyTextColor
+                Variant.Accent -> theme.accentKeyTextColor
+            })
+        } else {
+            tint
+        }
+        for (index in -2..2) {
+            val halfHeight = iconHeight * (1f - abs(index) * 0.28f) / 2f
+            val x = centerX + step * index
+            canvas.drawRoundRect(x - barRadius, centerY - halfHeight, x + barRadius,
+                centerY + halfHeight, barRadius, barRadius, paint)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -671,6 +712,7 @@ open class TextKeyView(
         appearanceView.apply {
             if (def.viewId == R.id.button_space) {
                 val insetPadding = dp(10)
+                mainText.translationY = -dp(1f)
                 mainText.setPadding(insetPadding + hMargin, 0, insetPadding + hMargin, 0)
                 add(mainText, lParams(matchParent, wrapContent) {
                     centerInParent()
@@ -683,6 +725,12 @@ open class TextKeyView(
             }
         }
     }
+
+    override fun spaceVoiceIconContentBottom(): Float =
+        max(super.spaceVoiceIconContentBottom(), spaceVoiceIconLabelBottom(mainText))
+
+    protected fun spaceVoiceIconLabelBottom(label: AutoScaleTextView): Float =
+        if (label.isShown && label.text.isNotBlank()) appearanceView.top + label.y + label.drawnTextBottom else 0f
 
     override fun setTextScale(scale: Float) {
         // 每次都重读配置字号（而不是用构造期快照乘 scale）：复用旧行、只走
@@ -839,6 +887,18 @@ class AltTextKeyView(
                 }
             )
         )
+    }
+
+    override fun spaceVoiceIconContentBottom(): Float {
+        val center = appearanceView.width / 2f
+        var bottom = super.spaceVoiceIconContentBottom()
+        for (index in 0..1) {
+            val label = if (index == 0) altText else altText1
+            if (label.x < center + dp(14f) && label.x + label.width > center - dp(14f)) {
+                bottom = max(bottom, spaceVoiceIconLabelBottom(label))
+            }
+        }
+        return bottom
     }
 
     private fun applyCornerAltTextPadding(label: AutoScaleTextView) {
@@ -2302,6 +2362,9 @@ class ImageKeyView(
         }
         reapplyIconThemeOverride()
     }
+
+    override fun spaceVoiceIconContentBottom(): Float =
+        max(super.spaceVoiceIconContentBottom(), appearanceView.top + img.y + img.height)
 
     fun reapplyIconThemeOverride() {
         val slot = iconSlot ?: return

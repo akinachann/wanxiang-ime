@@ -99,6 +99,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   void AddMenuHandler(UINT uID, CommandHandler& handler) {
     m_MenuHandlers[uID] = handler;
   }
+  bool CanStartIdleMaintenance();
   void SetTrayRefreshCallback(std::function<void(bool, bool)> callback) {
     m_trayRefreshCallback = callback;
   }

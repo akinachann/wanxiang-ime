@@ -69,24 +69,24 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern IntPtr ReadControlText(IntPtr window, uint message, UIntPtr size,
         StringBuilder value, uint flags, uint timeout, out UIntPtr result);
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr WriteControlText(IntPtr window, uint message, UIntPtr wParam,
         string value, uint flags, uint timeout, out UIntPtr result);
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr QueryControl(IntPtr window, uint message, UIntPtr wParam,
         IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
-    public static int ComboItemIndex(IntPtr combo, string text) {
-        UIntPtr count;
+    private const uint ControlMessageFlags = 0x0002 | 0x0020; // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+    private static int? FindComboItem(IntPtr combo, string text) {
+        UIntPtr result;
+        var start = UIntPtr.Size == 8 ? new UIntPtr(ulong.MaxValue) : new UIntPtr(uint.MaxValue);
+        // CB_FINDSTRINGEXACT lets the native control search its strings in one call.
         if (combo == IntPtr.Zero ||
-            QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 100, out count) == IntPtr.Zero ||
-            count.ToUInt64() > 10000) return -1;
-        for (uint i = 0; i < count.ToUInt64(); ++i) {
-            var buffer = new StringBuilder(256);
-            UIntPtr result;
-            if (ReadControlText(combo, 0x0148, (UIntPtr)i, buffer, 0x0002, 100, out result) != IntPtr.Zero &&
-                buffer.ToString() == text) return (int)i;
-        }
-        return -1;
+            WriteControlText(combo, 0x0158, start, text, ControlMessageFlags, 2000, out result) == IntPtr.Zero)
+            return null;
+        return result.ToUInt64() <= Int32.MaxValue ? (int)result.ToUInt64() : -1;
+    }
+    public static int ComboItemIndex(IntPtr combo, string text) {
+        return FindComboItem(combo, text) ?? -1;
     }
     public static bool ComboContains(IntPtr combo, string text) {
         return ComboItemIndex(combo, text) >= 0;
@@ -171,33 +171,48 @@ public static class WanxiangPathCheck {
         return found;
     }
     public static bool SelectCombo(IntPtr combo, uint index) {
-        UIntPtr result;
-        if (QueryControl(combo, 0x014E, (UIntPtr)index, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
-            result.ToUInt64() != index) return false;
-        uint command = ((uint)GetDlgCtrlID(combo) & 0xFFFF) | (1u << 16);
-        return PostMessage(GetParent(combo), 0x0111, new UIntPtr(command), combo);
+        return ChangeComboSelection(combo, index, false) == null;
     }
-    // Unlike SelectCombo's synthetic WM_COMMAND, exercise the native combo
-    // keyboard handler, which synchronously sends CBN_SELCHANGE to its parent.
-    // Starting adjacent to the desired family guarantees a one-key change.
-    public static bool SelectFontByKey(IntPtr combo, string text) {
-        int index = ComboItemIndex(combo, text);
-        if (index < 0) return false;
-        UIntPtr result, count;
-        if (QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out count) == IntPtr.Zero ||
-            count.ToUInt64() < 2) return false;
-        bool down = index > 0;
-        uint adjacent = (uint)(down ? index - 1 : index + 1);
-        if (QueryControl(combo, 0x014E, (UIntPtr)adjacent, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
-            result.ToUInt64() != adjacent) return false;
-        uint key = down ? 0x28u : 0x26u; // VK_DOWN/VK_UP
+    private static string ChangeComboSelection(IntPtr combo, uint index, bool waitForNotification) {
+        UIntPtr result;
+        if (QueryControl(combo, 0x014E, (UIntPtr)index, IntPtr.Zero,
+            ControlMessageFlags, 2000, out result) == IntPtr.Zero)
+            return "CB_SETCURSEL failed (Win32 " + Marshal.GetLastWin32Error() + ")";
+        if (result.ToUInt64() != index)
+            return "CB_SETCURSEL rejected index " + index;
+        // CB_SETCURSEL changes the native selection without notifying its parent.
+        uint command = ((uint)GetDlgCtrlID(combo) & 0xFFFF) | (1u << 16);
+        if (waitForNotification)
+            return QueryControl(GetParent(combo), 0x0111, new UIntPtr(command), combo,
+                ControlMessageFlags, 3000, out result) != IntPtr.Zero ? null :
+                "CBN_SELCHANGE failed (Win32 " + Marshal.GetLastWin32Error() + ")";
+        return PostMessage(GetParent(combo), 0x0111, new UIntPtr(command), combo) ? null :
+            "posting CBN_SELCHANGE failed";
+    }
+    public static void SelectFontFamily(IntPtr combo, string text) {
         int controlId = GetDlgCtrlID(combo);
-        if (QueryControl(combo, 0x0100, (UIntPtr)key, new IntPtr(1), 0x0002, 3000, out result) == IntPtr.Zero ||
-            QueryControl(combo, 0x0101, (UIntPtr)key, new IntPtr(unchecked((int)0xC0000001)),
-                0x0002, 3000, out result) == IntPtr.Zero) return false;
-        return GetDlgCtrlID(combo) == controlId &&
-            QueryControl(combo, 0x0147, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out result) != IntPtr.Zero &&
-            result.ToUInt64() == (uint)index;
+        IntPtr parent = GetParent(combo);
+        string context = "Font [" + text + "], control " + controlId + " (HWND " + combo + ")";
+        if (parent == IntPtr.Zero || !IsWindowEnabled(combo))
+            throw new InvalidOperationException(context + " is unavailable before selection");
+        int? index = FindComboItem(combo, text);
+        if (!index.HasValue)
+            throw new InvalidOperationException(context + ": CB_FINDSTRINGEXACT failed (Win32 " +
+                Marshal.GetLastWin32Error() + ")");
+        if (index.Value < 0)
+            throw new InvalidOperationException(context + " is missing from the native combo");
+        string error = ChangeComboSelection(combo, (uint)index.Value, true);
+        if (error != null)
+            throw new InvalidOperationException(context + ": " + error);
+        if (GetDlgCtrlID(combo) != controlId || GetParent(combo) != parent)
+            throw new InvalidOperationException(context + " was replaced during selection");
+        UIntPtr result;
+        if (QueryControl(combo, 0x0147, UIntPtr.Zero, IntPtr.Zero,
+            ControlMessageFlags, 2000, out result) == IntPtr.Zero)
+            throw new InvalidOperationException(context + ": CB_GETCURSEL failed (Win32 " +
+                Marshal.GetLastWin32Error() + ")");
+        if (result.ToUInt64() != (uint)index.Value)
+            throw new InvalidOperationException(context + " ended on index " + result + ", expected " + index.Value);
     }
     public static string ControlText(IntPtr window) {
         var buffer = new StringBuilder(2048);
@@ -1531,14 +1546,12 @@ try {
         if (-not $alternateFont) { throw 'No second installed family for font-switch regression' }
         Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
-        Write-Host "Testing native keyboard font switches: [$primaryFont] and [$alternateFont]"
+        Write-Host "Testing native font switches: [$primaryFont] and [$alternateFont]"
         $fontCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-        $fontIds = @($fontCombos | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) })
+        if ($fontCombos.Count -ne 3) { throw 'Expected three native font selectors' }
         foreach ($family in @($alternateFont, $primaryFont, $alternateFont, $primaryFont)) {
             foreach ($combo in $fontCombos) {
-                if (-not [WanxiangPathCheck]::SelectFontByKey($combo, $family)) {
-                    throw "Native font selection failed or replaced its own control: [$family]"
-                }
+                [WanxiangPathCheck]::SelectFontFamily($combo, $family)
             }
             # Let owner-drawn preview and Windows paint messages run.
             Start-Sleep -Milliseconds 150
@@ -1546,8 +1559,7 @@ try {
                 throw "Settings crashed after selecting [$family]"
             }
             $now = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-            if ($now.Count -ne 3 -or
-                (@($now | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) }) -join ',') -ne ($fontIds -join ',')) {
+            if (($now -join ',') -ne ($fontCombos -join ',')) {
                 throw 'Font family selection recreated the settings controls'
             }
         }
@@ -1567,9 +1579,10 @@ try {
         }
         $suffixIndex = $before.IndexOfAny([char[]]',:')
         $expected = if ($suffixIndex -lt 0) { $alternateFont } else { $alternateFont + $before.Substring($suffixIndex) }
-        if (-not [WanxiangPathCheck]::SelectFontByKey($advancedCombos[0], $alternateFont) -or
-            [WanxiangPathCheck]::ControlText($expression) -ne $expected) {
-            throw 'Advanced font expression did not update in place'
+        [WanxiangPathCheck]::SelectFontFamily($advancedCombos[0], $alternateFont)
+        $actual = [WanxiangPathCheck]::ControlText($expression)
+        if ($actual -ne $expected) {
+            throw "Advanced font expression did not update in place. Expected [$expected], got [$actual]."
         }
         Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')

@@ -836,13 +836,25 @@ bool Engine::schemaSwitchSelectionAvailable() {
     return false;
 #endif
 }
-bool Engine::candidateEditAvailable() {
+int Engine::candidateEditMask(int64_t generation, int64_t revision, int index, bool global) {
     owner();
+    if (index < 0 || gate(generation) != Ready || revision != revision_) return 0;
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
-    return gate(generation_) == Ready && RIME_API_AVAILABLE(api_, edit_candidate);
-#else
-    return false;
+    if (RIME_API_AVAILABLE(api_, edit_candidate)) {
+        // Each bit is an existing DirectRimeCandidateSequence operation ID.
+        const auto allowed = [&](const char* action) {
+            return api_->edit_candidate(session_, static_cast<size_t>(index), !global, action);
+        };
+        if (!allowed("can_auto_delete")) return 0;
+        int mask = 1;
+        if (allowed("can_manual_up")) mask |= 1 << 2;
+        if (allowed("can_manual_down")) mask |= 1 << 3;
+        if (allowed("can_manual_delete")) mask |= 1 << 4;
+        return mask;
+    }
 #endif
+    return global ? (RIME_API_AVAILABLE(api_, delete_candidate) ? 1 : 0)
+                  : (RIME_API_AVAILABLE(api_, delete_candidate_on_current_page) ? 1 : 0);
 }
 
 std::vector<std::string> Engine::options() {
@@ -1155,10 +1167,8 @@ bool Engine::selectSchemas(const std::vector<std::string>& ids) {
     if (ok) deployedSchemaEntries_.reset();
     return ok;
 }
-bool Engine::sync() {
-    owner();
+bool Engine::resetForUserData() {
     if (!started_ || api_->is_maintenance_mode()) return false;
-    Trace trace("rime.direct.sync");
     try {
         // Session cleanup alone leaves Lua-owned Memory/LevelDB objects alive
         // until GC. Finalize releases plugin resources and flushes databases
@@ -1172,8 +1182,13 @@ bool Engine::sync() {
         active_ = false;
         throw;
     }
-    if (deployFailed_.load()) return false;
+    return !deployFailed_.load();
+}
 
+bool Engine::sync() {
+    owner();
+    Trace trace("rime.direct.sync");
+    if (!resetForUserData()) return false;
     // Startup maintenance has already joined. Route only the following worker's
     // notifications to the sync result, including failures to launch or complete.
     maintenanceResult_.store(MaintenanceResult::Requested);
@@ -1182,6 +1197,84 @@ bool Engine::sync() {
     const bool launched = api_->sync_user_data();
     api_->join_maintenance_thread();
     return launched && maintenanceResult_.load() == MaintenanceResult::Succeeded;
+}
+
+std::string Engine::syncId() const {
+    owner();
+    return started_ && RIME_API_AVAILABLE(api_, get_user_id) ? safe(api_->get_user_id()) : "";
+}
+
+bool Engine::changeSyncId(const std::string& expected, const std::string& replacement) {
+    owner();
+    if (expected.empty() || replacement.empty() || replacement.find('\0') != std::string::npos ||
+        syncId() != expected)
+        return false;
+    if (expected == replacement) return true;
+    if (!RIME_API_AVAILABLE(api_, user_config_open) ||
+        !RIME_API_AVAILABLE(api_, config_get_cstring) ||
+        !RIME_API_AVAILABLE(api_, config_set_string) ||
+        !RIME_API_AVAILABLE(api_, config_close) ||
+        !RIME_API_AVAILABLE(api_, run_task) || !resetForUserData())
+        return false;
+    const auto writeId = [&](const std::string& oldId, const std::string& newId) {
+        RimeConfig config{};
+        if (!api_->user_config_open("installation", &config)) return false;
+        const bool written = oldId == safe(api_->config_get_cstring(&config, "installation_id")) &&
+            api_->config_set_string(&config, "installation_id", newId.c_str());
+        const bool closed = api_->config_close(&config);
+        return written && closed;
+    };
+    if (!writeId(expected, replacement)) return false;
+    if (api_->run_task("installation_update")) {
+        const auto current = syncId();
+        if (current == replacement) return true;
+        if (current == expected) return false;
+    }
+    if (!writeId(replacement, expected) || !api_->run_task("installation_update") ||
+        syncId() != expected)
+        throw std::runtime_error("Could not roll back the Rime sync ID");
+    return false;
+}
+
+int Engine::userDictionaryOperation(UserDictionaryOperation operation, const std::string& dictionary,
+                                    const std::string& snapshot) {
+    owner();
+    if (!RIME_API_AVAILABLE(api_, run_task) || !resetForUserData() || !api_->run_task("installation_update"))
+        return -1;
+    auto* api = levers(api_);
+    switch (operation) {
+      case UserDictionaryOperation::Backup:
+        return RIME_PROVIDED(api, backup_user_dict) && api->backup_user_dict(dictionary.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Restore:
+        return RIME_PROVIDED(api, restore_user_dict) && api->restore_user_dict(snapshot.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Export:
+        return RIME_PROVIDED(api, export_user_dict) ? api->export_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+      case UserDictionaryOperation::Import:
+        return RIME_PROVIDED(api, import_user_dict) ? api->import_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+    }
+    return -1;
+}
+
+std::string Engine::syncDir() const {
+    owner();
+    if (!started_) throw std::logic_error("Rime is not started");
+    if (RIME_API_AVAILABLE(api_, get_sync_dir_s)) {
+        // The API has no returned-length value. A non-terminated full buffer means the path
+        // exceeded our bound; fail instead of silently mirroring a truncated directory.
+        std::vector<char> buffer(32 * 1024, '\0');
+        api_->get_sync_dir_s(buffer.data(), buffer.size());
+        if (buffer.back() != '\0') throw std::length_error("Rime sync directory path is too long");
+        const std::string path(buffer.data());
+        if (path.empty()) throw std::runtime_error("Rime returned an empty sync directory");
+        return path;
+    }
+    // Older external engine builds may not provide the bounded API. The legacy getter still
+    // reports the deployer's root; never fall back to user_data_dir/sync or the per-device ID.
+    if (RIME_API_AVAILABLE(api_, get_sync_dir)) {
+        const char* path = api_->get_sync_dir();
+        if (path && *path) return path;
+    }
+    throw std::runtime_error("Rime engine does not expose its sync directory");
 }
 
 std::vector<std::string> Engine::candidates(int64_t generation, int offset, int limit) {

@@ -17,7 +17,7 @@ import org.fcitx.fcitx5.android.utils.Logx
 import timber.log.Timber
 import kotlin.concurrent.thread
 
-// Mic capture for the IME's voice-input AIDL bridge.
+// Mic capture shared by the IME's voice backends.
 // onPcm is invoked on the recording thread. Implementations must not block.
 class VoiceInputAudioCapture(
     private val context: Context,

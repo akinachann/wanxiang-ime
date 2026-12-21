@@ -15,13 +15,18 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
-import androidx.preference.ListPreference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
@@ -29,6 +34,8 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceUi
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModel
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModelDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.webeditor.ImeWebEditorBridgeServer
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
@@ -102,9 +109,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             ) { startActivity(Intent(requireContext(), ButtonsCustomizerActivity::class.java)) }
         }
 
-        // Group 6 extras: JS voice plugin manager.
-        // 插件数量由用户决定（可以导入任意多个），所以分组页只留一条入口，图案与排序在管理页里，
-        // 而不是像内置两家那样每条插件一行。
         if (group == GROUP_VOICE) {
             addTool(
                 screen,
@@ -112,6 +116,14 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 R.string.js_voice_plugins_title,
                 R.string.js_voice_plugins_summary
             ) { startActivity(JsVoicePluginsActivity.intent(requireContext())) }
+            addTool(
+                screen,
+                OFFLINE_VOICE_MODEL_KEY,
+                R.string.offline_voice_model_title,
+                "",
+            ) {
+                OfflineVoiceModelDialog.showFromSettings(requireContext(), viewLifecycleOwner)
+            }.also(::refreshOfflineVoiceModel)
         }
         for (index in 0 until screen.preferenceCount) {
             val preference = screen.getPreference(index)
@@ -123,7 +135,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "keyboard_long_press_delay", "button_vibration_press_milliseconds" -> R.drawable.ic_baseline_access_time_24
                 "candidate_index_badge_content" -> R.drawable.ic_baseline_text_format_24
                 "reset_keyboard_on_focus_change" -> R.drawable.ic_baseline_settings_backup_restore_24
-                "space_long_press_behavior" -> R.drawable.ic_baseline_space_bar_24
                 "space_swipe_move_cursor", "candidate_index_badge_position" -> R.drawable.ic_cursor_move
                 "show_lang_switch_key" -> R.drawable.ic_baseline_language_24
                 "haptic_on_keypress", "haptic_on_keyup", "sound_on_keypress", "custom_key_sound" -> R.drawable.ic_settings_feedback
@@ -131,16 +142,30 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "button_vibration_press_amplitude", "button_sound_volume", "tool_edit_buttons" -> R.drawable.ic_baseline_tune_24
                 "inline_suggestions", "horizontal_candidate_style", "expanded_candidate_style" -> R.drawable.ic_baseline_list_alt_24
                 "toolbar_num_row_on_password" -> R.drawable.ic_settings_password
+                "show_voice_input_button", "preferred_voice_input" -> R.drawable.ic_baseline_keyboard_voice_24
                 "highlight_first_candidate" -> R.drawable.ic_baseline_auto_awesome_24
                 "show_candidate_index_badge" -> R.drawable.ic_number_pad
-                "show_voice_input_button", "preferred_voice_input" -> R.drawable.ic_baseline_keyboard_voice_24
                 "tool_text_layout_manager" -> R.drawable.ic_settings_folder_manage
                 "tool_popup_editor" -> R.drawable.ic_baseline_emoji_symbols_24
                 "tool_web_editor_bridge" -> R.drawable.ic_baseline_code_24
                 "tool_js_voice_plugins" -> R.drawable.ic_baseline_extension_24
+                OFFLINE_VOICE_MODEL_KEY -> R.drawable.ic_settings_line_database
                 else -> continue
             }
             preference.setSettingsIcon(icon)
+        }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (group != GROUP_VOICE) return
+        val owner = viewLifecycleOwner
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                OfflineVoiceModel.changes
+                    .onSubscription { emit(Unit) }
+                    .collect { refreshOfflineVoiceModel() }
+            }
         }
     }
 
@@ -150,7 +175,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput
             findPreference<ListPreference>(preferred.key)?.let {
                 ManagedPreferenceUi.VoiceInputList.refreshEntries(it)
-                // Removing the selected plugin can also reset this setting on the manager page.
                 it.value = preferred.getValue()
             }
         }
@@ -163,6 +187,12 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
     }
 
     // ---- helpers ----
+
+    private fun refreshOfflineVoiceModel(preference: Preference? = findPreference(OFFLINE_VOICE_MODEL_KEY)) {
+        preference ?: return
+        preference.summary = OfflineVoiceModelDialog.summary(preference.context)
+        preference.isEnabled = OfflineVoiceModel.isUnlocked(preference.context)
+    }
 
     private fun addTool(
         screen: PreferenceScreen, key: String, titleRes: Int, summary: CharSequence,
@@ -304,6 +334,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
 
         /** 语音输入：从 [GROUP_TOOLBAR] 拆出，语音是一种输入方式而非工具栏属性。 */
         const val GROUP_VOICE = 6
+        internal const val OFFLINE_VOICE_MODEL_KEY = "offline_voice_model"
 
         val KEYS_BY_GROUP: Map<Int, Set<String>> = mapOf(
             GROUP_LAYOUT to setOf(
@@ -314,7 +345,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "popup_on_key_press", "keyboard_long_press_delay",
                 "swipe_symbol_behavior",
                 "reset_keyboard_on_focus_change",
-                "space_long_press_behavior",
                 "space_swipe_move_cursor", "show_lang_switch_key",
             ),
             GROUP_FEEDBACK to setOf(

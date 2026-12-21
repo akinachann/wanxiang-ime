@@ -12,7 +12,7 @@ internal object DirectRimeCandidateSequence {
 
     fun operation(id: Int): Operation? = Operation.entries.firstOrNull { it.id == id }
 
-    fun actions(nativeEditing: Boolean): List<CandidateAction> =
-        Operation.entries.filter { nativeEditing || it == Operation.ResetAuto }
+    fun actions(mask: Int): List<CandidateAction> =
+        Operation.entries.filter { mask and (1 shl it.id) != 0 }
             .map { CandidateAction(it.id, it.label, false, "", false, false) }
 }

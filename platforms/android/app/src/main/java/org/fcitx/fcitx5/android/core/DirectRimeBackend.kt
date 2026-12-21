@@ -29,6 +29,9 @@ import org.fcitx.fcitx5.android.data.RimeProfileImportTransaction
 import org.fcitx.fcitx5.android.data.RimeProfileUpdateInstaller
 import org.fcitx.fcitx5.android.data.RimeResourceImports
 import org.fcitx.fcitx5.android.data.RimeResourceCatalogCache
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.utils.LogTag
@@ -754,11 +757,17 @@ class DirectRimeBackend(context: Context) : InputEngine {
             }
         }.toTypedArray()
     }
-    override suspend fun getCandidateActions(idx: Int): Array<CandidateAction> {
+    override suspend fun getCandidateActions(
+        idx: Int, global: Boolean, expected: CandidateActionContext
+    ): Array<CandidateAction> {
         if (idx < 0) return emptyArray()
-        return DirectRimeCandidateSequence.actions(onOwner {
-            started && !maintenance && snapshot?.ready == true && Native.candidateEditAvailable()
-        }).toTypedArray()
+        val mask = onOwner {
+            val current = snapshot ?: return@onOwner 0
+            if (!started || maintenance || !current.ready ||
+                !interactionTargets.actionStillCurrent(current, expected, null)) return@onOwner 0
+            Native.candidateEditMask(current.generation, current.revision, idx, global)
+        }
+        return DirectRimeCandidateSequence.actions(mask).toTypedArray()
     }
     override suspend fun triggerCandidateAction(idx: Int, actionIdx: Int) { candidateAction(idx, actionIdx, false, null) }
     override suspend fun triggerGlobalCandidateAction(idx: Int, actionIdx: Int) { candidateAction(idx, actionIdx, true, null) }
@@ -985,6 +994,68 @@ class DirectRimeBackend(context: Context) : InputEngine {
         // When running, sync destroys native sessions and needs the maintenance gate.
         if (onOwner { started }) synchronize()
     }
+    override suspend fun userDataSyncDirectory(): String? = onOwner {
+        if (started && !directBootMode) Native.syncDir() else null
+    }
+    override suspend fun userDictionaryState() = onOwner {
+        if (started && !directBootMode) readUserDictionaryState() else null
+    }
+
+    private fun readUserDictionaryState(): RimeUserDictionaryState {
+        val workspace = config.user.canonicalFile
+        return RimeUserDictionaryState(workspace, File(Native.syncDir()).canonicalFile,
+            Native.syncId(), RimeUserDictionaryFiles.dictionaries(workspace))
+    }
+
+    private fun requireUserDictionaryState(expected: RimeUserDictionaryState): RimeUserDictionaryState {
+        check(started && !directBootMode) { "Rime engine is unavailable" }
+        val current = readUserDictionaryState()
+        check(current.workspace == expected.workspace && current.syncRoot == expected.syncRoot &&
+            current.syncId == expected.syncId) { "The Rime workspace or sync ID has changed" }
+        return current
+    }
+
+    override suspend fun userDictionaryOperation(
+        state: RimeUserDictionaryState,
+        operation: RimeUserDictionaryOperation,
+        dictionary: String,
+        snapshot: String
+    ): Int = maintenanceCoordinator.run(synchronizing = true) {
+        check(dictionary in requireUserDictionaryState(state).dictionaries) { "User dictionary is unavailable" }
+        if (operation != RimeUserDictionaryOperation.BACKUP)
+            check(File(snapshot).name == RimeUserDictionaryFiles.snapshotName(dictionary)) {
+                "Snapshot filename does not match the user dictionary"
+            }
+        Native.userDictionaryOperation(operation.nativeCode, dictionary, snapshot).also {
+            check(it >= 0) { "Rime could not complete the user dictionary operation" }
+        }
+    }
+
+    override suspend fun changeUserDictionarySyncId(state: RimeUserDictionaryState, replacement: String) =
+        maintenanceCoordinator.run(synchronizing = true) {
+            val current = requireUserDictionaryState(state)
+            RimeUserDictionaryFiles.renameLocalDevice(current.syncRoot, current.syncId, replacement) {
+                check(Native.changeSyncId(current.syncId, replacement)) { "Rime could not save the sync ID" }
+            }
+        }
+
+    override suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean): String =
+        if (whenIdle) {
+            // Check admission and enter the maintenance gate on the native owner, with
+            // no intervening input event that could start a fresh composition.
+            withContext(owner) { synchronizeUserDictionaries(whenIdle = true) }
+        } else {
+            synchronizeUserDictionaries(whenIdle = false)
+        }
+
+    private suspend fun synchronizeUserDictionaries(whenIdle: Boolean): String =
+        maintenanceCoordinator.run(synchronizing = true, checkAdmission = {
+            if (whenIdle && !snapshot?.preedit.isNullOrEmpty()) throw RimeUserDataSyncDeferred()
+        }) {
+            check(started && !directBootMode) { "Rime engine is unavailable" }
+            check(Native.sync()) { "用户词典同步失败" }
+            Native.syncDir()
+        }
     override suspend fun saveNonRimeState() {}
     override suspend fun getGlobalConfig() = getImConfig("rime")
     override suspend fun setGlobalConfig(config: RawConfig) = setImConfig("rime", config)

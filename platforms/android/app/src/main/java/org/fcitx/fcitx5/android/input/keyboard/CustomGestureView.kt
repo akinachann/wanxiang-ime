@@ -130,6 +130,14 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     var onRepeatMoveListener: ((View, Float, Float) -> Unit)? = null
     var onGestureListener: OnGestureListener? = null
 
+    // A space hold belongs to the pointer that began the press, even when a second
+    // finger lands on the same key. The owner supplied at DOWN also follows cancellation.
+    internal var onTrackedPressStart: (() -> Any?)? = null
+    internal var onTrackedPressEnd: ((Any, Boolean) -> Unit)? = null
+    internal var trackedPress: Any? = null
+        private set
+    private var trackedPointerId = -1
+
     var soundEffect: InputFeedbacks.SoundEffect = InputFeedbacks.SoundEffect.Standard
 
     private val touchSlop: Float = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
@@ -161,7 +169,13 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         super.setEnabled(enabled)
         if (!enabled) {
             isPressed = false
+            if (onTrackedPressEnd != null) cancelGestures()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (onTrackedPressEnd != null) cancelGestures()
+        super.onDetachedFromWindow()
     }
 
     private fun pointInView(x: Float, y: Float): Boolean {
@@ -211,6 +225,14 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         // reset double tap state on cancel; unconditional for the same reason as resetState
         maybeDoubleTap = false
         lastClickTime = 0
+        endTrackedPress(cancelled = true)
+    }
+
+    private fun endTrackedPress(cancelled: Boolean) {
+        val press = trackedPress
+        trackedPress = null
+        trackedPointerId = -1
+        if (press != null) onTrackedPressEnd?.invoke(press, cancelled)
     }
 
     private fun resetTapPointers() {
@@ -330,12 +352,26 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
+        var action = event.actionMasked
+        var pointer = 0
+        if (onTrackedPressEnd != null && action != MotionEvent.ACTION_DOWN) {
+            pointer = event.findPointerIndex(trackedPointerId)
+            if (pointer < 0 && action != MotionEvent.ACTION_CANCEL) return true
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                if (event.actionIndex != pointer) return true
+                action = if (event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                    MotionEvent.ACTION_CANCEL
+                } else {
+                    MotionEvent.ACTION_UP
+                }
+            }
+        }
+        val x = event.getX(pointer.coerceAtLeast(0))
+        val y = event.getY(pointer.coerceAtLeast(0))
         // 候选词尚未进入长按手势时，滑出实际触摸范围就取消本次选择。
         // 快速划出可能没有 MOVE，UP 也要检查；滑回范围内不重新激活。
         if (holdSwipeEnabled && !holdSwipeArmed &&
-            (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP) &&
+            (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) &&
             (x < 0f || y < 0f || x >= width || y >= height)
         ) {
             touchMovedOutside = true
@@ -343,9 +379,14 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             holdSwipeJob?.cancel()
             holdSwipeJob = null
         }
-        when (event.actionMasked) {
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
+                if (onTrackedPressEnd != null) {
+                    if (trackedPointerId >= 0) cancelPress()
+                    trackedPointerId = event.getPointerId(0)
+                    trackedPress = onTrackedPressStart?.invoke()
+                }
                 val longPressDelayMillis = longPressDelay.toLong()
                 // 无条件记录按下点：swipeEnabled 可能在本次按压期间被设置项改掉，
                 // 到那时再补记就还原不出真实起点。
@@ -420,10 +461,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                             dispatchGestureEvent(GestureType.Move, x, y, countX, countY)
                         }
                     }
-                    commitSwipeStepIfPending(event.x, event.y, event.eventTime)
+                    commitSwipeStepIfPending(x, y, event.eventTime)
                 }
                 if (!holdSwipeEnabled || holdSwipeWasArmed) {
-                    dispatchGestureEvent(GestureType.Up, event.x, event.y)
+                    dispatchGestureEvent(GestureType.Up, x, y)
                 }
                 // 已达到长按阈值的按住手势由菜单/方向手势接管，不触发候选 click。
                 // 未进入「已按住」的快速点击照常触发 click（候选词即选词）。
@@ -433,6 +474,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                         swipeRepeatTriggered ||
                         gestureConsumed)
                 resetState()
+                endTrackedPress(cancelled = false)
                 if (shouldPerformClick) {
                     if (doubleTapEnabled) {
                         val now = System.currentTimeMillis()
@@ -514,7 +556,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_CANCEL -> {
                 // 与 ACTION_UP 同样的配对规则：只有派发过 Down 才派发 Up。
                 if (!holdSwipeEnabled || holdSwipeArmed) {
-                    dispatchGestureEvent(GestureType.Up, event.x, event.y, cancelled = true)
+                    dispatchGestureEvent(GestureType.Up, x, y, cancelled = true)
                 }
                 cancelPress()
                 return true

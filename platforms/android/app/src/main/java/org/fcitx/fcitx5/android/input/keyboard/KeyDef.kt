@@ -47,7 +47,7 @@ open class KeyDef(
             tap?.takeIf { it.hasExecutableStep() },
             up?.takeIf { it.hasExecutableStep() },
             down?.takeIf { it.hasExecutableStep() },
-            long?.takeIf { it.hasExecutableStep() }
+            long?.takeIf { this !is SpaceKey && this !is MiniSpaceKey && it.hasExecutableStep() }
         )
         if (macros.tap == null && macros.anySwipe == null && macros.longPress == null) return
         layoutMacros = macros

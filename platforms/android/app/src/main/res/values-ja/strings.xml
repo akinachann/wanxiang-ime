@@ -34,7 +34,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">プラグインのパッケージ名接頭辞</string>
     <string name="allowed_plugin_prefixes_dialog_message">追加のパッケージ名接頭辞を入力してください（1 行に 1 つ）。組み込みの org.fcitx.fcitx5.android は常に許可されます。</string>
     <string name="allowed_plugin_prefixes_add_hint">追加の接頭辞を入力（例: com.example.fcitx.plugin）</string>
-    <string name="_not_available_">(利用不可)</string>
     <string name="button_haptic_feedback">キー押下時の触覚フィードバック</string>
     <string name="button_vibration_milliseconds">キー押下時の振動の長さ</string>
     <string name="button_press">押下</string>
@@ -226,13 +225,6 @@
     <string name="toolbar_num_row_on_password">パスワード入力時に数字をツールバーに横並びで表示する</string>
     <string name="allow_ime_in_password_fields">パスワード欄で入力メソッドを許可</string>
     <string name="allow_ime_in_password_fields_summary">パスワード欄でも Rime を使用します。パスワード欄への入力中は、単語学習、入力統計、音声入力が無効のままです。</string>
-    <string name="space_long_press_behavior">スペースキー長押し時の動作</string>
-    <string name="space_behavior_none">なし</string>
-    <string name="space_behavior_enumerate">有効な Rime スキーマを順に切り替える</string>
-    <string name="space_behavior_activate">現在の Rime スキーマと最初のスキーマを切り替える</string>
-    <string name="space_behavior_picker">Rime スキーマメニューを表示</string>
-    <string name="space_behavior_voice_input">音声入力に切り替える</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="show_lang_switch_key">スキーマ切り替えキーを表示する</string>
     <string name="horizontal_candidate_style">水平候補スタイル</string>
     <string name="horizontal_candidate_never_fill">幅を調節しない</string>
@@ -257,7 +249,6 @@
     <string name="edit_theme">テーマを編集</string>
     <string name="edit_color">色を編集</string>
     <string name="theme_color_editor_argb_label">ARGB</string>
-    <string name="show_voice_input_button">音声入力ボタンを表示する</string>
     <string name="fcitx_daemon">Fcitxデーモン</string>
     <string name="restarting_fcitx">Fcitxを再起動中</string>
     <string name="plugin_needs_reload">プラグインの変更を除去しました。ここをクリックして再読み込みします</string>
@@ -659,7 +650,6 @@
     <string name="fontset_saved_at">保存しました</string>
     <string name="no_fonts_found">fonts/ にフォントファイルが見つかりません</string>
     <string name="popup_preset_saved_at">保存しました</string>
-    <string name="preferred_voice_input">優先音声入力</string>
     <string name="private_mode">プライベートモード（タップしてステータス領域を開く）</string>
     <string name="return_to_toolbar">ツールバーに戻る</string>
     <string name="punctuation_pos_top_center">上部中央</string>
@@ -673,7 +663,6 @@
     <string name="split_keyboard_threshold">分割キーボードのしきい値</string>
     <string name="split_keyboard_use_landscape_layout">分割キーボード時に横向きレイアウトパラメータを使用</string>
     <string name="status_area">ステータス領域</string>
-    <string name="switch_to_voice_input">音声入力に切り替え</string>
     <string name="text_editing_button_radius">テキスト編集ボタンの角丸半径</string>
     <string name="text_keyboard_layout_file_delete">レイアウトファイルを削除</string>
     <string name="text_keyboard_layout_file_delete_confirm">レイアウトファイル設定「%1$s」とそのバックアップを削除してもよろしいですか？</string>
@@ -755,7 +744,6 @@
     <string name="voice_status_opening">起動中…</string>
     <string name="voice_status_loading">読込中…</string>
     <string name="voice_status_floating_ready">準備完了</string>
-    <string name="voice_input_finish">録音を終了</string>
     <string name="voice_status_recognizing">認識中</string>
     <string name="voice_status_listening">聞取中</string>
     <string name="voice_status_committed">完了</string>

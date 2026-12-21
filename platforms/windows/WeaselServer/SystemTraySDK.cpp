@@ -804,11 +804,13 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
     GetCursorPos(&pos);
 #endif
 
-    ::SetForegroundWindow(m_tnd.hWnd);
-    const UINT command = TrackContextMenu(hSubMenu, hTargetWnd, pos);
-
-    // BUGFIX: See "PRB: Menus for Notification Icons Don't Work Correctly"
-    ::PostMessage(m_tnd.hWnd, WM_NULL, 0, 0);
+    // TrackPopupMenuEx requires the menu owner to be the foreground window.
+    HWND menu_owner = ::GetAncestor(m_tnd.hWnd, GA_ROOT);
+    if (!menu_owner)
+      menu_owner = m_tnd.hWnd;
+    ::SetForegroundWindow(menu_owner);
+    const UINT command = TrackContextMenu(hSubMenu, menu_owner, pos);
+    ::PostMessage(menu_owner, WM_NULL, 0, 0);
 
     DestroyMenu(hMenu);
     if (command) ::PostMessage(hTargetWnd, WM_COMMAND, command, 0);

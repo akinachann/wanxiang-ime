@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxLifecycle
 import org.fcitx.fcitx5.android.data.BundledWanxiang
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeImportActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
 import timber.log.Timber
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
@@ -321,6 +322,15 @@ class MainFragment : PaddingPreferenceFragment() {
                     }
                     widgetLayoutResource = R.layout.preference_settings_navigation
                 })
+                addPreference(Preference(context).apply {
+                    key = "rime_user_dictionaries"
+                    isPersistent = false
+                    setup(getString(R.string.user_dictionaries), getString(R.string.user_dictionaries_summary),
+                        R.drawable.ic_settings_line_database) {
+                        startActivity(Intent(requireContext(), RimeUserDictionariesActivity::class.java))
+                    }
+                    widgetLayoutResource = R.layout.preference_settings_navigation
+                })
                 addDestinationPreference(
                     R.string.settings_rime_section_data,
                     R.drawable.ic_settings_folder_manage,
@@ -351,6 +361,12 @@ class MainFragment : PaddingPreferenceFragment() {
                     R.drawable.ic_settings_line_list,
                     SettingsRoute.SettingsGroup(SettingsGroupSpecs.ID_INPUT),
                     R.string.settings_group_input_summary
+                )
+                addDestinationPreference(
+                    R.string.keyboard_category_voice,
+                    R.drawable.ic_baseline_keyboard_voice_24,
+                    SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE),
+                    R.string.offline_voice_settings_summary
                 )
                 // 键盘直接复用既有的「虚拟键盘」页——那边已有独立的设置列表，
                 // 再套一层分组页只会多一次点击、多一个重复入口。

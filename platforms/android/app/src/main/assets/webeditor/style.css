@@ -1,0 +1,4159 @@
+/* Skin and picker controls share the keyboard's scale; editor controls remain outside. */
+#layout-preview .layout-key-icon { color: var(--preview-icon-color, currentColor); }
+#layout-preview .sym-pv-action,
+#layout-preview .sym-pv-search {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#layout-preview .sym-pv-action { border-radius: 0; }
+#layout-preview .sym-pv-action:focus-visible,
+#layout-preview .sym-pv-search:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+#pt-symbol-search { width: min(210px, 48vw); }
+
+/* A separate image layer preserves the normal fill for pressed-only skins. */
+#layout-preview .theme-key-surface-host { overflow: visible; }
+.theme-key-surface-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+#layout-preview .theme-key-surface-normal {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+#layout-preview .theme-key-surface-normal > .layout-key-blur-mask,
+#layout-preview .theme-key-surface-normal > .layout-key-blur-tint { visibility: hidden; }
+#layout-preview .theme-surface-painted { background-color: transparent !important; box-shadow: none !important; border-color: transparent !important; }
+#theme-extended-colors .theme-color-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(180px, 1.5fr); align-items: center; gap: 8px; padding: 10px; }
+#theme-extended-colors .theme-color-inputs { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+#theme-extended-colors .theme-color-inputs > label { white-space: nowrap; min-height: 32px; display: flex; align-items: center; gap: 4px; }
+#theme-extended-colors .theme-color-input { min-width: 0; width: 100%; }
+#theme-extended-colors .theme-color-input[readonly] { opacity: .6; }
+@media (max-width: 600px) {
+  #theme-extended-colors .theme-color-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 10px; }
+  #theme-extended-colors .theme-color-inputs { grid-template-columns: auto minmax(0, 1fr); }
+}
+.theme-skin-samples { display: grid; gap: 5px; padding: 8px 0; }
+.theme-skin-sample { min-height: 34px; padding: 7px 10px; font-size: 14px; text-align: center; border-radius: 6px; }
+
+/* 禁用 details 元素的折叠动画，确保高度瞬时变化 */
+details.card,
+.popup-main-card,
+.theme-main-card {
+  transition-property: none !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  transition-timing-function: unset !important;
+  will-change: unset !important;
+}
+/* ── 设计令牌 ─────────────────────────────────────────────────
+ * 暗色为 :root 基准（与 foxy-editor 同套 16 令牌）；浅色整套覆盖写在
+ * 下方「网页配色（整站明暗主题）」节的 html.site-light / html.site-auto 里。
+ * 表面层级：--bg < --bg-soft < --card < --card-inner。
+ *
+ * f5a 原先那套 9 色面板系令牌已整体退役，按语义一对一映射过来（卡片→card、
+ * 次表面→bg-soft、内层卡→card-inner、次要字→text-dim、强调色→accent、
+ * 宏绿→ok），全文机械替换完成、旧定义已删除。
+ * f5a 专属几何令牌（--topbar-height / --preview-panel-height / --preview-zoom）
+ * 与 --color-scheme 原样保留。 */
+:root {
+  --bg: #121316;
+  --bg-soft: #1a1c20;
+  --card: #202329;
+  --card-inner: #262a31;
+  --border: #34383f;
+  --text: #e6e8ec;
+  --text-dim: #9aa0a8;
+  --accent: #4c8dff;
+  --accent-soft: #2c3a55;
+  --danger: #e2564f;
+  --ok: #48c26a;
+  --warn: #e2a33f;
+  --err: #ee6b64;
+  --sel: #ffb020;
+  --radius: 10px;
+  --mono: ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace;
+  --color-scheme: dark;
+  /* f5a 专属几何 */
+  --topbar-height: 72px;
+  --preview-panel-height: clamp(140px, 22vh, 220px);
+  --preview-zoom: 1;
+  /* 中央内容列几何：顶栏、main、预览面板三方共用（见 --content-pad-x 下方注释） */
+  --content-max: 1360px;
+  --content-pad-x: 20px;
+  /* 少量骨架令牌，只用于本次重构新增的通用规则 */
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --fs-sm: 12px;
+  --fs-base: 14px;
+  --shadow-dialog: 0 18px 60px rgba(0, 0, 0, 0.55);
+  --dur-fast: 0.12s;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* hidden 属性兜底：UA 样式里的 [hidden]{display:none} 会被作者样式覆盖，
+ * 例如 .form-row{display:flex} 会让带 hidden 的行照常显示。 */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  scrollbar-color: #3a3e45 #16171a;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  /* f5a 现有 clamp() 响应式字号保留（与 foxy 的固定 14px 不同） */
+  font: clamp(12px, 1.8vh, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+/* 等宽片段与链接 */
+code {
+  font-family: var(--mono);
+  background: #2b2f36;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.92em;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* 键盘可达性：焦点可见 */
+a:focus-visible,
+button:focus-visible,
+.mini-button:focus-visible,
+.tab:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.topbar {
+  /* 顶栏随页面滚动（借鉴 foxy-see-me）：滚动离开后由悬浮撤销/回到顶部按钮接管 */
+  position: static;
+  z-index: 10;
+  padding: 10px var(--content-pad-x) 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: clamp(20px, 4.6vw, 28px);
+  line-height: 1.15;
+}
+
+.topbar h2 {
+  margin: 4px 0 0;
+  font-size: clamp(12px, 2.4vw, 15px);
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-dim);
+}
+
+.topbar p {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.topbar h2 a,
+.topbar h2 a:visited,
+.topbar h2 a:hover,
+.topbar h2 a:active {
+  color: inherit;
+}
+
+/* ── 标签页（观感对齐 foxy；clamp() 响应式保留）─────────────────
+ * 标签条 sticky 吸顶（f5a 现状，保留）；未选中用 --bg-soft 次表面，
+ * 选中用 --card + 深字 + 字重，两者对比明确。 */
+.tabs {
+  display: flex;
+  gap: clamp(4px, 1vh, 8px);
+  padding: clamp(8px, 1.2vh, 12px) var(--content-pad-x);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  background: var(--bg);
+}
+
+.tab {
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1.5vh, 14px);
+  cursor: pointer;
+  border-radius: 6px;
+  font-size: var(--fs-base);
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* 面板容器：f5a 用 .panel.active 切换（不是 foxy 的 .tabpanel.active），
+ * 两套都写，等 HTML 侧改完自然生效。 */
+.tabpanel { display: none; }
+.tabpanel.active { display: block; }
+
+/* ── 中央内容列 ───────────────────────────────────────────────
+ * max-width 居中 + --content-pad-x 内边距：顶栏、标签条、main 三方对齐。 */
+main {
+  padding: 0 var(--content-pad-x) 24px;
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+
+/* main 现在自带 --content-pad-x 的左右内边距，而内部容器（.layout-workbench
+ * / .card）各自还带着 20px 横向外边距 —— 原来 main 没有横向内边距，那 20px
+ * 就是唯一的横向留白；两边一叠就成了双倍缩进。
+ * 注意这里的内部结构是 main > section.panel > div.layout-workbench > .card，
+ * 所以选择器不能只写直接子级。统一归零后，整列宽度由 --content-pad-x 一个量
+ * 决定；纵向 margin 不受影响。窄屏那条 `margin: 6px 10px 0` 的 media 规则
+ * 权重低于本条，横向同样被归零。 */
+main .layout-workbench,
+main .card {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+/* ── 双栏工作区（foxy .workbench 同款；f5a 现状用 .layout-workbench，
+ * 两套并存，等 HTML 侧换 class 后自然生效）──────────────────────── */
+.workbench { display: flex; gap: 14px; align-items: flex-start; }
+.col-main { flex: 1 1 auto; min-width: 0; }
+.col-side { flex: 0 0 380px; }
+/* 竖排时 align-items 的语义会从「行轴的顶对齐」翻转成「列轴的水平对齐」：
+ * 沿用 flex-start 会让子项按 max-content 收缩，宽网格把 .col-main 撑爆
+ * → 文档整体横向溢出。竖排下必须 stretch，让超宽内容只在自己的 wrap 内横滚。 */
+@media (max-width: 980px) {
+  .workbench { flex-direction: column; align-items: stretch; }
+  .col-main, .col-side { flex: 1 1 auto; width: 100%; max-width: 100%; }
+}
+
+.panel {
+  display: none;
+  gap: clamp(8px, 1.5vh, 14px);
+}
+
+.panel.active {
+  display: grid;
+}
+
+.grid {
+  display: grid;
+  gap: clamp(8px, 1.5vh, 14px);
+  grid-template-columns: 1.4fr 1fr;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: clamp(8px, 1.5vh, 14px);
+  margin: 12px 20px 0;
+}
+
+.card h2 {
+  margin: 0 0 10px;
+  font-size: clamp(14px, 2vh, 17px);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(4px, 1vh, 8px);
+  margin-bottom: clamp(6px, 1.2vh, 10px);
+}
+
+button, .file-button {
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: clamp(5px, 0.8vh, 8px) clamp(6px, 1.2vh, 12px);
+  cursor: pointer;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+/* ── 卡片与折叠卡（foxy details.card 观感）──────────────────────
+ * ⚠️ f5a 的 `details.card` 同时是**折叠容器**：index.html 里 14 个
+ * `<details class="card">` 靠 summary 作首个子元素展开/收起，内容区必须留
+ * 内边距。foxy 那套 `details.card > *:not(summary){margin-left/right:14px}`
+ * 是按「卡片零内边距 + 子元素各自缩排」写的，套到 f5a 会把 flex/grid 子容器
+ * 推歪（f5a 卡片里是 .layout-workbench / .form-grid-2 这类块级容器，不是
+ * 一行行裸段落）。所以这里改成：summary 保留 foxy 的标题栏 + 分隔线观感，
+ * 内容区沿用 f5a 自己的卡片内边距（.card 的 padding）。
+ * 另外 f5a 的 `<div class="card">`（非 details）也用同一套边框/底色。 */
+details.card > summary,
+.card > summary {
+  cursor: pointer;
+  padding: 9px 14px;
+  font-weight: 600;
+  background: #23262c;
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  list-style-position: inside;
+}
+
+details.card > summary::-webkit-details-marker,
+.card > summary::-webkit-details-marker {
+  color: var(--text-dim);
+}
+
+details.card[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+/* 子卡（foxy .inner-card）：嵌在卡片里的次级折叠块 */
+.inner-card {
+  background: var(--card-inner);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 10px 0 !important;
+  padding: 0;
+}
+
+.inner-card > summary {
+  cursor: pointer;
+  padding: 7px 12px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #cdd2da;
+  user-select: none;
+}
+
+.inner-card .inner-card-body {
+  padding: 10px 12px;
+}
+
+/* ── 按钮族（foxy 体系）────────────────────────────────────────
+ * 基准 button / .mini-button 已在上面给了 f5a 的 clamp() padding（保留，
+ * 不动），这里补齐语义变体的**配色**，其余几何沿用基准。 */
+button.danger,
+.mini-button.danger {
+  background: transparent;
+  border-color: #6b3835;
+  color: var(--danger);
+}
+
+button.danger:hover,
+.mini-button.danger:hover {
+  background: #3a2321;
+}
+
+/* 无框图标按钮：行内 ↑ ↓ ✕ 这类 */
+.icon-button {
+  padding: 2px 8px;
+  font-size: 13px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+}
+
+.icon-button:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* 删除类图标按钮（`layout-delete-layout` 的 🗑）：foxy 只在 hover 时上色，
+ * f5a 沿用会造成「平时看不出这是危险操作、鼠标移上去才变红」——危险语义
+ * 不该依赖指针位置才可读。这里给静态态也上 --danger 色，hover 加浅红底。 */
+.icon-button.danger {
+  color: var(--danger);
+}
+
+.icon-button.danger:hover {
+  color: var(--danger);
+  border-color: #6b3835;
+  background: #3a2321;
+}
+
+/* 纯图标按钮（无文字） */
+.icon-only {
+  padding: 5px 8px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+}
+
+.icon-only svg {
+  display: block;
+}
+
+/* 需要用户动手的按钮：黄底实心，明显区别于普通按钮 */
+.mini-button.attention {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #1a1c20;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.mini-button.attention:hover {
+  background: #f0b455;
+  border-color: #f0b455;
+}
+
+.mini-button.attention:focus-visible {
+  outline: 2px solid var(--warn);
+  outline-offset: 2px;
+}
+
+/* ── 紧凑表单控件（foxy mini- 族）───────────────────────────────
+ * index.html 目前还没换这批 class；样式先写好，与现有 `input/select` 规则并存，
+ * 等 HTML 侧改完自然生效（旧的通用 input 规则不删，保证现状可用）。 */
+.mini-input,
+.mini-select {
+  background: #17191d;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.mini-input.wide,
+.mini-select.wide {
+  width: min(320px, 100%);
+}
+
+.mini-input:focus,
+.mini-select:focus,
+textarea:focus {
+  outline: 1px solid var(--accent);
+}
+
+/* 滑杆：与 mini-label 同行的窄控件 */
+.mini-range {
+  width: 110px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* 紧凑数字输入框（预览几何旋钮：高度 / 圆角 / 横距 / 纵距） */
+.num-input {
+  width: 56px;
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  padding: 3px 4px 3px 6px;
+  text-align: right;
+}
+
+/* 数字框右侧的单位（dp / %）：与输入框贴紧，不占额外换行点 */
+.pt-unit {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-left: -2px;
+}
+
+.mini-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-label.check {
+  cursor: pointer;
+}
+
+label.check {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ── 表单行 / 两列表单 ──────────────────────────────────────────
+ * .form-row / .form-inline / .form-grid-2 在 f5a 里已有定义（业务面板
+ * 大量依赖），原样保留在业务区，这里**不重复定义** —— 只补 foxy 体系里
+ * f5a 缺的通用件。 */
+
+/* jscolor 颜色输入框：色块即输入框背景，点击弹出（foxy 同款） */
+.color-input {
+  width: 150px;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+/* 需要补选文件夹时的醒目提示行：黄框 + 黄底 */
+.folder-hint {
+  display: flex;
+  background: rgba(226, 163, 63, 0.12);
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-hint-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--warn);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* 圆角状态标签（预览开关、布局 pills 等） */
+.pill {
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #23262c;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* 浅色下 .pill.active 的蓝底必须赢回浅色 `.pill` 覆盖：
+ * `html.site-light .pill` 权重 (0,2,1) 高过 `.pill.active` 的 (0,2,0)
+ * （多一个 html tag），不单独写这条，选中态会变成白字浮浅灰底。 */
+html.site-light .pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+}
+
+/* 定位/新建后的高亮：**一直亮到用户下一次点击或按键**（与 foxy 同款语义，
+ * 由 JS 挂一次性 pointerdown/keydown 监听摘掉本类）。
+ * 蓝（accent）= 非问题；红（err）= 出错位置；黄（sel）= 布局里已选中的按键。 */
+.flash-hold {
+  animation: flash-hold 1.4s ease-in-out infinite;
+  border-color: var(--accent);
+}
+
+.flash-hold.flash-hold-err {
+  animation-name: flash-hold-err;
+  border-color: var(--err);
+}
+
+.flash-hold.flash-hold-sel {
+  animation-name: flash-hold-sel;
+  border-color: var(--sel);
+}
+
+@keyframes flash-hold {
+  0%, 100% { box-shadow: 0 0 0 3px var(--accent); }
+  50% { box-shadow: 0 0 0 7px var(--accent); }
+}
+
+@keyframes flash-hold-err {
+  0%, 100% { box-shadow: 0 0 0 3px var(--err); }
+  50% { box-shadow: 0 0 0 7px var(--err); }
+}
+
+@keyframes flash-hold-sel {
+  0%, 100% { box-shadow: 0 0 0 3px var(--sel); }
+  50% { box-shadow: 0 0 0 7px var(--sel); }
+}
+
+/* ── 键盘预览面板（f5a 专属，无 foxy 对应）──────────────────────
+ * ⚠️ 本轮只升观感（表面色 / 边框 / 圆角 / 按钮），**几何与定位一律不动**：
+ * `position: relative; z-index: 9` 要压住 `#layout-preview-meta` 的绝对定位；
+ * `padding: 10px 20px 8px` 与 `.preview-shell` 的网格列宽会被 JS 量出来画键盘
+ * （app.js 里 getBoundingClientRect），改动会直接影响预览尺寸。
+ * 所以：只动颜色 / 圆角这类不影响测量值的属性，宽高与内间距数值原样。 */
+.keyboard-preview-panel {
+  position: relative;
+  z-index: 9;
+  background: var(--card-inner);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 20px 8px;
+}
+
+.keyboard-preview-panel > summary {
+  padding-right: 80px;
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+
+/* 预览图例（按键角标说明）：沿用 f5a 的 .preview-hint-legend（foxy 叫
+ * .preview-legend，class 名不同，不搬）。色点走令牌，浅色下加深。 */
+.preview-hint-legend .legend-dot.key-badge-lp { background: #4f8cff; }
+.preview-hint-legend .legend-dot.key-badge-macro { background: var(--ok); }
+.preview-hint-legend .legend-dot.key-badge-swipe { background: #b478ff; }
+.preview-hint-legend .legend-dot.key-badge-swipe-legacy {
+  background: transparent;
+  border: 1.5px solid #b478ff;
+}
+
+/* 浅色页面上图例三色太淡（浅蓝/浅紫都是为深底调的），加深到与键上徽标浅色值同档 */
+html.site-light .preview-hint-legend .legend-dot.key-badge-lp { background: #1f6fb8; }
+html.site-light .preview-hint-legend .legend-dot.key-badge-swipe { background: #7a3fd0; }
+html.site-light .preview-hint-legend .legend-dot.key-badge-swipe-legacy { border-color: #7a3fd0; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .preview-hint-legend .legend-dot.key-badge-lp { background: #1f6fb8; }
+  html.site-auto .preview-hint-legend .legend-dot.key-badge-swipe { background: #7a3fd0; }
+  html.site-auto .preview-hint-legend .legend-dot.key-badge-swipe-legacy { border-color: #7a3fd0; }
+}
+
+/* Overlay meta on summary line (moved out of preview-shell by JS) */
+#layout-preview-meta {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 400;
+  color: var(--text-dim);
+  margin: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.layout-workbench {
+  margin: 0 20px;
+  display: grid;
+  gap: 12px;
+}
+
+.layout-main-column {
+  min-width: 0;
+}
+
+.layout-main-column .card {
+  margin: 12px 0 0;
+}
+
+.editor-surface {
+  padding: 12px 0 0;
+  min-width: 0;
+}
+
+.spinner-strip {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.spinner-strip select {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  background: var(--card-inner);
+  color: var(--text);
+  color-scheme: var(--color-scheme);
+}
+
+.spinner-strip select:disabled {
+  color: var(--text-dim);
+  background: var(--bg-soft);
+}
+
+.spinner-strip select option {
+  background: var(--card-inner);
+  color: var(--text);
+}
+
+.spinner-strip select option:checked {
+  background: var(--accent);
+  color: #fff;
+}
+
+.spinner-strip select:first-child {
+  flex: 1.2;
+}
+
+.spinner-strip select:nth-child(2) {
+  flex: 1;
+}
+
+.icon-button {
+  width: 40px;
+  min-width: 40px;
+  height: 36px;
+  padding: 0;
+  border-radius: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+button:hover, .file-button:hover {
+  border-color: var(--accent);
+}
+
+/* 主操作按钮（foxy `button.primary` 同款）。迁移时补齐的一点：foxy 在暗色基准
+ * 里就写了 `.primary`，f5a 侧原先只在 `html.site-light/site-auto` 两处浅色覆盖
+ * 里定义 —— 结果是这个类在**暗色下根本不起作用**（加了等于没加）。暗色基准 +
+ * 浅色赢回两条都要有，缺一不可。 */
+button.primary,
+.mini-button.primary,
+.file-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.primary:hover,
+.mini-button.primary:hover,
+.file-button.primary:hover {
+  background: #6ba2ff;
+  border-color: #6ba2ff;
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+/* 主/危险按钮的禁用态：只靠上面的 opacity，primary 禁用后仍是一块明显的蓝，
+ * 与可点态几乎无法区分（撤销/重做、各对话框保存按钮都有此态）。这里在半透明
+ * 之外再退掉强调底色，让"禁用"在颜色上也读得出来。 */
+button.primary:disabled,
+.mini-button.primary:disabled,
+.file-button.primary:disabled,
+button.danger:disabled,
+.mini-button.danger:disabled,
+.file-button.danger:disabled {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-dim);
+  opacity: .5;
+}
+
+.file-button input {
+  display: none;
+}
+
+input, select, textarea {
+  width: 100%;
+  background: var(--card-inner);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  color-scheme: var(--color-scheme);
+}
+
+select option {
+  background: var(--card-inner);
+  color: var(--text);
+}
+
+input[type="checkbox"] {
+  /* 易用性:默认 13px 复选框命中区太小。撑到 24px 高并保留垂直居中,
+     视觉方块大小不变(accent-color 只着色不改尺寸),但可点面积翻倍。
+     实测(无头 Edge,1440x1000):改动前 8 个复选框高度 13px,改动后 >=24px。 */
+  width: auto;
+  min-height: 24px;
+  margin-right: 6px;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+
+.form-row {
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.form-row > label {
+  display: inline-block;
+  margin-bottom: 0;
+  min-width: 80px;
+  color: var(--text-dim);
+}
+
+.theme-color-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.theme-workbench {
+  align-items: start;
+}
+
+.popup-workbench {
+  align-items: start;
+}
+
+.theme-main-card {
+  min-width: 0;
+}
+
+.popup-main-card {
+  min-width: 0;
+}
+
+.popup-entry-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.popup-entry-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--card-inner);
+  width: 100%;
+  min-width: 0;
+}
+
+.popup-entry-key {
+  flex: 0 0 auto;
+  min-height: 34px;
+  min-width: 42px;
+  border: 1.5px solid #5e7aff;
+  border-radius: 8px;
+  background: #232e4a;
+  color: #e6eaff;
+  box-shadow: 0 1px 4px 0 rgba(94,122,255,0.10), inset 0 -1px 0 rgba(0, 0, 0, .18);
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 1;
+  padding: 6px 12px;
+}
+
+.popup-entry-values {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  overflow: visible;
+  white-space: normal;
+  min-width: 0;
+}
+
+.popup-chip {
+  flex: 0 0 auto;
+  min-height: 34px;
+  min-width: 42px;
+  border: 1px solid #3a415a;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: #242a38;
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .18);
+  transition: transform .12s ease, opacity .12s ease, border-color .12s ease, background-color .12s ease;
+}
+
+.popup-chip-add {
+  background: #263047;
+  border-color: var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.popup-entry-add {
+  flex: 0 0 auto;
+}
+
+.popup-chip.dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+  transform: scale(0.98);
+}
+
+.popup-chip.drop-before {
+  border-left-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.popup-chip.drop-after {
+  border-right-color: var(--accent);
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
+.popup-entry-delete {
+  flex: 0 0 auto;
+  border: 1px solid #d25858;
+  background: #5b2424;
+  color: #ffdede;
+  font-size: 16px;
+  padding: 7px 12px;
+}
+
+.theme-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+
+.theme-background-editor {
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.theme-background-preview-wrap {
+  min-width: 0;
+}
+
+.theme-background-preview {
+  position: relative;
+  min-height: 150px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: var(--card-inner);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.theme-background-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+}
+
+.theme-background-preview-image {
+  position: absolute;
+  inset: -18%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.theme-background-preview.empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.theme-background-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.theme-background-controls .form-row {
+  min-width: 0;
+}
+
+.theme-background-controls input[type="range"],
+.theme-background-controls input[type="text"],
+.theme-background-controls select {
+  width: 100%;
+}
+
+.theme-background-controls input[type="text"] {
+  min-width: 0;
+}
+
+.theme-crop-stage-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.theme-crop-stage {
+  position: relative;
+  min-height: 260px;
+  max-height: 70vh;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-inner);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+}
+
+.theme-crop-stage > img {
+  display: block;
+  max-width: 100%;
+  max-height: 68vh;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.theme-crop-selection {
+  position: absolute;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
+  cursor: move;
+}
+
+.crop-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+}
+
+.crop-handle.handle-nw { left: -8px; top: -8px; cursor: nwse-resize; }
+.crop-handle.handle-ne { right: -8px; top: -8px; cursor: nesw-resize; }
+.crop-handle.handle-sw { left: -8px; bottom: -8px; cursor: nesw-resize; }
+.crop-handle.handle-se { right: -8px; bottom: -8px; cursor: nwse-resize; }
+
+.theme-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--card-inner);
+  text-align: left;
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.theme-card-title {
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+
+.theme-card-meta {
+  color: var(--text-dim);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.theme-card-preview {
+  position: relative;
+  display: block;
+  border-radius: 6px;
+  min-height: 92px;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.theme-card-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.06);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.theme-card-preview-bg {
+  position: absolute;
+  inset: -18%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.theme-card-preview-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 2;
+}
+
+.theme-card-preview-name {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 35px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+}
+
+.theme-card-preview-key {
+  position: absolute;
+  overflow: hidden;
+  background: var(--theme-card-key-bg, transparent);
+  z-index: 2;
+}
+
+.theme-card-preview-key-mask {
+  position: absolute;
+  inset: calc(-1 * var(--theme-card-bg-bleed, 24px));
+  background-image: var(--theme-card-bg-url, none);
+  background-size: var(--theme-card-bg-width, 100%) var(--theme-card-bg-height, 100%);
+  background-position:
+    calc(-1 * var(--theme-card-bg-x, 0px) + var(--theme-card-bg-bleed, 24px))
+    calc(-1 * var(--theme-card-bg-y, 0px) + var(--theme-card-bg-bleed, 24px));
+  background-repeat: no-repeat;
+  filter: blur(var(--theme-card-bg-blur, 0px)) brightness(var(--theme-card-bg-brightness, 100%));
+  opacity: var(--theme-card-bg-mask-opacity, 0);
+}
+
+.theme-card-preview-key-tint {
+  position: absolute;
+  inset: 0;
+  background: var(--theme-card-key-bg, transparent);
+  opacity: var(--theme-card-key-tint-opacity, 1);
+}
+
+.theme-card-preview-space {
+  position: absolute;
+  left: 22%;
+  width: 56%;
+  height: 12px;
+  bottom: 8px;
+  border-radius: 999px;
+}
+
+.theme-card-preview-return {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+}
+
+/* ── 动态行 hover 规范 ───────────────────────────────────────────
+ * 主题色行 / 宏步骤行 / 弹出字符行 / 显示映射行 / 图标槽行都是 JS 动态生成的
+ * 密集列表，原先只有 .icon-slot-row 有 hover —— 用户在几十行里找不到"我正指着
+ * 哪一行"。这里统一给一层：hover 抬到 --bg-soft 表面（比 --card-inner 高一级，
+ * 与 foxy 的表面层级语义一致），并加 --dur-fast 过渡。
+ * ⚠️ 只抬背景不抬边框：边框跟着变会让密集行在 hover 时"抖"。 */
+.theme-color-row,
+.macro-step-row,
+.popup-entry-row,
+.display-map-row,
+.icon-slot-row {
+  transition: background var(--dur-fast) ease;
+}
+
+.theme-color-row:hover,
+.macro-step-row:hover,
+.popup-entry-row:hover,
+.display-map-row:hover,
+.icon-slot-row:hover {
+  background: var(--bg-soft);
+}
+
+.theme-color-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--card-inner);
+}
+
+.theme-color-row > label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text-dim);
+}
+.surface-active-mark {
+  color: var(--accent);
+  font-size: 0.85em;
+  vertical-align: middle;
+}
+
+.theme-color-inputs {
+  display: block;
+}
+
+.theme-ripple-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.theme-ripple-auto input {
+  accent-color: var(--accent);
+}
+
+.theme-color-input {
+  width: 100%;
+}
+
+.theme-color-picker {
+  width: 56px;
+  min-width: 56px;
+  height: 36px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.theme-color-swatches {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.theme-color-swatch {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  padding: 0;
+}
+
+.theme-preview-extra,
+.theme-preview-extra-side {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.theme-preview-mobile-card {
+  display: none;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--card-inner);
+}
+
+.theme-preview-mobile-card > summary {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.theme-preview-extra-mobile {
+  display: grid;
+  margin-top: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-preview-extra-mobile .theme-preview-extra-item {
+  font-size: 13px;
+  min-height: 26px;
+}
+
+.theme-preview-extra-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 18px;
+  min-height: clamp(28px, 3.8vh, 34px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-preview-extra-item .label {
+  display: inline;
+  color: inherit;
+  margin-bottom: 0;
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.theme-preview-extra-item .value {
+  display: inline;
+  color: inherit;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-preview-extra-item.is-foreground-tone .label,
+.theme-preview-extra-item.is-foreground-tone .value {
+  font-weight: 800;
+}
+
+@media (max-width: 1100px) {
+  .preview-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-preview-extra-side {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  }
+}
+
+.json-editor {
+  min-height: 260px;
+  resize: vertical;
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.json-editor-fallback {
+  display: none;
+}
+
+.cm-editor {
+  min-height: 260px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card-inner);
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.cm-editor.cm-focused {
+  outline: 1px solid var(--accent);
+}
+
+.cm-editor .cm-scroller {
+  min-height: 260px;
+  overflow: auto;
+}
+
+.cm-editor .cm-content {
+  padding: 8px 0;
+}
+
+.cm-editor .cm-gutters {
+  border-right-color: var(--border);
+}
+
+.json-editor.small {
+  min-height: 150px;
+}
+
+.json-editor.compact {
+  min-height: 72px;
+}
+
+.json-card {
+  min-width: 0;
+}
+
+.json-card-body {
+  display: block;
+}
+
+.status {
+  color: var(--text-dim);
+  min-height: 18px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.status.ok {
+  color: var(--ok);
+}
+
+.status.err {
+  color: var(--err);
+}
+
+.schema-binding-status {
+  margin-top: 0;
+  align-self: center;
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.layout-chip {
+  min-width: clamp(36px, 5vh, 44px);
+  min-height: clamp(28px, 4vh, 36px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chip-key-bg, #242a38);
+  color: var(--chip-key-fg, var(--text));
+  padding: clamp(2px, 0.5vh, 5px) clamp(6px, 1.2vh, 12px);
+  cursor: grab;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 650;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .18);
+  transition: transform .12s ease, opacity .12s ease;
+}
+
+.layout-chip:active {
+  cursor: grabbing;
+}
+
+.layout-chip.dragging {
+  opacity: .55;
+}
+
+.layout-chip.alt-key {
+  background: var(--chip-alt-bg, #303645);
+  color: var(--chip-alt-fg, var(--text-dim));
+}
+
+.layout-chip.accent-key {
+  background: var(--chip-accent-bg, var(--accent));
+  border-color: var(--accent);
+  color: var(--chip-accent-fg, white);
+}
+
+.layout-chip.macro-key {
+  background: var(--ok);
+  border-color: var(--ok);
+  border-width: 2px;
+  color: white;
+}
+
+.layout-chip.compose-key {
+  color: var(--ok);
+}
+
+.layout-chip.space-key {
+  min-width: clamp(80px, 12vh, 120px);
+  background: var(--chip-space-bg, #2a3140);
+  color: var(--chip-key-fg, var(--text));
+}
+
+.chip-main {
+  line-height: 1;
+  font-size: clamp(11px, 1.5vh, 13px);
+}
+
+.chip-alt {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.layout-row-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  transition: transform .12s ease, opacity .12s ease, background-color .12s ease;
+}
+
+.layout-row-editor.dragging {
+  opacity: .6;
+  background: rgba(96, 165, 250, .08);
+}
+
+.row-drag-handle {
+  color: var(--text-dim);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  opacity: .55;
+  width: 32px;
+  text-align: center;
+
+}
+
+.key-list {
+  flex: 1;
+  min-height: 42px;
+  cursor: grab;
+}
+
+.layout-preview {
+  border-radius: 4px;
+  padding: 10px;
+  padding-top: calc(10px + var(--preview-top-bar-height, 0px));
+  padding-bottom: calc(10px + var(--preview-bottom-padding, 0px));
+  background-color: var(--card-inner);
+  max-width: 598px;
+  margin: 0 auto;
+  --preview-row-gap: 8px;
+  --preview-key-hgap: 3px;
+  --preview-key-vgap: 7px;
+  --preview-key-radius: 6px;
+  --preview-keyboard-max-width: 576px;
+}
+
+.layout-preview.layout-preview-split {
+  max-width: 1248px;
+  --preview-keyboard-max-width: 1228px;
+}
+
+.preview-shell {
+  display: grid;
+  grid-template-columns: minmax(160px, auto) minmax(0, 1fr) minmax(160px, auto);
+  gap: 10px;
+  align-items: start;
+  padding-top: 4px;
+  /* 两侧主题色块列贴住窗口左右边缘（用户要求），键盘列内部限宽居中 */
+}
+
+.preview-center {
+  min-width: 0;
+}
+
+/* text_editor 使用 App 的光标触控板、标题栏与固定 50dp 底栏（FoxyTextEditingUi.keyHeight），
+   不走普通键盘行高/分体渲染。 */
+.text-editor-preview-frame { width: min(100%, var(--preview-keyboard-max-width)); margin: 0 auto; display: flex; flex-direction: column; }
+.text-editor-pad-area { flex: 1 1 0; min-height: 0; display: flex; }
+.text-editor-pad { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.text-editor-pad-prompts { position: absolute; inset: 0; width: 100%; height: 100%; font-weight: 400; text-anchor: middle; }
+.text-editor-bottom { flex: 0 0 auto; width: 100%; }
+/* 标题栏：TitleUi 返回钮 40dp + 16sp 粗体标题 + 右侧 undo/redo/clipboard，底色 barColor */
+.text-editor-titlebar { flex: 0 0 auto; width: 100%; display: flex; align-items: center; gap: 0; }
+.text-editor-titlebar .te-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; padding-left: 8px; box-sizing: border-box; }
+.text-editor-titlebar .te-actions { flex: 0 0 auto; display: flex; align-items: center; }
+#layout-preview .text-editor-titlebar .te-btn,
+#layout-preview .text-editor-titlebar .te-btn:hover,
+#layout-preview .text-editor-titlebar .te-btn:focus-visible { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; border: 0; background: transparent; box-shadow: none; padding: 0; color: inherit; }
+#layout-preview .text-editor-titlebar .te-btn:active { background: var(--preview-key-press, transparent); }
+.text-editor-titlebar .te-btn-icon { display: block; object-fit: contain; background-position: center; background-size: contain; background-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+.sym-pv-hotkey .te-btn-icon { display: block; object-fit: contain; background-position: center; background-size: contain; background-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+.text-editor-titlebar .te-btn-glyph { line-height: 1; }
+.text-editor-key-row { display: flex; width: 100%; }
+.text-editor-key-slot { flex: 0 0 auto; min-width: 0; }
+.text-editor-key.layout-key { height: 100%; margin: 0; font-weight: 400; }
+.text-editor-key-label { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.text-editor-key svg { width: var(--text-editor-icon-size); height: var(--text-editor-icon-size); display: block; }
+
+.layout-row {
+  display: flex;
+  justify-content: center;
+}
+
+.layout-row .keys {
+  display: flex;
+  gap: 0;
+  min-height: var(--row-height, 42px);
+  align-items: center;
+  width: min(100%, var(--preview-keyboard-max-width, 576px));
+  justify-content: center;
+  padding: 0 var(--preview-side-padding, 0px);
+}
+
+.layout-key-slot {
+  flex: 0 0 var(--key-width, 0%);
+  min-width: 0;
+  padding: 0 var(--preview-key-hgap, 3px);
+  display: flex;
+}
+
+.layout-key {
+  height: var(--key-height, calc(var(--row-height, 42px) - var(--preview-key-vgap, 0px) * 2));
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--text);
+  border-radius: var(--preview-key-radius, 6px);
+  border: 1px solid var(--border);
+  background: var(--preview-key-bg, #242a38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  font-size: clamp(14px, 42cqw, 23px);
+  cursor: default;
+  container-type: inline-size;
+  margin: 0;
+}
+
+.layout-key.placeholder-key-ghost {
+  visibility: hidden;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  pointer-events: none;
+}
+
+.layout-key.no-border {
+  border-width: 0 !important;
+}
+
+/* Preview click-to-edit affordance: preview keys open the key editor. */
+#layout-preview .layout-key[data-preview-row],
+#layout-preview .layout-key[data-preview-aux-key] {
+  cursor: pointer;
+}
+
+#layout-preview .layout-key[data-preview-row]:hover,
+#layout-preview .layout-key[data-preview-aux-key]:hover {
+  filter: brightness(1.08);
+}
+
+#layout-preview .layout-key[data-preview-row]:focus-visible,
+#layout-preview .layout-key[data-preview-aux-key]:focus-visible {
+  outline: 2px solid var(--accent, #4f8cff);
+  outline-offset: 1px;
+}
+
+.layout-key.border-shadow {
+  border-width: 0 !important;
+  /* 底部实心偏移投影，模拟 app 键位底部阴影层；按键纵向 margin 保证投影有落点 */
+  box-shadow: 0 calc(1px * var(--preview-scale, 1)) 0 var(--preview-key-shadow, rgba(0, 0, 0, 0.18));
+}
+
+.layout-key.border-outline {
+  box-shadow: none;
+}
+
+.layout-key-blur-mask {
+  position: absolute;
+  inset: calc(-1 * var(--preview-bg-bleed, 32px));
+  border-radius: inherit;
+  background-image: var(--preview-bg-url, none);
+  background-size: var(--preview-bg-width, 100%) var(--preview-bg-height, 100%);
+  background-position:
+    calc(-1 * var(--preview-bg-x, 0px) + var(--preview-bg-bleed, 32px))
+    calc(-1 * var(--preview-bg-y, 0px) + var(--preview-bg-bleed, 32px));
+  background-repeat: no-repeat;
+  filter: blur(var(--preview-bg-blur, 0px)) brightness(var(--preview-bg-brightness, 100%));
+  opacity: var(--preview-bg-mask-opacity, 0);
+  pointer-events: none;
+}
+
+.layout-key-blur-tint {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--preview-key-bg, transparent);
+  opacity: var(--preview-bg-key-tint-opacity, 1);
+  pointer-events: none;
+}
+
+.layout-key.gboard-pill {
+  border-radius: 999px !important;
+}
+
+.layout-key.punct-bottom {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+
+.layout-key.punct-top-center {
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 1px;
+}
+
+.layout-key-main {
+  font-size: calc(var(--preview-main-size, 23) * 1px * var(--preview-scale, 1));
+  line-height: normal;
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+  text-align: center;
+  text-overflow: clip;
+  white-space: nowrap;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+
+.layout-key.preview-alt-moves-main .layout-key-main {
+  top: calc((100% - var(--preview-main-bottom-inset, 0px)) / 2);
+}
+
+.layout-key-main > .layout-key-icon { margin-left: auto; margin-right: auto; }
+
+.layout-key-face, .layout-key-face > canvas.layout-key-icon { display: block; margin: 0 auto; }
+.layout-key-face > canvas.layout-key-icon { max-width: none; max-height: none; }
+.layout-key-face > [hidden] { display: none !important; }
+
+.layout-key.language-key .layout-key-main {
+  line-height: 1.2;
+  overflow: visible;
+}
+
+.row-add-key,
+.row-delete {
+  min-width: 36px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 4px;
+}
+
+.add-row-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0 8px;
+}
+
+.add-row-button {
+  min-width: 160px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+  font-weight: 700;
+}
+
+.layout-key.alt-key {
+  background: var(--preview-key-bg, #303645);
+  color: var(--text-dim);
+  font-size: clamp(12px, 34cqw, 16px);
+  font-weight: 700;
+}
+
+.layout-key.accent-key {
+  background: var(--preview-key-bg, var(--accent));
+  border-color: var(--accent);
+  color: white;
+  font-size: clamp(13px, 38cqw, 20px);
+}
+
+.layout-key.macro-key {
+  background: var(--preview-key-bg, var(--ok));
+  border-color: var(--ok);
+  border-width: 2px;
+  color: white;
+  font-size: clamp(13px, 38cqw, 20px);
+}
+
+.layout-key.compose-key {
+  color: var(--accent);
+}
+
+.layout-key.space-key {
+  background: var(--preview-key-bg, #2a3140);
+  font-size: clamp(12px, 20cqw, 18px);
+  color: var(--text-dim);
+}
+
+.layout-key-alt {
+  position: absolute;
+  top: calc(4px * var(--preview-scale, 1));
+  right: calc(6px * var(--preview-scale, 1));
+  max-width: calc(100% - 12px * var(--preview-scale, 1));
+  overflow: hidden;
+  text-align: right;
+  text-overflow: clip;
+  white-space: nowrap;
+  font-size: calc(10.666667px * var(--preview-scale, 1));
+  color: var(--text-dim);
+  line-height: 1;
+  z-index: 1;
+}
+
+.layout-key-alt.bottom {
+  position: static;
+  max-width: 100%;
+  text-align: center;
+  margin-top: calc(1px * var(--preview-scale, 1));
+}
+
+.layout-key-alt.top-center {
+  position: absolute;
+  top: calc(4px * var(--preview-scale, 1));
+  left: calc(6px * var(--preview-scale, 1));
+  right: calc(6px * var(--preview-scale, 1));
+  max-width: calc(100% - 12px * var(--preview-scale, 1));
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  font-size: calc(10.666667px * var(--preview-scale, 1));
+  color: var(--text-dim);
+  line-height: 1;
+}
+
+/* ===== 辅助选择栏预览（写入 __meta__.aux_bar） ===== */
+.aux-bar-preview {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aux-bar-preview .aux-bar-keys {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-height: 0;
+}
+
+.aux-bar-preview .keys .layout-key-slot {
+  flex: 1 1 0;
+}
+
+.aux-bar-preview .layout-key {
+  font-size: clamp(10px, 30cqw, 15px);
+}
+
+.aux-bar-top {
+  margin-bottom: 0;
+}
+
+.aux-bar-bottom {
+  margin-top: 0;
+}
+
+.aux-bar-placeholder {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  border: 1px dashed var(--border, rgba(255, 255, 255, .25));
+  border-radius: var(--preview-key-radius, 6px);
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 4px 8px;
+  text-align: center;
+}
+
+.aux-bar-above-preedit {
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border, rgba(255, 255, 255, .18));
+}
+
+.aux-bar-hwrap {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+}
+
+.aux-bar-hwrap .aux-bar-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aux-bar-vwrap {
+  flex: 0 0 var(--aux-bar-size, 15%);
+  min-width: 0;
+}
+
+.aux-bar-vwrap .aux-bar-preview {
+  height: 100%;
+  align-items: stretch;
+}
+
+.aux-bar-vwrap .aux-bar-preview .aux-bar-keys {
+  display: flex;
+  flex-direction: column;
+  /* Key labels are absolutely positioned, so centered slots have no intrinsic width. */
+  align-items: stretch;
+  height: 100%;
+}
+
+.aux-bar-vwrap .aux-bar-preview .keys .layout-key-slot {
+  flex: var(--aux-key-flex, 1) 1 0;
+  min-height: 0;
+}
+
+.aux-bar-vwrap .aux-bar-preview .layout-key-slot .layout-key {
+  height: calc(100% - var(--preview-key-vgap, 0px) * 2);
+}
+
+/* ===== 辅助选择栏设置对话框 ===== */
+.aux-bar-key-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 6px;
+}
+
+.aux-bar-chip {
+  cursor: pointer;
+}
+
+.aux-bar-chip-add {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-dim);
+}
+
+#layout-aux-bar-size {
+  flex: 1 1 auto;
+}
+
+#layout-aux-bar-size-label.dimmed {
+  opacity: .5;
+}
+
+#layout-aux-bar-keys-section label {
+  color: var(--text-dim);
+}
+
+.qr-wrap {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.qr-wrap[hidden] {
+  display: none !important;
+}
+
+.qr-wrap canvas {
+  width: min(100%, 360px);
+  height: auto;
+  background: #fff;
+}
+
+.qr-nav {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.qr-wrap-modal {
+  justify-items: center;
+}
+
+.qr-wrap-modal canvas {
+  width: min(100%, 520px);
+}
+
+.cm-editor.cm-readonly {
+  opacity: 0.9;
+}
+
+/* ── 对话框（foxy 三件套：titlebar / body / toolbar）────────────
+ * f5a 现状：17 个 `<dialog class="editor-dialog">`，内容直接塞在
+ * `.editor-form{padding:12px}` 里，没有 body/toolbar 分层 —— 下面的
+ * `.dialog-body` / `.dialog-toolbar` 先写好（新结构用），
+ * **现存 17 个 dialog 的专属样式与几何一律保留**，只把色值换成令牌。
+ * ⚠️ 宽度 `min(860px, ...)` 比 foxy 宽（foxy 560/720），是 f5a 的既有值，不动。 */
+.editor-dialog {
+  width: min(860px, calc(100vw - 32px));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  padding: 0;
+  box-shadow: var(--shadow-dialog);
+}
+
+.editor-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.editor-form {
+  padding: 12px;
+}
+
+.dialog-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  margin: -12px -12px 12px;
+  padding: 10px 12px;
+  /* 观感对齐 foxy：标题栏用次表面色，与卡片底色区分开 */
+  background: #23262c;
+  border-radius: 8px 8px 0 0;
+}
+
+.dialog-titlebar h3 {
+  margin: 0;
+  flex: 1;
+  font-size: 18px;
+}
+
+/* 新结构三件套里剩下的两件（f5a 现存 dialog 还没有这两层，先写好） */
+.dialog-body {
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.dialog-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  /* 负边距抵消 .editor-form 的 padding:12px，让底栏像标题栏一样贴到对话框边缘，
+   * 上边框与下圆角才能真正落在对话框底线上（否则会悬在留白中间）。 */
+  margin: 12px -12px -12px !important;
+  justify-content: flex-end;
+  background: #1d2025;
+  border-radius: 0 0 8px 8px;
+}
+
+.dialog-toolbar.wrap {
+  flex-wrap: wrap;
+}
+
+/* 对话框里的表单行：取消 80px 标签最小宽，让窄对话框里的标签不被压断 */
+.dialog-body .form-row {
+  grid-template-columns: auto 1fr;
+}
+
+.details-toolbar {
+  margin-top: 12px;
+}
+
+.stack-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 6px;
+  align-items: stretch;
+  justify-items: stretch;
+  /* 响应式：小屏幕时回退为一列 */
+}
+@media (max-width: 520px) {
+  .stack-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sub-edit-summary {
+  margin-bottom: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  align-items: center;
+  /* 响应式：小屏幕时回退为一列 */
+}
+@media (max-width: 520px) {
+  .sub-edit-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sub-dialog {
+  width: min(780px, calc(100vw - 32px));
+}
+
+.json-dialog {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.json-dialog .form-row,
+.json-dialog .cm-editor,
+.json-dialog .json-editor {
+  width: 100%;
+  max-width: 100%;
+}
+
+.display-map-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 8px;
+  /* 原本是裸 grid 行、连底色都没有：hover 会从透明直接跳成 --bg-soft，
+   * 观感是"凭空浮出一块"。补一层基础表面，让行本身在对话框里可辨认。 */
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-inner);
+}
+
+.color-edit-row {
+  display: grid;
+  grid-template-columns: 140px minmax(110px, 0.9fr) minmax(160px, 1fr) 120px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.color-edit-row > label {
+  color: var(--text-dim);
+}
+
+.color-edit-row .color-mode,
+.color-edit-row .color-theme-select,
+.color-edit-row .color-monet-select,
+.color-edit-row .color-custom-input {
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .color-edit-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .color-edit-row > label {
+    margin-bottom: 2px;
+  }
+}
+
+.layout-gradient-anchor-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.layout-gradient-anchor-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.1fr) repeat(4, minmax(120px, 1fr)) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.layout-gradient-anchor-row .layout-gradient-anchor-color,
+.layout-gradient-anchor-row .layout-gradient-anchor-key {
+  width: 100%;
+}
+
+.layout-gradient-anchor-remove {
+  min-width: 40px;
+  padding: 8px 12px;
+}
+
+@media (max-width: 640px) {
+  .layout-gradient-anchor-row {
+    grid-template-columns: 1fr;
+  }
+
+  .layout-gradient-anchor-remove {
+    width: 100%;
+  }
+}
+
+.checker-preview {
+  width: 120px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: conic-gradient(#b8b8b8 25%, #fff 0 50%, #b8b8b8 0 75%, #fff 0) 0 0/12px 12px;
+  overflow: hidden;
+}
+
+.checker-preview-color {
+  width: 100%;
+  height: 100%;
+}
+
+.color-palette {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 6px;
+}
+
+.color-palette-chip {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.macro-step-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--card-inner);
+  cursor: default;
+  touch-action: manipulation;
+}
+
+.macro-step-row.dragging {
+  opacity: 0.7;
+  border-color: var(--accent);
+}
+
+.macro-step-type {
+  width: auto;
+  max-width: 118px;
+}
+
+.macro-step-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.macro-step-body > textarea {
+  flex: 1;
+  min-width: 180px;
+}
+
+.macro-key-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.macro-key-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.macro-chip,
+.macro-chip-select {
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-inner);
+  color: var(--text);
+}
+
+.macro-chip {
+  padding: 6px 10px;
+}
+
+.macro-chip-select {
+  width: auto;
+  max-width: 180px;
+}
+
+.macro-chip-add {
+  background: #263047;
+}
+
+.macro-step-delete {
+  background: #2e2330;
+}
+
+.macro-chip-text {
+  min-width: 220px;
+  min-height: 40px;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+#theme-app-sync-card .form-grid-2 {
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 10px;
+}
+
+#theme-app-sync-card .theme-app-sync-layout {
+  display: grid;
+  gap: 8px;
+}
+
+#theme-app-sync-card .theme-app-sync-toggles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+#theme-app-sync-card .theme-app-sync-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+#theme-app-sync-card .form-row {
+  margin-bottom: 4px;
+}
+
+#theme-app-sync-card .form-row > label {
+  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.25;
+}
+
+#theme-app-sync-card input[type="number"] {
+  width: 78px;
+  padding: 4px 6px;
+}
+
+#theme-app-sync-card select {
+  min-width: 110px;
+  padding: 4px 6px;
+}
+
+#theme-app-sync-card .form-row.form-inline {
+  gap: 6px;
+}
+
+#theme-app-sync-card .form-row.form-inline > label {
+  margin-bottom: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+#theme-app-sync-card .form-row.form-inline > select {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 120px;
+}
+
+@media (max-width: 860px) {
+  #theme-app-sync-card .theme-app-sync-toggles,
+  #theme-app-sync-card .theme-app-sync-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  #theme-app-sync-card .theme-app-sync-toggles,
+  #theme-app-sync-card .theme-app-sync-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.form-inline .num {
+  width: 90px;
+}
+
+/* when a form-row is used with form-inline, keep label inline and remove bottom margin */
+.form-row.form-inline > label {
+  display: inline-block;
+  margin-bottom: 0;
+}
+
+/* make inputs behave inside inline form-row: take remaining space */
+.form-row.form-inline > input,
+.form-row.form-inline > select,
+.form-row.form-inline > textarea {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.footnote {
+  padding: 8px 20px 20px;
+  color: var(--text-dim);
+}
+
+.visit-stats {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 12px;
+}
+
+.visit-stats > span {
+  display: inline-block;
+  margin: 0 4px;
+}
+
+.visit-sep {
+  opacity: 0.6;
+}
+
+@media (min-width: 1081px) {
+  .layout-workbench {
+    grid-template-columns: minmax(420px, 1fr) minmax(420px, .95fr);
+    align-items: stretch;
+  }
+
+  .layout-workbench.theme-workbench {
+    /* 保持左右两栏在高度上可伸展以匹配并列的 json 卡 */
+    align-items: stretch;
+  }
+
+  /* 对 popup 工作区，确保左右两栏卡片高度同步（stretch）
+     以便 popup-json-card 与 popup-main-card 保持相同高度 */
+  .layout-workbench.popup-workbench {
+    align-items: stretch;
+  }
+
+  .layout-workbench .card {
+    margin: 12px 0 0;
+  }
+
+  .json-card {
+    min-height: 0;
+  }
+
+  .json-card[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .json-card[open] .json-card-body {
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+
+  .json-card .cm-editor,
+  .json-card .json-editor {
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .json-card .cm-scroller {
+    min-height: 0;
+  }
+
+  .json-card .json-editor {
+    resize: none;
+    overflow: auto;
+  }
+
+  /* 让 theme 主卡在展开时采用栅格布局，使其内容区能够拉伸并与 theme-json-card 对齐 */
+  .theme-main-card[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .theme-main-card[open] .theme-list,
+  .theme-main-card[open] .theme-color-rows {
+    min-height: 0;
+    overflow: auto;
+  }
+
+  /* 让 popup 主卡在展开时也采用与 json-card 相似的栅格布局，
+     使 .popup-entry-list 能随着父容器拉伸以填满高度 */
+  .popup-main-card[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .popup-main-card[open] .popup-entry-list {
+    min-height: 0;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 1080px) {
+
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .layout-workbench,
+  .layout-workbench.theme-workbench,
+  .layout-workbench.popup-workbench {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .theme-background-editor,
+  .theme-background-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .keyboard-preview-panel {
+    padding: 8px 12px 6px;
+  }
+
+  .preview-shell {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .preview-center {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .theme-preview-extra-side {
+    display: none;
+  }
+
+  .layout-preview.layout-preview-split {
+    max-width: 100%;
+  }
+
+  .popup-entry-row {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .popup-entry-key,
+  .popup-entry-add,
+  .popup-entry-delete {
+    flex: 0 0 auto;
+  }
+
+  .popup-entry-values {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    flex-wrap: wrap;
+    overflow: visible;
+    white-space: normal;
+    gap: 6px;
+  }
+
+  .theme-preview-mobile-card {
+    display: block;
+  }
+}
+
+/* Compact vertical spacing for shorter viewports so footer can show */
+@media (max-height: 980px) {
+
+  .card {
+    padding: 8px;
+    margin: 6px 10px 0;
+  }
+
+  .layout-workbench {
+    margin: 0 10px;
+    gap: 6px;
+  }
+
+  .keyboard-preview-panel {
+    padding: 6px 10px;
+  }
+
+  .footer-compact {
+    padding: 6px 12px 12px;
+  }
+}
+
+/* ── Icon Theme Editor ── */
+.icon-theme-workbench {
+  align-items: start;
+}
+
+.icon-theme-main-card {
+  min-width: 0;
+}
+
+.icon-theme-slots {
+  display: grid;
+  gap: 0;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.icon-slot-section-header {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--accent);
+  padding: 12px 0 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.icon-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(42, 49, 66, 0.4);
+  min-height: 42px;
+}
+
+.icon-slot-row:hover {
+  background: rgba(79, 140, 255, 0.04);
+}
+
+.icon-slot-builtin-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  font-size: 18px;
+}
+
+.icon-slot-id {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-family: var(--mono, monospace);
+  word-break: break-all;
+}
+
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.icon-slot-inline-preview {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  margin-top: 6px;
+}
+
+.icon-slot-inline-preview svg,
+.icon-slot-inline-preview img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.icon-slot-hint-empty {
+  font-size: 10px;
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.2;
+  padding: 0 4px;
+}
+
+.layout-key-icon-mask {
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask-image: var(--icon-src);
+  mask-image: var(--icon-src);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.layout-key-icon-text {
+  font-size: 0.9em;
+  line-height: 1;
+}
+
+.icon-slot-filter-row {
+  margin-top: 8px;
+}
+
+.icon-slot-name {
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--text);
+  min-width: 0;
+}
+
+.icon-slot-custom-preview {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: var(--text);
+  overflow: hidden;
+}
+
+.icon-slot-custom-preview img,
+.icon-slot-custom-preview svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.icon-slot-edit-btn {
+  flex: 0 0 auto;
+  font-size: 12px;
+  padding: 3px 10px;
+  min-width: 48px;
+}
+
+.icon-slot-compare {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.icon-slot-preview-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-slot-preview-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.icon-slot-preview-box {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-inner);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  overflow: hidden;
+}
+
+.icon-slot-preview-box img,
+.icon-slot-preview-box svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.icon-slot-emoji-row {
+  margin-bottom: 10px;
+}
+
+.icon-slot-emoji-row > label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* Grid-based icon theme card for icon theme list */
+.icon-theme-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--card-inner);
+  text-align: left;
+  cursor: pointer;
+}
+
+.icon-theme-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.icon-theme-card-preview {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  border-radius: 6px;
+  min-height: 64px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.icon-theme-card-preview-cell {
+  width: 100%;
+  height: 30px;
+  border: 1px solid rgba(42, 49, 66, 0.5);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.icon-theme-card-preview-cell img,
+.icon-theme-card-preview-cell svg {
+  max-width: 80%;
+  max-height: 80%;
+}
+
+.icon-theme-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-theme-card-count {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+/* ── 站点亮/暗主题（机制与 foxy-see-me 同源）────────────────────
+ * html 根元素由 app.js 挂 site-auto / site-light / site-dark 三态类
+ * （外加 site-mode-light / site-mode-dark 表示"解析后的实际模式"）：
+ *   · site-light —— 强制浅色；
+ *   · site-dark  —— 强制暗色（= :root 基准，不写覆盖）；
+ *   · site-auto  —— 跟随下面这条媒体查询（系统浅色时自动变浅）。
+ * 亮色调色板覆盖同一组变量；少数硬编码深色的组件在下方「散点覆盖」区逐个适配。
+ *
+ * 写法：每类覆盖都**双写** —— 一条 `html.site-light X`、一条
+ * `@media (prefers-color-scheme: light) { html.site-auto X }`。
+ * ⚠️ 凡是带 html tag 的浅色覆盖（权重 0,1,2）都会压过同名的 `.cls.subcls`
+ * （0,2,0），所以主按钮/选中 pill 这类"必须赢回"的状态要在下面单独再写一条。 */
+html.site-light {
+  --bg: #f2f3f5;
+  --bg-soft: #e8eaed;
+  --card: #ffffff;
+  --card-inner: #f0f1f4;
+  --border: #d4d7dd;
+  --text: #1c1e22;
+  --text-dim: #5f656e;
+  --accent-soft: #d7e6ff;
+  --color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  html.site-auto {
+    --bg: #f2f3f5;
+    --bg-soft: #e8eaed;
+    --card: #ffffff;
+    --card-inner: #f0f1f4;
+    --border: #d4d7dd;
+    --text: #1c1e22;
+    --text-dim: #5f656e;
+    --accent-soft: #d7e6ff;
+    --color-scheme: light;
+  }
+}
+
+/* 表单控件与滚动条跟随站点明暗（--color-scheme 由上面两套覆盖写入） */
+html.site-light body, html.site-auto body { color-scheme: light; }
+
+/* ── 浅色散点覆盖：按钮 / 输入框 / 卡片 / 对话框 / tab / 预览面板 ──
+ * f5a 散落在各处的硬编码深色在这里逐个补浅色值（沿用 foxy 的"发现一处补一处"模式）。 */
+
+/* 顶栏：暗色是纯 --bg，浅色下给一点渐变把顶栏从内容里分出来 */
+html.site-light .topbar { background: linear-gradient(180deg, #ffffff, #eef0f3); }
+@media (prefers-color-scheme: light) {
+  html.site-auto .topbar { background: linear-gradient(180deg, #ffffff, #eef0f3); }
+}
+
+/* 按钮族：白底 + 浅灰 hover。
+ * ⚠️ 主按钮蓝底必须赢回上面的白底覆盖 —— `html.site-light button` 权重 (0,1,2)
+ * 高过 `button.primary` 的 (0,1,1)（多一个 html tag），不单独写就是白字浮白底、
+ * 对比度 1.0 完全隐形。 */
+html.site-light button:not(.layout-chip),
+html.site-light .mini-button,
+html.site-light .file-button { background: #ffffff; }
+html.site-light button:not(.layout-chip):hover,
+html.site-light .mini-button:hover,
+html.site-light .file-button:hover { background: #eef0f3; border-color: #b9bdc4; }
+html.site-light button.primary,
+html.site-light .mini-button.primary,
+html.site-light .file-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+html.site-light button.primary:hover,
+html.site-light .mini-button.primary:hover,
+html.site-light .file-button.primary:hover { background: #6ba2ff; border-color: #6ba2ff; color: #fff; }
+/* 危险按钮：暗色是「透明底 + 红字 + 深红 hover 底」，浅色下透明底会直接透出
+ * --card 白底，红字仍在（可读），但 hover 的深红底在白底上过于突兀，换成浅红。
+ * ⚠️ 同样被上面的 `html.site-light button` 白底覆盖压过，必须单独赢回。 */
+html.site-light button.danger,
+html.site-light .mini-button.danger,
+html.site-light .file-button.danger { background: transparent; border-color: #e3a1a1; color: #8f2020; }
+html.site-light button.danger:hover,
+html.site-light .mini-button.danger:hover,
+html.site-light .file-button.danger:hover { background: #fbeaea; border-color: #e3a1a1; color: #8f2020; }
+html.site-light .icon-button.danger { color: #8f2020; }
+html.site-light .icon-button.danger:hover { background: #fbeaea; border-color: #e3a1a1; color: #8f2020; }
+@media (prefers-color-scheme: light) {
+  html.site-auto button:not(.layout-chip),
+  html.site-auto .mini-button,
+  html.site-auto .file-button { background: #ffffff; }
+  html.site-auto button:not(.layout-chip):hover,
+  html.site-auto .mini-button:hover,
+  html.site-auto .file-button:hover { background: #eef0f3; border-color: #b9bdc4; }
+  html.site-auto button.primary,
+  html.site-auto .mini-button.primary,
+  html.site-auto .file-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  html.site-auto button.primary:hover,
+  html.site-auto .mini-button.primary:hover,
+  html.site-auto .file-button.primary:hover { background: #6ba2ff; border-color: #6ba2ff; color: #fff; }
+  html.site-auto button.danger,
+  html.site-auto .mini-button.danger,
+  html.site-auto .file-button.danger { background: transparent; border-color: #e3a1a1; color: #8f2020; }
+  html.site-auto button.danger:hover,
+  html.site-auto .mini-button.danger:hover,
+  html.site-auto .file-button.danger:hover { background: #fbeaea; border-color: #e3a1a1; color: #8f2020; }
+  html.site-auto .icon-button.danger { color: #8f2020; }
+  html.site-auto .icon-button.danger:hover { background: #fbeaea; border-color: #e3a1a1; color: #8f2020; }
+}
+
+/* 输入框 / 下拉 / 数字框：白底深字 */
+html.site-light input,
+html.site-light select,
+html.site-light textarea { background: #ffffff; color: #1c1e22; }
+html.site-light .mini-input,
+html.site-light .mini-select,
+html.site-light .num-input { background: #ffffff; color: #1c1e22; }
+@media (prefers-color-scheme: light) {
+  html.site-auto input,
+  html.site-auto select,
+  html.site-auto textarea { background: #ffffff; color: #1c1e22; }
+  html.site-auto .mini-input,
+  html.site-auto .mini-select,
+  html.site-auto .num-input { background: #ffffff; color: #1c1e22; }
+}
+
+/* 折叠卡片标题栏 / 内层卡标题：浅色下换成浅灰底、深字 */
+html.site-light details.card > summary,
+html.site-light .card > summary { background: #eef0f3; }
+html.site-light .inner-card > summary { background: #eef0f3; color: #1c1e22; }
+@media (prefers-color-scheme: light) {
+  html.site-auto details.card > summary,
+  html.site-auto .card > summary { background: #eef0f3; }
+  html.site-auto .inner-card > summary { background: #eef0f3; color: #1c1e22; }
+}
+
+/* 标签页：未选中项给浅灰底，选中蓝底白字，把对比拉开
+ * （否则未选中会被上面的白底 button 规则盖成全白，与选中只差字色字重） */
+html.site-light .tab:not(.active) { background: #eef0f3; }
+/* ⚠️ 选中项必须把蓝底赢回来:`.tab.active` 的 (0,2,0) 低于 `html.site-light button`
+ * 的 (0,2,2),不写就是白底 + #fff 字 → 文字完全隐形(与上方「按钮族 primary」同病)。
+ * 提升到 (0,3,1) 稳压,并显式覆盖 :hover(否则 hover 变浅灰底,白字仍隐形)。 */
+html.site-light .tab.active,
+html.site-light .tab.active:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .tab:not(.active) { background: #eef0f3; }
+  html.site-auto .tab.active,
+  html.site-auto .tab.active:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+}
+
+/* 同类白底白字补全:`.chip[aria-pressed="true"]`(0,2,0)与 `.add-row-button`(0,1,0)都配白字,
+ * 会被上方 (0,2,2) 的浅色 `html.site-light button` 白底规则压成白底白字,文字完全隐形。
+ * 各自把底色赢回来;:hover 一并写,否则悬停时会掉回浅灰底、白字再次隐形。 */
+html.site-light .chip[aria-pressed="true"],
+html.site-light .chip[aria-pressed="true"]:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+html.site-light button.add-row-button,
+html.site-light button.add-row-button:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .chip[aria-pressed="true"],
+  html.site-auto .chip[aria-pressed="true"]:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  html.site-auto button.add-row-button,
+  html.site-auto button.add-row-button:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+}
+
+/* 对话框三件套 */
+html.site-light .dialog-titlebar { background: #eef0f3; }
+html.site-light .dialog-toolbar { background: #f0f1f4; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .dialog-titlebar { background: #eef0f3; }
+  html.site-auto .dialog-toolbar { background: #f0f1f4; }
+}
+
+/* 预览面板：暗色是 --card-inner，浅色下提亮，与卡片区分开 */
+html.site-light .keyboard-preview-panel { background: #f0f1f4; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .keyboard-preview-panel { background: #f0f1f4; }
+}
+
+/* JSON 编辑区（CodeMirror 容器）*/
+html.site-light .cm-editor { background: #ffffff; color: #1c1e22; }
+html.site-light .json-editor { background: #ffffff; color: #1c1e22; }
+@media (prefers-color-scheme: light) {
+  html.site-auto .cm-editor { background: #ffffff; color: #1c1e22; }
+  html.site-auto .json-editor { background: #ffffff; color: #1c1e22; }
+}
+
+/* 图标主题槽位行：暗色下写死 rgba(42,49,66,.4)（旧 --border 色），浅色下换浅灰 */
+html.site-light .icon-slot-row { border-bottom-color: #d4d7dd; }
+html.site-light .icon-slot-row:hover { background: rgba(76, 141, 255, 0.06); }
+html.site-light .icon-theme-card-preview-cell { border-color: rgba(0, 0, 0, 0.12); background: rgba(0, 0, 0, 0.02); }
+@media (prefers-color-scheme: light) {
+  html.site-auto .icon-slot-row { border-bottom-color: #d4d7dd; }
+  html.site-auto .icon-slot-row:hover { background: rgba(76, 141, 255, 0.06); }
+  html.site-auto .icon-theme-card-preview-cell { border-color: rgba(0, 0, 0, 0.12); background: rgba(0, 0, 0, 0.02); }
+}
+
+/* 弹出字符卡片等硬编码深色的补丁 */
+html.site-light .popup-entry-key {
+  border-color: #9db4ff;
+  background: #e4ebff;
+  color: #1d2434;
+  box-shadow: 0 1px 4px 0 rgba(47, 107, 255, 0.10), inset 0 -1px 0 rgba(0, 0, 0, .06);
+}
+
+html.site-light .popup-chip {
+  border-color: #c9d1e2;
+  background: #f2f4fa;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .06);
+}
+
+html.site-light .popup-chip-add {
+  background: #e4ebff;
+}
+
+html.site-light .popup-entry-delete {
+  border-color: #e3a1a1;
+  background: #fbeaea;
+  color: #8f2020;
+}
+
+@media (prefers-color-scheme: light) {
+  html.site-auto .popup-entry-key { border-color: #9db4ff; background: #e4ebff; color: #1d2434; box-shadow: 0 1px 4px 0 rgba(47, 107, 255, 0.10), inset 0 -1px 0 rgba(0, 0, 0, .06); }
+  html.site-auto .popup-chip { border-color: #c9d1e2; background: #f2f4fa; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .06); }
+  html.site-auto .popup-chip-add { background: #e4ebff; }
+  html.site-auto .popup-entry-delete { border-color: #e3a1a1; background: #fbeaea; color: #8f2020; }
+}
+
+/* 宏编辑区（暗色是一套深蓝分层的 chip / 步骤行，浅色下必须整体翻成浅底，
+ * 否则深底配 --text 深字 = 对比度不足，步骤行与 chip 全糊成一团）。
+ * 删除按钮沿用 foxy 的浅红底做法，与「危险操作」语义在两套主题下保持一致。 */
+html.site-light .macro-step-row {
+  border-color: #c9d1e2;
+  background: #f4f6fb;
+}
+
+html.site-light .macro-chip,
+html.site-light .macro-chip-select {
+  border-color: #c9d1e2;
+  background: #eef1f8;
+}
+
+html.site-light .macro-chip-add {
+  border-color: #9db4ff;
+  background: #e4ebff;
+  color: #1d2434;
+}
+
+html.site-light .macro-step-delete {
+  border-color: #e3a1a1;
+  background: #fbeaea;
+  color: #8f2020;
+}
+
+@media (prefers-color-scheme: light) {
+  html.site-auto .macro-step-row { border-color: #c9d1e2; background: #f4f6fb; }
+  html.site-auto .macro-chip,
+  html.site-auto .macro-chip-select { border-color: #c9d1e2; background: #eef1f8; }
+  html.site-auto .macro-chip-add { border-color: #9db4ff; background: #e4ebff; color: #1d2434; }
+  html.site-auto .macro-step-delete { border-color: #e3a1a1; background: #fbeaea; color: #8f2020; }
+}
+
+/* pill 未选中态：暗色是深灰底 + 浅灰字；浅色下若沿用深灰底会配 --text-dim 深灰字，
+ * 对比度不足。按 foxy 的浅色 pill 值翻成浅灰底。 */
+html.site-light .pill {
+  background: #eef0f3;
+  border-color: #d4d7dd;
+}
+
+@media (prefers-color-scheme: light) {
+  html.site-auto .pill { background: #eef0f3; border-color: #d4d7dd; }
+}
+
+/* ── 顶栏动作区 ──────────────────────────────────────────
+ * .topbar 自身横向铺满并画通栏底边线，内部 .topbar-main 才限宽居中 ——
+ * 与 main 的 `--content-max` + `--content-pad-x` 对齐，顶栏内容与下方卡片
+ * 左边界才会落在同一条竖线上（foxy 同款两层结构）。 */
+.topbar-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+
+.topbar-title {
+  min-width: 0;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  padding-top: 4px;
+}
+
+.topbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.mini-button {
+  padding: 4px 8px;
+  font-size: 13px;
+  line-height: 1.2;
+  border-radius: 6px;
+}
+
+.mini-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.site-theme-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.site-theme-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ── 悬浮工具（撤销/重做 + 回到顶部）────────────────────── */
+.float-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.float-layer > * {
+  pointer-events: auto;
+}
+
+.float-group {
+  position: fixed;
+  right: 18px;
+  bottom: 70px;
+  display: flex;
+  gap: 6px;
+}
+
+.float-bottom-right {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+}
+
+.float-bottom-right:hover {
+  filter: brightness(1.1);
+}
+
+/* ── 预览工具条（借鉴 foxy-see-me 的 preview-toolbar）──── */
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 2px 0 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.preview-toolbar .pt-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.preview-toolbar input[type="range"] {
+  width: 110px;
+  padding: 0;
+}
+
+.preview-toolbar .num-input {
+  width: 58px;
+  padding: 3px 5px;
+  border-radius: 6px;
+}
+
+.preview-toolbar .pt-unit {
+  color: var(--text-dim);
+  margin-left: -2px;
+}
+
+.preview-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.preview-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+/* ── JSON 校验面板（借鉴 foxy-see-me 的 json-issues）────── */
+.json-issues {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin: 6px 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  display: none;
+}
+
+.json-issues.show {
+  display: block;
+}
+
+.json-issues.warn {
+  border-left: 3px solid #e0a34c;
+  background: rgba(224, 163, 76, 0.08);
+}
+
+.json-issues.error {
+  border-left: 3px solid var(--err);
+  background: rgba(255, 107, 107, 0.08);
+}
+
+.json-issues.ok {
+  border-left: 3px solid var(--ok);
+  background: rgba(76, 195, 138, 0.08);
+}
+
+.json-issues .json-issue-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.json-issues .json-issue-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.json-issues .json-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.json-issues button {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.json-issue-locatable {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.json-issue-locatable:hover {
+  color: var(--accent);
+}
+
+/* ── 预览按键：按压反馈 / 徽章 / 滑动提示 ───────────────── */
+.layout-key {
+  position: relative;
+  transition: filter 0.06s ease;
+}
+
+.preview-ripple-board {
+  position: relative;
+  isolation: isolate;
+}
+
+#layout-preview .layout-key.pressed:not(.placeholder-key-ghost) {
+  filter: none;
+}
+
+.preview-ripple-static::before,
+.preview-ripple-local,
+.preview-ripple-spread {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.preview-ripple-static::before,
+.preview-ripple-local {
+  border-radius: inherit;
+  z-index: 2;
+}
+
+.preview-ripple-static::before {
+  content: "";
+  background: var(--preview-key-press, rgba(127,127,127,.25));
+}
+
+.preview-ripple-disk {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: preview-ripple-grow 240ms cubic-bezier(.2,.65,.3,1) both;
+}
+
+.preview-ripple-local > .preview-ripple-disk {
+  background: var(--preview-key-press, rgba(127,127,127,.25));
+}
+
+.preview-ripple-release { animation: preview-ripple-release 150ms ease-out both; }
+.preview-ripple-spread { z-index: -1; animation: preview-ripple-fade 670ms linear both; }
+
+@keyframes preview-ripple-grow { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes preview-ripple-release { from { opacity: 1; } to { opacity: 0; } }
+@keyframes preview-ripple-fade { 0% { opacity: .82; } 75% { opacity: .42; } 100% { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-ripple-disk, .preview-ripple-release, .preview-ripple-spread { animation: none; }
+}
+
+.key-badge {
+  position: absolute;
+  top: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.layout-key-badges {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  --preview-badge-size: clamp(2px, calc(4px * var(--preview-scale, 1)), 5px);
+}
+
+.layout-key-badges .key-badge {
+  top: calc(1px * var(--preview-scale, 1));
+  width: var(--preview-badge-size);
+  height: var(--preview-badge-size);
+}
+
+.layout-key-badges .key-badge-macro { left: calc(3px * var(--preview-scale, 1)); }
+.layout-key-badges .key-badge-swipe,
+.layout-key-badges .key-badge-swipe-legacy { left: calc(3px * var(--preview-scale, 1) + var(--preview-badge-size) + 2px); }
+.layout-key-badges .key-badge-lp { right: calc(3px * var(--preview-scale, 1)); }
+.layout-key-badges .key-badge-swipe-legacy { border-width: calc(1px * var(--preview-scale, 1)); }
+
+.preview-hint-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 4px 12px 8px;
+}
+
+.preview-hint-legend[hidden] { display: none; }
+.draft-save-status { padding: 0 12px; font-size: 12px; }
+.preview-hint-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+
+.key-badge-lp {
+  right: 5px;
+  background: #4f8cff;
+}
+
+.key-badge-macro {
+  left: 5px;
+  background: #35c26e;
+}
+
+.key-badge-swipe {
+  left: 15px;
+  background: #b478ff;
+}
+
+.key-badge-swipe-legacy {
+  left: 15px;
+  background: transparent;
+  border: 1.5px solid #b478ff;
+  width: 5px;
+  height: 5px;
+}
+
+.layout-key-hint {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  font-size: 10px;
+  line-height: 1.1;
+  opacity: 0.72;
+  pointer-events: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 方向性划动标签：上↑贴顶、下↓贴底，与 app 的 altText/altText1 上下布局一致 */
+.layout-key-hint-up {
+  top: 2px;
+}
+
+.layout-key-hint-down {
+  top: auto;
+  bottom: 2px;
+}
+
+/* 方向性键的主副文本走上下 hint 通道，旧单槽 alt 位不再重复显示 */
+.layout-key-directional .layout-key-alt {
+  display: none;
+}
+
+/* 原生标签与 main 分别锚定，编辑提示圆点不参与任何文字布局。 */
+.layout-key .layout-key-native-alt {
+  position: absolute;
+  display: block;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: auto;
+  max-width: none;
+  height: var(--native-label-height);
+  line-height: var(--native-label-height);
+  margin: 0;
+  padding: 0 var(--preview-key-hgap, 0px);
+  font-size: calc(10.666667px * var(--preview-scale, 1));
+  font-weight: 700;
+  opacity: 1;
+  text-align: center;
+  text-overflow: clip;
+  white-space: pre;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.layout-key .native-alt-top-center { top: var(--native-label-top, 0px); }
+.layout-key .native-alt-bottom-center { bottom: calc(2px * var(--preview-scale, 1)); }
+.layout-key .native-alt-top-left,
+.layout-key .native-alt-top-right { top: var(--native-label-top, 0px); }
+.layout-key .native-alt-bottom-left,
+.layout-key .native-alt-bottom-right { bottom: calc(2px * var(--preview-scale, 1)); }
+.layout-key .native-alt-top-left,
+.layout-key .native-alt-bottom-left {
+  left: var(--preview-label-safe-h, 3px);
+  padding: 0;
+  text-align: left;
+}
+.layout-key .native-alt-top-right,
+.layout-key .native-alt-bottom-right {
+  right: var(--preview-label-safe-h, 3px);
+  padding: 0;
+  text-align: right;
+}
+
+.layout-key-main {
+  pointer-events: none;
+}
+
+.layout-key-icon {
+  width: calc(24px * var(--preview-scale, 1));
+  height: calc(24px * var(--preview-scale, 1));
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+.layout-key-alt {
+  pointer-events: none;
+}
+
+.layout-key-blur-mask,
+.layout-key-blur-tint {
+  pointer-events: none;
+}
+
+
+
+/* ── 分体预览：中缝空槽 ────────────────────────────────── */
+.layout-key-slot.layout-split-gap {
+  flex: 0 0 var(--key-width, 0%);
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+/* ── CodeMirror 跟随站点亮暗（site-mode-light = 解析后的实际亮色模式）── */
+html.site-mode-light .cm-editor {
+  background: transparent;
+  color: #383a42;
+}
+
+html.site-mode-light .cm-gutters {
+  background: var(--card-inner);
+  color: #8a93a8;
+  border-right-color: var(--border) !important;
+}
+
+html.site-mode-light .cm-activeLine {
+  background: rgba(47, 107, 255, 0.06);
+}
+
+html.site-mode-light .cm-activeLineGutter {
+  background: rgba(47, 107, 255, 0.10);
+  color: var(--text);
+}
+
+html.site-mode-light .cm-content {
+  caret-color: var(--accent);
+}
+
+/* oneDark 令牌色在白底下的对比度修正 */
+html.site-mode-light .cm-keyword { color: #a626a4; }
+html.site-mode-light .cm-definition { color: #4078f2; }
+html.site-mode-light .cm-def { color: #4078f2; }
+html.site-mode-light .cm-variable { color: #383a42; }
+html.site-mode-light .cm-variableName { color: #383a42; }
+html.site-mode-light .cm-property { color: #b76b01; }
+html.site-mode-light .cm-string { color: #50a14f; }
+html.site-mode-light .cm-number,
+html.site-mode-light .cm-atom { color: #986801; }
+html.site-mode-light .cm-bool { color: #986801; }
+html.site-mode-light .cm-comment { color: #a0a1a7; font-style: italic; }
+html.site-mode-light .cm-operator,
+html.site-mode-light .cm-punctuation,
+html.site-mode-light .cm-separator { color: #383a42; }
+html.site-mode-light .cm-meta { color: #4078f2; }
+html.site-mode-light .cm-bracket { color: #383a42; }
+html.site-mode-light ::selection { background: rgba(47, 107, 255, 0.22); }
+
+/* 暗色下显式光标色（oneDark 用自绘光标，原生 caret 透明；双保险保证可见） */
+html.site-mode-dark .cm-content {
+  caret-color: #dfe5f2;
+}
+
+/* 只读 JSON 文本域的视觉提示 */
+textarea[readonly] {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+/* ── 符号 / Emoji / 颜文字面板页(移植自 foxy-editor 的「符号面板」页)───
+ * 结构与 f5a 其它页签一致:主卡片(工具条 + 路径提示 + 搜索/新建 + 分组列表)
+ * + JSON 卡片。几何口径与 .icon-theme-workbench 同款(单列、卡片间距 12px),
+ * 保证与既有页签切换时不跳。 */
+.symbol-workbench {
+  align-items: start;
+}
+
+.symbol-main-card {
+  min-width: 0;
+}
+
+.symbol-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 8px 0 6px;
+}
+
+.symbol-toolbar > label {
+  color: var(--text-dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-inner);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.inline-check:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.inline-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.status-inline {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 路径提示:三行小字,用来替掉 foxy 版里那段「外部存储目录」说明 */
+.symbol-path-hint {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card-inner);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.symbol-path-hint code {
+  font-size: 0.92em;
+  word-break: break-all;
+}
+
+.symbol-group-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.symbol-group-toolbar .mini-input {
+  min-width: 160px;
+  flex: 1 1 160px;
+}
+
+.symbol-group-toolbar .mini-input[type="search"] {
+  flex: 1 1 200px;
+}
+
+/* 选中条目后的操作条:固定在分组列表上方,不随滚动跑掉 */
+.symbol-entry-ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin: 4px 0 8px;
+  padding: 4px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+
+.sym-ops-hint {
+  color: var(--text-dim);
+  font-size: 12px;
+  margin-right: auto;
+}
+
+.symbol-group-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sym-group-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sym-group-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.def-badges {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.def-badges.st-warn {
+  color: var(--warn);
+}
+
+.sym-group-body {
+  display: grid;
+  gap: 8px;
+}
+
+/* 条目网格:与 App 端一致 —— multiLine=false 每行 6 格,true 每行 1 格。
+ * 行高固定 40px 对应 App 的 40dp,长条目在格内等比缩小而不是溢出。 */
+.sym-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.sym-entry-grid.multi-line {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sym-entry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.1;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+
+.sym-entry-grid.multi-line .sym-entry {
+  justify-content: flex-start;
+  font-size: 14px;
+  padding: 2px 10px;
+}
+
+.sym-entry:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sym-entry.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 分组内部的工具条(新增条目 / 删除本组):注意类名只带一个 sym 前缀,
+ * 与页面级 .symbol-group-toolbar 是两个东西,别合并 */
+.sym-group-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sym-group-toolbar .mini-input {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+
+/* 窄屏与手机:条目网格降到 4 格,避免每格挤到认不出字 */
+@media (max-width: 640px) {
+  .sym-entry-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .status-inline {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 400px) {
+  .sym-entry-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* 浅色页面:条目格与提示卡在浅底上需要更深的分隔与更实的底 */
+html.site-light .sym-entry {
+  background: var(--card-inner);
+}
+
+html.site-light .sym-entry:hover,
+html.site-light .sym-entry.selected {
+  background: var(--accent-soft);
+}
+
+@media (prefers-color-scheme: light) {
+  html.site-auto .sym-entry {
+    background: var(--card-inner);
+  }
+
+  html.site-auto .sym-entry:hover,
+  html.site-auto .sym-entry.selected {
+    background: var(--accent-soft);
+  }
+}
+
+/* ---------- 易用性优化(2026-10-14):列表工具条 / 来源分组 / 空状态 ---------- */
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.list-toolbar .mini-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.list-count {
+  color: var(--text-dim);
+  font-size: 12px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.chip-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.list-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.theme-group {
+  grid-column: 1 / -1;
+}
+
+.theme-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  margin: 10px 0 6px;
+}
+
+.theme-group-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.theme-group-count {
+  order: 3;
+  font-weight: 400;
+}
+
+.theme-group-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.theme-card .theme-card-title {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.theme-card .theme-card-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* ====== 随机主题(2026-10-15) ====== */
+.random-theme-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.random-theme-score {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-inner);
+}
+
+.random-theme-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.random-palette-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.random-palette-title {
+  flex: 0 0 56px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.random-palette-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.random-swatch {
+  display: inline-block;
+  cursor: default;
+}
+
+.random-swatch i {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+
+/* ── 符号面板预览（.sym-pv，由 js/symbol-preview.js 画）─────────────────────
+ * 几何全部由 JS 写成行内样式（规格来自 App 反编译，权威依据
+ * foxy/foxy-render-spec.md §8）。这里只放三类东西：
+ *   ① 行内样式表达不了的（滚动条隐藏、光标、选中态）
+ *   ② 配色取不到时的 CSS 兜底
+ *   ③ 说明文字块
+ * 改几何不要改这里 —— 改 js/symbol-preview.js 的 SPEC。 */
+.sym-pv-groups,
+.sym-pv-cells-wrap {
+  /* 隐藏原生滚动条：App 端两列是 ScrollView，指示是 Android 那套（细、贴边、
+   * 会淡出），网页这条粗白条压在深色面板底上尤其扎眼，看着就不像手机。
+   * 滚动能力保留（滚轮 / 触控板 / 手指都能滚）。 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sym-pv-groups::-webkit-scrollbar,
+.sym-pv-cells-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.sym-pv {
+  /* 兜底底色；JS 取到主题色时会覆盖成行内样式。 */
+  background: var(--card-inner);
+}
+
+.sym-pv-group {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sym-pv-hotkey {
+  user-select: none;
+}
+
+.sym-pv-cell {
+  overflow: hidden;
+}
+
+.sym-pv-cell-text {
+  flex: 0 0 auto;
+  white-space: pre;
+  line-height: 1.3;
+  transform-origin: center;
+}
+
+.sym-pv-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.sym-pv-empty > div + div {
+  margin-top: 6px;
+}
+
+/* 说明文字块：放在预览面板**下方**，不压在面板上。
+ * 面板顶上就是分组列表，覆盖层会盖住组名（键盘预览那里顶上是空白顶栏区，
+ * 所以 #layout-preview-meta 的覆盖定位在那里没问题，这里不能照搬）。 */
+.sym-pv-notes {
+  margin: 8px auto 0;
+  max-width: var(--preview-keyboard-max-width, 576px);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.sym-pv-notes .sym-pv-note + .sym-pv-note {
+  margin-top: 2px;
+}
+
+.layout-preview.layout-preview-symbol {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+/* ── 键盘顶部工具栏预览(f5a-toolbar-preview.js)─────────────────────────────
+   对应万象拼音的 KawaiiBar(键盘上方一行)与状态区面板。
+   几何/配色由 js/toolbar-preview.js 内联写死,这里只负责形状与排版兜底。 */
+.kb-tb-host {
+  width: min(100%, var(--preview-keyboard-max-width, 576px));
+  /* 实机的 Kawaii Bar 与键盘视图之间没有额外间隙，这里也不能多留一条缝。 */
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.kb-tb-host-status { margin-bottom: 0; }
+.kb-tb-shell { width: 100%; box-sizing: border-box; overflow: hidden; }
+.kb-tb-row { width: 100%; }
+.kb-tb-group { overflow: hidden; }
+#layout-preview .kb-tb-btn {
+  appearance: none; -webkit-appearance: none;
+  border: 0; padding: 0; margin: 0;
+  background: transparent; color: inherit;
+  font: inherit; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center;
+  overflow: hidden; box-sizing: border-box; cursor: default;
+}
+/* 站点的 html.site-light / site-auto 按钮白底规则(style.css:2755-2798,
+   特异性 (0,2,2))会盖过纯类选择器,工具栏按钮必须用 id 提升特异性压回透明底,
+   否则浅色站点主题下会渲染成白底药丸(与 App 的无底色 ToolButton 不符)。 */
+#layout-preview .kb-tb-btn:hover,
+#layout-preview .kb-tb-btn:focus-visible {
+  background: transparent;
+}
+.kb-tb-label {
+  display: block; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 500; line-height: 1.2;
+}
+.kb-tb-mask, .kb-tb-img, .kb-tb-dot { flex: 0 0 auto; display: block; pointer-events: none; }
+.kb-tb-dot { border: 2px solid currentColor; border-radius: 50%; box-sizing: border-box; opacity: .5; }
+/* 状态区展开：键盘行留作高度基准（visibility:hidden 仍占位），状态区叠在上方并裁剪，
+   保证勾选前后预览高度与整体版式不位移；状态区条目少，下方留白是正常的。 */
+.kb-tb-status-stage { position: relative; width: 100%; }
+.kb-tb-status-underlay { visibility: hidden; pointer-events: none; }
+.kb-tb-status-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+.kb-tb-status { width: 100%; }
+.kb-tb-cell { display: flex; flex-direction: column; align-items: center; overflow: hidden; min-width: 0; }
+.kb-tb-circle {
+  display: flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; border-radius: 50%; box-sizing: border-box;
+}
+.kb-tb-celllabel {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; text-align: center; line-height: 1.2;
+}
+
+.swipe-actions-dialog { max-width: min(24rem, calc(100vw - 2rem)); }
+.swipe-actions-dialog h3 { margin: 0 0 .5rem; }
+.swipe-actions-dialog small { color: var(--text-dim); }
+.macro-direction-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
+.macro-direction-groups > .form-row { grid-column: 1 / -1; }
+.macro-direction-groups[hidden], .macro-direction-groups [hidden], .swipe-actions-dialog [hidden] { display: none; }
+.macro-direction-groups fieldset { margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: .65rem; padding: .45rem .7rem .6rem; }
+.macro-direction-groups legend { font-weight: 650; padding: 0 .3rem; }
+.macro-direction-groups label, .macro-direction-action > span { font-size: .82rem; color: var(--text-dim); }
+.macro-direction-groups input { width: 100%; box-sizing: border-box; }
+.macro-direction-action { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; }
+.macro-direction-action output { flex: 1 1 4rem; min-width: 0; overflow-wrap: anywhere; }
+.macro-direction-action button, .row-swipe-menu { flex: none; }
+
+/* PopupProfiles: selectors and state actions stay usable on a phone. */
+.popup-profile-toolbar { gap: 8px; align-items: end; }
+.popup-profile-toolbar label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.popup-profile-toolbar select { max-width: min(240px, 70vw); }
+.popup-entry-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.popup-entry-actions button { min-height: 36px; padding: 6px 9px; }
+.popup-entry-row { grid-template-columns: minmax(48px, auto) minmax(0, 1fr) 32px auto; }
+.kb-tb-btn, .kb-tb-circle { position: relative; flex-shrink: 0; }
+.kb-tb-folder-badge { position: absolute; right: 1px; bottom: 0; font-size: 11px; line-height: 1; }
+[data-kb-tb-folder] { cursor: pointer; }
+#preview-toolbar-folder-dialog { width: min(480px, calc(100vw - 24px)); box-sizing: border-box; }
+#preview-toolbar-folder-content { border-radius: 12px; overflow: hidden; }
+@media (max-width: 600px) {
+  .popup-profile-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .popup-profile-toolbar label:last-child { grid-column: 1 / -1; }
+  .popup-entry-row { grid-template-columns: 48px minmax(0, 1fr) 32px; }
+  .popup-entry-actions { grid-column: 2 / -1; justify-content: flex-end; }
+}

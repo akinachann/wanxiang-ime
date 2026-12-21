@@ -337,6 +337,9 @@ class AutoScaleTextView @JvmOverloads constructor(
         }
     }
 
+    internal val drawnTextBottom: Float
+        get() = baselineY + fontMetrics.bottom * textScaleY
+
     override fun getBaseline(): Int {
         return paddingTop + baselineY.roundToInt()
     }

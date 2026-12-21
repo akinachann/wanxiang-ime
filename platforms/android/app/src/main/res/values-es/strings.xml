@@ -34,7 +34,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">Prefijos de nombre de paquete del plugin</string>
     <string name="allowed_plugin_prefixes_dialog_message">Introduce prefijos de nombre de paquete adicionales (uno por línea). El prefijo integrado org.fcitx.fcitx5.android siempre está permitido.</string>
     <string name="allowed_plugin_prefixes_add_hint">Introduce un prefijo adicional, p. ej. com.example.fcitx.plugin</string>
-    <string name="_not_available_">(No disponible)</string>
     <string name="button_haptic_feedback">Respuesta háptica al presionar teclas</string>
     <string name="button_vibration_milliseconds">Duración de vibración háptica</string>
     <string name="button_press">Presionar</string>
@@ -135,15 +134,12 @@
     <string name="import_table">Importar tabla</string>
     <string name="table_from_zip">Desde ZIP...</string>
     <string name="table_select_files">Desde archivos separados...</string>
-    <string name="space_behavior_none">Ninguno</string>
-    <string name="space_behavior_enumerate">Recorrer los esquemas Rime habilitados</string>
     <string name="delete_theme">Eliminar tema</string>
     <string name="delete_theme_msg">¿Realmente quiere eliminar el tema «%1$s»?</string>
     <string name="plugins">Complementos</string>
     <string name="plugins_failed">Falló la carga</string>
     <string name="main_program">programa principal</string>
     <string name="edit_theme">Editar tema</string>
-    <string name="show_voice_input_button">Mostrar botón de entrada por voz</string>
     <string name="no_plugins">No hay ningún complemento disponible</string>
     <string name="whether_reset_switch_preference">¿Quiere restablecer la preferencia a su valor predeterminado?</string>
     <string name="enabled">Activado</string>
@@ -637,7 +633,6 @@
     <string name="plugins_loaded">Cargado</string>
     <string name="popup_on_key_press">Mostrar popup al pulsar tecla</string>
     <string name="popup_preset_saved_at">Guardado</string>
-    <string name="preferred_voice_input">Entrada de voz preferida</string>
     <string name="private_mode">Modo privado (toque para abrir el área de estado)</string>
     <string name="return_to_toolbar">Volver a la barra de herramientas</string>
     <string name="punctuation_pos_bottom">Abajo</string>
@@ -660,11 +655,6 @@
     <string name="share">Compartir</string>
     <string name="show_candidates_window">Mostrar ventana de candidatos</string>
     <string name="show_lang_switch_key">Mostrar tecla de cambio de esquema</string>
-    <string name="space_behavior_activate">Alternar entre el esquema Rime actual y el primero</string>
-    <string name="space_behavior_picker">Mostrar el menú de esquemas Rime</string>
-    <string name="space_behavior_voice_input">Cambiar a entrada de voz</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
-    <string name="space_long_press_behavior">Comportamiento de pulsacion larga de la barra espaciadora</string>
     <string name="space_swipe_move_cursor">Deslizar en la barra espaciadora para mover el cursor</string>
     <string name="split_keyboard_calibration_title">Calibracion de teclado dividido</string>
     <string name="split_keyboard_enabled">Teclado dividido automático</string>
@@ -675,7 +665,6 @@
     <string name="swipe_symbol_behavior">Dirección de deslizamiento para símbolos (cuando los símbolos están ocultos)</string>
     <string name="swipe_up">Deslizar hacia arriba</string>
     <string name="swipe_auto">Automático</string>
-    <string name="switch_to_voice_input">Cambiar a entrada de voz</string>
     <string name="synced">¡Sincronizado!</string>
     <string name="table_already_exists">El archivo de configuracion del metodo de entrada de tabla "%1$s" ya existe</string>
     <string name="table_dict_replace_message">Ya existe el diccionario del metodo de entrada de tabla "%1$s". Puede importar uno nuevo y reemplazarlo.</string>
@@ -757,7 +746,6 @@
     <string name="voice_status_opening">Abriendo…</string>
     <string name="voice_status_loading">Cargando…</string>
     <string name="voice_status_floating_ready">Listo</string>
-    <string name="voice_input_finish">Finalizar grabación</string>
     <string name="voice_status_recognizing">Reconociendo</string>
     <string name="voice_status_listening">Escuchando</string>
     <string name="voice_status_committed">Hecho</string>

@@ -154,6 +154,7 @@ class DataBackupFragment : PaddingPreferenceFragment() {
                 password?.fill('\u0000')
                 withContext(NonCancellable + Dispatchers.IO) { archive?.delete() }
                 exportInProgress = false
+                renderOperation()
             }
         }
     }
@@ -187,6 +188,7 @@ class DataBackupFragment : PaddingPreferenceFragment() {
                 } finally {
                     withContext(Dispatchers.IO) { archive?.delete() }
                     exportInProgress = false
+                    renderOperation()
                 }
             }
         }
@@ -288,6 +290,7 @@ class DataBackupFragment : PaddingPreferenceFragment() {
                 password?.fill('\u0000')
                 withContext(NonCancellable + Dispatchers.IO) { prepared?.close(); decrypted?.delete() }
                 importInProgress = false
+                renderOperation()
             }
         }
     }
@@ -308,7 +311,7 @@ class DataBackupFragment : PaddingPreferenceFragment() {
                 isSelectable = false
             }.also { addPreference(it) }
             addPreference(PreferenceCategory(ctx).apply {
-                setTitle(R.string.settings_group_data)
+                setTitle(R.string.data_backup_user_data_category)
                 isIconSpaceReserved = false
             })
             addPreference(
@@ -348,11 +351,12 @@ class DataBackupFragment : PaddingPreferenceFragment() {
 
     private fun renderOperation() {
         operationPreference?.apply {
+            val details = operationDetails
             title = operationMessage ?: context.getString(R.string.ui_backup_ready)
-            summary = operationDetails?.let { context.getString(R.string.ui_operation_details) }
-            isSelectable = operationDetails != null
+            summary = details?.let { context.getString(R.string.ui_operation_details) }
+            isSelectable = details != null
             setOnPreferenceClickListener {
-                operationDetails?.let { details ->
+                details?.let { details ->
                     MaterialAlertDialogBuilder(context).setTitle(title).setMessage(details)
                         .setPositiveButton(android.R.string.ok, null).show()
                 }

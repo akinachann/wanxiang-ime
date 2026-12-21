@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_voice_settings_summary">按住空格说话，管理离线语音模型</string>
+    <string name="offline_voice_name">万象离线语音</string>
+    <string name="offline_voice_source">本地识别</string>
+    <string name="offline_voice_download_message">下载中英双语模型，约 %1$s。语音在本机识别。</string>
+    <string name="offline_voice_model_title">离线语音模型</string>
+    <string name="offline_voice_model_available">下载 · 约 %1$s</string>
+    <string name="offline_voice_model_installed">已安装 · 约 %1$s</string>
+    <string name="offline_voice_model_remove_title">移除离线语音模型？</string>
+    <string name="offline_voice_model_remove_message">移除后可释放约 %1$s。再次使用离线语音时可以重新下载。</string>
+    <string name="offline_voice_model_remove">移除模型</string>
+    <string name="offline_voice_model_in_use">模型正在使用，请结束语音输入后重试。</string>
+    <string name="offline_voice_model_remove_failed">无法移除离线语音模型，请重试。</string>
+    <string name="offline_voice_download">下载模型</string>
+    <string name="offline_voice_download_progress">正在下载模型… %1$d%%</string>
+    <string name="offline_voice_unpacking">正在校验并安装模型…</string>
+    <string name="offline_voice_download_done">模型已就绪，按住空格说话。</string>
+    <string name="offline_voice_download_failed">语音模型下载失败，请重试。</string>
+    <string name="offline_voice_storage">存储空间不足，清理空间后再试。</string>
+    <string name="offline_voice_unlock_required">请先解锁设备再使用离线语音。</string>
+    <string name="offline_voice_recognition_failed">离线语音识别失败。</string>
+    <string name="js_plugin_import_requires_app">这个脚本没有声明 JS 工具。</string>
+</resources>

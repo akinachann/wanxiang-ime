@@ -145,8 +145,8 @@ internal object Native {
     /** Actual read-only resource paths from the core, before any input session. */
     external fun prewarmAssets(codeChoices: Boolean, cancelled: AtomicBoolean): Array<String>
     external fun releasePrewarm()
-    /** Whether the loaded API provides native candidate editing. */
-    external fun candidateEditAvailable(): Boolean
+    /** Read-only actions for this candidate in the current snapshot. */
+    external fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean): Int
     /** Available even without an input session. */
     external fun schemaSwitchSelectionAvailable(): Boolean
     external fun schemaSelection(): String
@@ -154,5 +154,10 @@ internal object Native {
     external fun currentSchema(): String
     external fun selectSchemas(ids: Array<String>): Boolean
     external fun sync(): Boolean
+    /** Actual librime sync root after configuration/deployment, including custom sync_dir. */
+    external fun syncDir(): String
+    external fun syncId(): String
+    external fun changeSyncId(expected: String, replacement: String): Boolean
+    external fun userDictionaryOperation(operation: Int, dictionary: String, snapshot: String): Int
     external fun candidates(generation: Long, offset: Int, limit: Int): Array<String>
 }

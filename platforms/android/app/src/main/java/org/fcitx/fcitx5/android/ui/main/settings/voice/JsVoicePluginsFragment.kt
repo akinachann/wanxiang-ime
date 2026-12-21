@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.voice.js.JsAppSelection
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceImportResult
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceImporter
@@ -75,7 +74,6 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
 
     override fun onResume() {
         super.onResume()
-        // 「当前使用」与首选语音都在别处改，回来时重新对一次，否则列表展示的是旧状态。
         rebuild()
     }
 
@@ -103,7 +101,6 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
             ?: getString(R.string.js_app_none)
         selector.isEnabled = JsAppSelection.available().isNotEmpty()
 
-        val current = AppPrefs.getInstance().keyboard.preferredVoiceInput.getValue()
         val visibleKeys = mutableSetOf(KEY_IMPORT, KEY_ASSISTANT)
         var order = 2
         // 内置与导入平级；源码替换、恢复和移除在各自设置页中管理。
@@ -112,18 +109,11 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
         JsVoiceProviders.all()
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
             .forEach { spec ->
-                val capabilities = buildList {
-                    if (spec.hasVoice) add(getString(R.string.ui_plugin_voice))
-                    if (spec.apps.isNotEmpty()) add(getString(R.string.ui_plugin_tools))
-                }.joinToString(" · ")
-                val detail = listOf(capabilities, getString(
-                    R.string.js_voice_plugins_entry_summary, spec.version, spec.originName
-                )).filter { it.isNotBlank() }.joinToString(" · ")
                 // 移除入口放在插件自己的设置页底部：那里才有「这个插件是谁」的上下文，
                 // 也不需要在列表里为每一行再挤一个删除按钮。
                 val key = KEY_ENTRY + spec.id
                 visibleKeys += key
-                val summary = if (spec.id == current) getString(R.string.js_voice_plugins_current, detail) else detail
+                val summary = getString(R.string.js_voice_plugins_entry_summary, spec.version, spec.originName)
                 val entry = screen.findPreference<Preference>(key) ?: actionPreference(
                     key = key,
                     title = spec.label,
@@ -221,7 +211,7 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
         if (meta.version.isNotBlank()) {
             lines += getString(R.string.js_voice_import_dialog_version, meta.version)
         }
-        if (meta.hosts.isNotEmpty()) lines += getString(R.string.js_voice_network_message, meta.displayName, meta.hosts.joinToString("\n"))
+        if (meta.hosts.isNotEmpty()) lines += getString(R.string.js_plugin_network_hosts_message, meta.displayName, meta.hosts.joinToString("\n"))
         lines += getString(R.string.js_voice_import_dialog_fields, result.fieldCount)
         meta.apps.forEach { app -> lines += app.label + " (" + app.command + ")\n" + app.permissions.sorted().joinToString("\n") }
         if (meta.rejectedHosts.isNotEmpty()) {
@@ -300,14 +290,12 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
             getString(R.string.js_voice_import_failed_load, failure.detail)
         JsVoiceImportResult.Failure.Reason.NO_PLUGIN ->
             getString(R.string.js_voice_import_failed_no_plugin)
-        JsVoiceImportResult.Failure.Reason.NO_VOICE_FEATURE ->
-            getString(R.string.js_voice_import_failed_no_asr)
+        JsVoiceImportResult.Failure.Reason.NO_APP_FEATURE ->
+            getString(R.string.js_plugin_import_requires_app)
         JsVoiceImportResult.Failure.Reason.INVALID_ID ->
             getString(R.string.js_voice_import_failed_invalid_id, failure.detail)
         JsVoiceImportResult.Failure.Reason.RESERVED_ID ->
             getString(R.string.js_voice_import_failed_reserved_id, failure.detail)
-        JsVoiceImportResult.Failure.Reason.NO_HOSTS ->
-            getString(R.string.js_voice_import_failed_no_hosts)
         JsVoiceImportResult.Failure.Reason.TARGET_MISMATCH ->
             getString(R.string.js_plugin_import_wrong_id, targetPluginId.orEmpty())
         JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET ->

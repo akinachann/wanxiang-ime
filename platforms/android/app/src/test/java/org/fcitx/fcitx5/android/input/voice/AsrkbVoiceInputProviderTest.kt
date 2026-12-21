@@ -117,12 +117,12 @@ class AsrkbVoiceInputProviderTest {
     private lateinit var remote: Remote
     private lateinit var results: Results
     @Before fun setup() {
-        VoiceInputProviderRegistry.clear()
+        AsrkbVoiceInputProvider.clearForTests()
         context = BindContext(); worker = Worker(); remote = Remote(); results = Results()
         provider = AsrkbVoiceInputProvider.Provider(context, component, worker)
     }
     @After fun tearDown() {
-        VoiceInputProviderRegistry.clear()
+        AsrkbVoiceInputProvider.clearForTests()
     }
 
     private fun installService(component: ComponentName) {
@@ -150,26 +150,26 @@ class AsrkbVoiceInputProviderTest {
         installService(freeComponent)
         AsrkbVoiceInputProvider.install(context)
 
-        val pro = VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID)
-        val free = VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID)
+        val pro = AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.ID)
+        val free = AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.FREE_ID)
         assertEquals("说点啥 Pro", pro?.label)
         assertEquals(component.packageName, pro?.packageName)
         assertEquals("说点啥", free?.label)
         assertEquals(freeComponent.packageName, free?.packageName)
 
         AsrkbVoiceInputProvider.install(context)
-        assertSame(pro?.provider, VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID)?.provider)
-        assertSame(free?.provider, VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID)?.provider)
+        assertSame(pro?.provider, AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.ID)?.provider)
+        assertSame(free?.provider, AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.FREE_ID)?.provider)
 
         shadowOf(context.packageManager).removePackage(component.packageName)
         AsrkbVoiceInputProvider.install(context)
-        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID))
-        assertNotNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID))
+        assertNull(AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.ID))
+        assertNotNull(AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.FREE_ID))
 
         shadowOf(context.packageManager).removePackage(freeComponent.packageName)
         AsrkbVoiceInputProvider.install(context)
-        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.ID))
-        assertNull(VoiceInputProviderRegistry.get(AsrkbVoiceInputProvider.FREE_ID))
+        assertNull(AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.ID))
+        assertNull(AsrkbVoiceInputProvider.get(AsrkbVoiceInputProvider.FREE_ID))
     }
 
     @Test fun legacySayWhatKeyboardSelectionMigratesToPcmProvider() {

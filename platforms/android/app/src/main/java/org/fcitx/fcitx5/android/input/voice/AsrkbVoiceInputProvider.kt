@@ -43,6 +43,15 @@ internal object AsrkbVoiceInputProvider {
         Installation(ID, PRO_PACKAGE, "说点啥 Pro"),
         Installation(FREE_ID, FREE_PACKAGE, "说点啥"),
     )
+    internal data class Registration(
+        val id: String,
+        val label: String,
+        val packageName: String,
+        val provider: Provider,
+    )
+
+    // Registration and Provider session state are both owned by the main thread.
+    private val registered = mutableMapOf<String, Registration>()
     private val legacyImeComponents = installations.flatMap { (id, packageName) ->
         listOf(
             ComponentName(packageName, LEGACY_IME_CLASS),
@@ -66,16 +75,16 @@ internal object AsrkbVoiceInputProvider {
     fun install(context: Context = appContext) {
         val availableInstallations = installations.filter { available(context, it.component) }
         installations.forEach { installation ->
-            val current = VoiceInputProviderRegistry.get(installation.id)
+            val current = registered[installation.id]
             if (installation !in availableInstallations) {
-                if (current != null) VoiceInputProviderRegistry.unregister(installation.id)
+                if (current != null) registered.remove(installation.id)
             } else if (current?.packageName != installation.packageName) {
-                VoiceInputProviderRegistry.register(VoiceInputProviderRegistry.Entry(
+                registered[installation.id] = Registration(
                     installation.id,
                     installation.label,
                     installation.packageName,
                     Provider(context.applicationContext, installation.component),
-                ))
+                )
             }
         }
         if (availableInstallations.isNotEmpty()) {
@@ -84,6 +93,12 @@ internal object AsrkbVoiceInputProvider {
     }
 
     internal fun isBuiltInId(id: String?): Boolean = id == ID || id == FREE_ID
+
+    internal fun get(id: String): Registration? = registered[id]
+
+    internal fun all(): List<Registration> = registered.values.toList()
+
+    internal fun clearForTests() = registered.clear()
 
     internal fun isLegacyIme(selected: String): Boolean {
         val component = ComponentName.unflattenFromString(selected) ?: return false

@@ -1,0 +1,17 @@
+本目录为随 APK 内置的网页编辑器前端，来源：SandyYuR/ZzG-see-me
+（分支 site，commit 606393dc70e03149694d94e0054b05723cef2f4d，2026-12-16）。
+
+相对上游的本地改动：
+- 品牌字样“中州鹅”改为“万象拼音”；指向中州鹅站点的使用手册链接改为万象拼音仓库；
+- 移除访客统计脚本（busuanzi）及页脚计数；
+- 可选组件（jsQR、lzma-wasm、JSZip、CodeMirror）由 jsDelivr / esm.sh CDN 加载改为
+  随包内置（js/vendor、node）；二维码生成由 GPLv3 的 QRious 换成 MIT 许可的
+  qrcode-generator（js/vendor/qrcode.js）；
+- index.html 的入口注入 window.__F5A_IME_API_BASE__ 仍由
+  ImeWebEditorBridgeServer 在返回页面时完成。
+- 适配万象拼音新版键盘库：布局编辑改为「键盘组 → 键盘」两级选择，旧的 布局/子布局
+  下拉与 IME 键盘库面板移除；新增独立「方案绑定」页签。布局读写走 KeyboardLibraryStore。
+- 浏览器标签页图标 favicon.svg 换成万象拼音 App 的启动图标（同一黑白矢量：白底 + #212121）。
+
+版权与许可：页面页脚标注 fxliang/f5a-see-me（上游来源）；第三方组件的许可信息
+见各文件头部及 licenses/ 目录。

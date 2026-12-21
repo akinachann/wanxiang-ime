@@ -365,8 +365,10 @@ extern "C" JNIEXPORT jobjectArray JNICALL JNI_METHOD(prewarmAssets)(
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(releasePrewarm)(JNIEnv* env, jobject) {
     try { instance().releasePrewarm(); } catch (const std::exception& e) { error(env, e); }
 }
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(candidateEditAvailable)(JNIEnv* env, jobject) {
-    try { return instance().candidateEditAvailable(); } catch (const std::exception& e) { error(env, e); return false; }
+extern "C" JNIEXPORT jint JNICALL JNI_METHOD(candidateEditMask)(
+        JNIEnv* env, jobject, jlong generation, jlong revision, jint index, jboolean global) {
+    try { return instance().candidateEditMask(generation, revision, index, global); }
+    catch (const std::exception& e) { error(env, e); return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(schemaSwitchSelectionAvailable)(JNIEnv* env, jobject) {
     try { return instance().schemaSwitchSelectionAvailable(); } catch (const std::exception& e) { error(env, e); return false; }
@@ -436,6 +438,31 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(selectSchemas)(JNIEnv* env, job
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(sync)(JNIEnv* env, jobject) {
     try { const bool ok = instance().sync(); clearSnapshotCache(env); return ok; }
     catch (const std::exception& e) { error(env, e); return false; }
+}
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(syncDir)(JNIEnv* env, jobject) {
+    try { return string(env, instance().syncDir()); }
+    catch (const std::exception& e) { error(env, e); return nullptr; }
+}
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(syncId)(JNIEnv* env, jobject) {
+    try { return string(env, instance().syncId()); }
+    catch (const std::exception& e) { error(env, e); return nullptr; }
+}
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(changeSyncId)(
+    JNIEnv* env, jobject, jstring expected, jstring replacement) {
+    try {
+        clearSnapshotCache(env);
+        return instance().changeSyncId(string(env, expected), string(env, replacement));
+    } catch (const std::exception& e) { error(env, e); return false; }
+}
+extern "C" JNIEXPORT jint JNICALL JNI_METHOD(userDictionaryOperation)(
+    JNIEnv* env, jobject, jint operation, jstring dictionary, jstring snapshot) {
+    using Operation = Engine::UserDictionaryOperation;
+    if (operation < 0 || operation > static_cast<jint>(Operation::Import)) return -1;
+    try {
+        clearSnapshotCache(env);
+        return instance().userDictionaryOperation(static_cast<Operation>(operation),
+                                                  string(env, dictionary), string(env, snapshot));
+    } catch (const std::exception& e) { error(env, e); return -1; }
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL JNI_METHOD(candidates)(JNIEnv* env, jobject, jlong generation, jint offset, jint limit) {

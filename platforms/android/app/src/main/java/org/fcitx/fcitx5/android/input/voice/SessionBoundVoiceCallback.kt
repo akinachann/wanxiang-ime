@@ -1,14 +1,12 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.input.voice
 
-import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
-
-/** Binder callbacks only enqueue; all validation and state changes happen on Main. */
+/** Background callbacks only enqueue; all validation and state changes happen on Main. */
 internal class SessionBoundVoiceCallback(
     private val dispatch: (() -> Unit) -> Unit,
     private val isCurrent: () -> Boolean,
-    private val delegate: IVoiceInputCallback
-) : IVoiceInputCallback.Stub() {
+    private val delegate: VoiceInputEvents,
+) : VoiceInputEvents {
     fun guardedBy(guard: () -> Boolean) =
         SessionBoundVoiceCallback(dispatch, { isCurrent() && guard() }, delegate)
 

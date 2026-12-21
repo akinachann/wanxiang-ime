@@ -293,6 +293,36 @@ inline void PaintMenuFrame(HDC dc, int width, int height, int diameter,
   if (outer) DeleteObject(outer);
 }
 
+namespace menu_detail {
+
+class PopupPointerPress {
+ public:
+  enum class Button { Left, Right };
+  enum class Action { Ignore, Dismiss, Activate };
+
+  void Press(Button button, bool outside, bool enabled) {
+    button_ = button;
+    outside_ = outside;
+    enabled_ = enabled;
+  }
+
+  Action Release(Button button, bool outside) {
+    // The notification area opens the menu on button-up. A release
+    // inherited from before the popup took capture cannot dismiss it.
+    if (button_ != button) return Action::Ignore;
+    button_.reset();
+    if (outside_ || outside) return Action::Dismiss;
+    return enabled_ ? Action::Activate : Action::Ignore;
+  }
+
+ private:
+  std::optional<Button> button_;
+  bool outside_ = false;
+  bool enabled_ = false;
+};
+
+}  // namespace menu_detail
+
 class PopupMenuPresentation {
  public:
   PopupMenuPresentation(HMENU menu, HWND owner, POINT point, bool dark)
@@ -323,6 +353,8 @@ class PopupMenuPresentation {
   }
 
  private:
+  static constexpr UINT kCheckPopupOwnership = WM_APP + 1;
+
   struct Item {
     MENUITEMINFOW original{sizeof(MENUITEMINFOW)};
     std::wstring text;
@@ -524,7 +556,8 @@ class PopupMenuPresentation {
     SetFocus(list_);
     if (!popup_ || !list_ || GetFocus() != list_) return std::nullopt;
     SetCapture(popup_);
-    if (!popup_ || GetCapture() != popup_) return std::nullopt;
+    if (!popup_ || GetCapture() != popup_ || GetForegroundWindow() != popup_)
+      return std::nullopt;
     tracking_ = true;
     UpdateWindow(popup_);
     // Like TrackPopupMenu, run a scoped message loop. Do not swallow
@@ -537,7 +570,7 @@ class PopupMenuPresentation {
         break;
       }
       if ((message.hwnd == popup_ || message.hwnd == list_) &&
-          HandleInput(message.message, message.wParam))
+          (done_ || HandleInput(message.message, message.wParam, message.pt)))
         continue;
       TranslateMessage(&message);
       DispatchMessageW(&message);
@@ -583,11 +616,10 @@ class PopupMenuPresentation {
       if (Enabled(index)) { Select(index); return; }
     }
   }
-  int Hit() const {
+  int Hit(POINT point) const {
     if (!list_) return -1;
-    POINT point{};
     RECT rect{};
-    if (!GetCursorPos(&point) || !ScreenToClient(list_, &point) ||
+    if (!ScreenToClient(list_, &point) ||
         !GetClientRect(list_, &rect) || !PtInRect(&rect, point)) return -1;
     const auto result = SendMessageW(list_, LB_ITEMFROMPOINT, 0,
                                     MAKELPARAM(point.x, point.y));
@@ -604,24 +636,26 @@ class PopupMenuPresentation {
     done_ = true;
   }
 
-  bool HandleInput(UINT message, WPARAM w) {
+  bool HandleInput(UINT message, WPARAM w, POINT point) {
+    using Button = menu_detail::PopupPointerPress::Button;
+    using Action = menu_detail::PopupPointerPress::Action;
     switch (message) {
-      case WM_MOUSEMOVE: Select(Hit()); return true;
+      case WM_MOUSEMOVE: Select(Hit(point)); return true;
       case WM_LBUTTONDOWN:
       case WM_RBUTTONDOWN: {
-        const int index = Hit();
-        outside_press_ = index < 0;
+        const int index = Hit(point);
+        pointer_.Press(message == WM_LBUTTONDOWN ? Button::Left : Button::Right,
+                       index < 0, Enabled(index));
         Select(index);
-        pressed_ = Enabled(index) ? index : -1;
         return true;
       }
       case WM_LBUTTONUP:
       case WM_RBUTTONUP: {
-        const int index = Hit();
-        if (outside_press_ || index < 0) done_ = true;
-        else if (pressed_ >= 0) Choose(index);
-        outside_press_ = false;
-        pressed_ = -1;
+        const int index = Hit(point);
+        const auto action = pointer_.Release(
+            message == WM_LBUTTONUP ? Button::Left : Button::Right, index < 0);
+        if (action == Action::Dismiss) done_ = true;
+        if (action == Action::Activate) Choose(index);
         return true;
       }
       case WM_MBUTTONDOWN:
@@ -750,13 +784,26 @@ class PopupMenuPresentation {
         }
         break;
       case WM_ACTIVATE:
-        if (LOWORD(w) == WA_INACTIVE && self->tracking_) self->done_ = true;
+        if (LOWORD(w) == WA_INACTIVE && self->tracking_)
+          PostMessageW(hwnd, kCheckPopupOwnership, 0, 0);
         break;
       case WM_CAPTURECHANGED:
-        if (self->tracking_ && reinterpret_cast<HWND>(l) != hwnd) self->done_ = true;
+        if (self->tracking_ && reinterpret_cast<HWND>(l) != hwnd)
+          PostMessageW(hwnd, kCheckPopupOwnership, 0, 0);
+        return 0;
+      case kCheckPopupOwnership:
+        // Check after Windows finishes transferring focus or capture.
+        if (self->tracking_ &&
+            (GetForegroundWindow() != hwnd || GetCapture() != hwnd))
+          self->done_ = true;
         return 0;
       case WM_CANCELMODE:
-      case WM_CLOSE: self->done_ = true; return 0;
+        if (!self->tracking_) return 0;
+        [[fallthrough]];
+      case WM_CLOSE:
+        self->done_ = true;
+        PostMessageW(hwnd, WM_NULL, 0, 0);  // Wake a waiting GetMessage.
+        return 0;
       case WM_NCDESTROY:
         self->popup_ = self->list_ = nullptr;
         self->done_ = true;
@@ -777,9 +824,10 @@ class PopupMenuPresentation {
   HWND popup_ = nullptr, list_ = nullptr;
   HWND previous_foreground_ = nullptr, previous_focus_ = nullptr;
   int width_ = 0, height_ = 0, content_width_ = 0, content_height_ = 0;
-  int line_ = 1, inset_ = 3, diameter_ = 8, selected_ = -1, pressed_ = -1;
+  int line_ = 1, inset_ = 3, diameter_ = 8, selected_ = -1;
   UINT command_ = 0;
-  bool registered_ = false, tracking_ = false, done_ = false, outside_press_ = false;
+  menu_detail::PopupPointerPress pointer_;
+  bool registered_ = false, tracking_ = false, done_ = false;
 };
 
 inline UINT TrackWanxiangPopupMenu(HMENU menu, HWND owner, POINT point,

@@ -17,6 +17,7 @@
 #include <rime_levers_api.h>
 #pragma warning(default : 4005)
 #include <WanxiangDeployment.h>
+#include <WanxiangWebDavBackground.h>
 #include <algorithm>
 #include <atomic>
 #include <optional>
@@ -165,14 +166,16 @@ int Configurator::Run(bool installing) {
 }
 
 int Configurator::WithMaintenance(const std::function<int()>& work,
-                                  bool report_errors, weasel::MaintenanceKind kind) {
+                                  bool report_errors, weasel::MaintenanceKind kind,
+                                  bool when_idle) {
   using namespace weasel;
+  const int deferred = when_idle ? webdav::kScheduledSyncDeferred : kStartupDeploymentDeferred;
   // This gate is not the Rime ownership mutex: it remains held through
   // EndMaintenance, so another deploy/sync cannot start during activation.
   MaintenanceMutex operation(kMaintenanceOperationMutex);
   if (!operation) {
     RecordMaintenanceEvent("Maintenance admission failed: another operation owns the gate.");
-    return weasel::kStartupDeploymentDeferred;
+    return deferred;
   }
   MaintenanceMutex rime_gate(kRimeMaintenanceMutex);
   if (!rime_gate) {
@@ -181,7 +184,7 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
       MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
                  MB_OK | MB_ICONINFORMATION);
     }
-    return weasel::kStartupDeploymentDeferred;
+    return deferred;
   }
   struct Lifecycle {
     MaintenanceKind kind;
@@ -216,8 +219,9 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     server_expected = server_expected || connected;
     // The server must acknowledge that the user's databases are closed.
     // A disappearing service may still be finalizing its databases.
-    if ((!connected && (server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr))) ||
-        (connected && !client.StartMaintenance())) {
+    if ((!connected && (when_idle || server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr))) ||
+        (connected && !client.StartMaintenance(when_idle))) {
+      if (when_idle) return deferred;
       RecordMaintenanceEvent("Cannot enter input service maintenance.");
     } else {
       result = work();
@@ -618,22 +622,29 @@ int Configurator::RenameSyncId(const std::wstring& expected_id,
 }
 
 int Configurator::SyncUserData(SyncOutcome* outcome) {
+  return SyncUserDataImpl(outcome, true);
+}
+
+int Configurator::SyncUserDataImpl(
+    SyncOutcome* outcome, bool show_notice,
+    const std::function<bool(const std::filesystem::path&)>& prepare,
+    bool when_idle, const std::function<void()>& on_started) {
   if (outcome) *outcome = {};
+  const auto kind = show_notice ? weasel::MaintenanceKind::Sync
+                                : weasel::MaintenanceKind::None;
   // A sync cannot repair incompatible/missing compiled resources. Say why
   // before touching any user dictionaries, and allow the startup deploy to run.
   if (WanxiangDeploymentPending()) {
     if (outcome) outcome->error = L"方案尚未部署，请完成部署后同步";
     RecordMaintenanceEvent("Sync refused: workspace deployment is pending.");
-    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                  weasel::MaintenancePhase::Rejected);
+    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
     return 1;
   }
   const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
   if (!partial || partial->degraded()) {
     if (outcome) outcome->error = L"请先修复失败方案并完成部署，再同步用户数据";
     RecordMaintenanceEvent("Sync refused: the full deployed schema list is not safe.");
-    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                  weasel::MaintenancePhase::Rejected);
+    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
     return 1;
   }
   const int result = WithMaintenance([&] {
@@ -645,16 +656,23 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
       return 1;
     }
     RimeApi* rime = rime_get_api();
+    if (prepare &&
+        (!RIME_API_AVAILABLE(rime, run_task) ||
+         !rime->run_task("installation_update") ||
+         !prepare(UserDataSyncDir(rime)))) {
+      if (outcome) outcome->error = L"同步目录或设备 ID 已更改，请重新运行 WebDAV 同步";
+      return 1;
+    }
     // EVO uses the deploy notification channel for synchronization too.
     // Its start/terminal events are not a deployment of schemes.
-    const DeploymentProgress progress = [](DeploymentStage stage) {
+    const DeploymentProgress progress = [kind](DeploymentStage stage) {
       if (stage == DeploymentStage::Compiling)
-        weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                      weasel::MaintenancePhase::Working);
+        weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Working);
     };
     MaintenanceNotifications state;
     state.progress = &progress;
     ScopedNotifications notifications(rime, &state);
+    if (on_started) on_started();
     const bool started = rime->sync_user_data();
     rime->join_maintenance_thread();
     if (!started) {
@@ -671,9 +689,58 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
       outcome->directory = UserDataSyncDir(rime);
     }
     return 0;
-  }, false, weasel::MaintenanceKind::Sync);
+  }, false, kind, when_idle);
   // Only report a completed sync after the service has acknowledged resumption.
-  if (result == 0 && outcome && !outcome->directory.empty())
+  if (show_notice && result == 0 && outcome && !outcome->directory.empty())
     outcome->notice_delivered = weasel::SendSyncCompletion(outcome->directory);
   return result;
+}
+
+int Configurator::SyncWebDav(const weasel::webdav::Settings& settings,
+                             weasel::webdav::Outcome& outcome,
+                             bool when_idle,
+                             const weasel::webdav::StopRequested& stop_requested,
+                             const std::function<void()>& on_started) {
+  using namespace weasel::webdav;
+  const auto stopped = [&] { return stop_requested && stop_requested(); };
+  outcome = {};
+  if (when_idle && (stopped() || !IdleForScheduledSync()))
+    return kScheduledSyncDeferred;
+
+  weasel::MaintenanceMutex operation(L"Local\\WanxiangIME.WebDAV.Sync");
+  if (!operation) {
+    outcome.error = L"已有 WebDAV 同步任务在执行";
+    return when_idle ? kScheduledSyncDeferred : 1;
+  }
+  SyncOutcome local;
+  const int exported = SyncUserDataImpl(&local, false, {}, when_idle, on_started);
+  if (when_idle && exported == kScheduledSyncDeferred) return exported;
+  if (exported != 0 || local.directory.empty()) {
+    outcome.error = local.error.empty()
+        ? L"无法导出本机用户词库快照，请检查同步 ID 和输入服务"
+        : local.error;
+    return 1;
+  }
+
+  int imported_result = 0;
+  const auto apply = [&](const std::function<void()>& publish) {
+    if (stopped()) return false;
+    SyncOutcome imported;
+    imported_result = SyncUserDataImpl(&imported, false, [&](const auto& actual) {
+      if (actual != local.directory) return false;
+      publish();
+      return true;
+    }, when_idle);
+    if (imported_result != 0)
+      outcome.error = imported.error.empty()
+          ? L"未能完成 EVO 词库合并，请稍后重新同步"
+          : imported.error;
+    return imported_result == 0;
+  };
+  const bool ok = SyncSnapshots(settings, local.directory.parent_path(),
+      WeaselUserDataPath() / L".webdav-state", local.directory.filename().wstring(),
+      apply, outcome, stop_requested);
+  if (when_idle && (imported_result == kScheduledSyncDeferred || stopped()))
+    return kScheduledSyncDeferred;
+  return ok ? 0 : 1;
 }

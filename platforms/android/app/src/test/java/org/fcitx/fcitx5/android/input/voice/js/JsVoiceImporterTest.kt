@@ -15,9 +15,7 @@ import java.io.File
  */
 class JsVoiceImporterTest {
 
-    private val scriptDir = File("src/main/assets/bundled/js-voice")
-
-    private fun inspect(script: String, builtInIds: Set<String> = setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr"), imported: Set<String> = emptySet()) =
+    private fun inspect(script: String, builtInIds: Set<String> = setOf("js:llm-assistant"), imported: Set<String> = emptySet()) =
         runBlocking { JsVoiceImporter.inspect(script, "zh-CN", builtInIds, imported) }
 
     private val validScript = """
@@ -31,10 +29,8 @@ class JsVoiceImporterTest {
             ui.text("endpoint", "Endpoint", "wss://example.com/asr");
             ui.secret("apiKey", "API key");
           },
-          start: function (ctx) { return "handle"; },
-          audio: function (ctx) {},
-          stop: function (ctx) {}
         });
+        foxy.app.register({id:'tool',permissions:[],onOpen:function(){return {close:true};}});
     """.trimIndent()
 
     @Test(timeout = 10000)
@@ -81,18 +77,18 @@ class JsVoiceImporterTest {
     }
 
     @Test
-    fun rejectsScriptThatIsNotVoiceAsr() {
+    fun rejectsAnAsrOnlyPlugin() {
         val result = inspect(
             """
             foxy.plugin.register({
               id: "demo-text",
               hosts: ["example.com"],
-              features: [{ type: "text.transform", id: "x", label: "X" }],
+              features: [{ type: "voice.asr", id: "asr", label: "ASR" }],
               configure: function (ui) {}
             });
             """.trimIndent()
         )
-        assertEquals(JsVoiceImportResult.Failure.Reason.NO_VOICE_FEATURE, failureReason(result))
+        assertEquals(JsVoiceImportResult.Failure.Reason.NO_APP_FEATURE, failureReason(result))
     }
 
     @Test
@@ -110,7 +106,7 @@ class JsVoiceImporterTest {
 
     @Test
     fun rejectsIdReservedByBuiltIn() {
-        val result = inspect(validScript.replace("demo-asr", "qwen-asr"))
+        val result = inspect(validScript.replace("demo-asr", "llm-assistant"))
         assertEquals(JsVoiceImportResult.Failure.Reason.RESERVED_ID, failureReason(result))
     }
 
@@ -120,45 +116,6 @@ class JsVoiceImporterTest {
         assertEquals(JsVoiceImportResult.Failure.Reason.INVALID_ID, failureReason(result))
     }
 
-    @Test
-    fun rejectsScriptWithoutHosts() {
-        val result = inspect(validScript.replace("hosts: [\"example.com\"],", "hosts: [],"))
-        assertEquals(JsVoiceImportResult.Failure.Reason.NO_HOSTS, failureReason(result))
-    }
-
-    @Test
-    fun builtInQwenScriptIsImportable() {
-        val script = File(scriptDir, "qwen-asr.js").readText()
-        val result = inspect(script, builtInIds = emptySet())
-        assertTrue(result is JsVoiceImportResult.Success)
-        result as JsVoiceImportResult.Success
-        assertEquals("js:qwen-asr", result.meta.providerId)
-        assertEquals(3, result.meta.hosts.size)
-        assertTrue(result.fieldCount > 0)
-    }
-
-    @Test
-    fun builtInDoubaoScriptIsImportable() {
-        val script = File(scriptDir, "doubao-asr.js").readText()
-        val result = inspect(script, builtInIds = emptySet())
-        assertTrue(result is JsVoiceImportResult.Success)
-        result as JsVoiceImportResult.Success
-        assertEquals("js:doubao-asr", result.meta.providerId)
-        assertEquals(listOf("openspeech.bytedance.com"), result.meta.hosts)
-    }
-
-    @Test
-    fun builtInTencentScriptIsDescribedWithoutAttemptingToSignOrConnect() {
-        val script = File(scriptDir, "tencent-asr.js").readText()
-        val result = inspect(script, builtInIds = emptySet())
-        assertTrue(result is JsVoiceImportResult.Success)
-        result as JsVoiceImportResult.Success
-        assertEquals("js:tencent-asr", result.meta.providerId)
-        assertEquals(listOf("asr.cloud.tencent.com"), result.meta.hosts)
-        assertEquals(16, result.fieldCount)
-        assertEquals(JsVoiceImportResult.Failure.Reason.RESERVED_ID, failureReason(inspect(script)))
-    }
-
     private fun target(script: String, spec: JsVoiceProviders.Spec) = runBlocking {
         JsVoiceImporter.inspect(script, "zh-CN", setOf(spec.id),
             targetPluginId = spec.id, targetSpec = spec)
@@ -166,19 +123,18 @@ class JsVoiceImporterTest {
 
     private fun targetSpec(
         id: String,
-        hasVoice: Boolean,
         apps: List<JsPluginApp> = emptyList(),
         builtIn: Boolean = true,
         overridesBuiltIn: Boolean = false,
     ) =
-        JsVoiceProviders.Spec(id, "Target", "999.0", emptySet(), 16000,
-            JsVoiceProviders.Source.Asset("unused.js"), builtIn, "unused.js", hasVoice, apps,
+        JsVoiceProviders.Spec(id, "Target", "999.0", emptySet(),
+            JsVoiceProviders.Source.Asset("unused.js"), builtIn, "unused.js", apps,
             overridesBuiltIn)
 
     @Test
     fun explicitTargetAcceptsTheRealBundledAssistantWithoutVersionGate() {
         val script = File("src/main/assets/bundled/js-apps/llm-assistant.js").readText()
-        val spec = targetSpec("js:llm-assistant", false,
+        val spec = targetSpec("js:llm-assistant",
             listOf(JsPluginApp("llm_assistant", "AI", emptySet())))
         val result = target(script, spec) as JsVoiceImportResult.Success
         assertTrue(result.replacesExisting)
@@ -188,46 +144,24 @@ class JsVoiceImporterTest {
     }
 
     @Test
-    fun explicitTargetRejectsAnotherPluginAndLostVoiceOrAppEntrypoints() {
-        val assistant = targetSpec("js:llm-assistant", false,
+    fun explicitTargetRejectsAnotherPluginAndLostAppEntrypoints() {
+        val assistant = targetSpec("js:llm-assistant",
             listOf(JsPluginApp("llm_assistant", "AI", emptySet())))
         assertEquals(JsVoiceImportResult.Failure.Reason.TARGET_MISMATCH,
             failureReason(target(validScript, assistant)))
         assertEquals(JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET,
             failureReason(target(validScript.replace("demo-asr", "llm-assistant"), assistant)))
 
-        val voice = targetSpec("js:demo-asr", true)
-        val appOnly = """
-            foxy.plugin.register({id:'demo-asr', hosts:[], features:[]});
-            foxy.app.register({id:'different',permissions:[],onOpen:function(){return {close:true};}});
-        """.trimIndent()
-        assertEquals(JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET,
-            failureReason(target(appOnly, voice)))
-        assertEquals(JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET,
-            failureReason(target(appOnly.replace("demo-asr", "llm-assistant"), assistant)))
-        assertEquals(JsVoiceImportResult.Failure.Reason.NO_HOSTS,
-            failureReason(target(validScript.replace("hosts: [\"example.com\"],", "hosts: [],"), voice)))
-        val hybridWithoutHosts = validScript.replace("hosts: [\"example.com\"],", "hosts: [],") +
-            "\nfoxy.app.register({id:'tool',permissions:[],onOpen:function(){return {close:true};}});"
-        assertEquals(JsVoiceImportResult.Failure.Reason.NO_HOSTS,
-            failureReason(target(hybridWithoutHosts, voice)))
     }
 
     @Test
     fun importedPluginUpgradeMayChangeItsCapabilitiesWhileBundledOverrideMayNot() {
-        val importedVoice = targetSpec("js:demo-asr", true, builtIn = false)
         val appOnly = """
             foxy.plugin.register({id:'demo-asr', hosts:[], features:[]});
             foxy.app.register({id:'tool',permissions:[],onOpen:function(){return {close:true};}});
         """.trimIndent()
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.INCOMPATIBLE_TARGET,
-            failureReason(target(appOnly, importedVoice)),
-        )
-
         val importedApp = targetSpec(
             "js:demo-asr",
-            hasVoice = false,
             apps = listOf(JsPluginApp("old-tool", "Old", emptySet())),
             builtIn = false,
         )
@@ -235,7 +169,6 @@ class JsVoiceImporterTest {
 
         val overriddenBundled = targetSpec(
             id = "js:llm-assistant",
-            hasVoice = false,
             apps = listOf(JsPluginApp("llm_assistant", "AI", emptySet())),
             builtIn = false,
             overridesBuiltIn = true,

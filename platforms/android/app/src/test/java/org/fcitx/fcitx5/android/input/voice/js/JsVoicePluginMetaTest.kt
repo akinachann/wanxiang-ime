@@ -111,32 +111,17 @@ class JsVoicePluginMetaTest {
     }
 
     @Test
-    fun policyChecksShapeThenCapabilityThenHosts() {
-        fun meta(id: String, features: String, hosts: String) = JsVoicePluginMeta.parse(
-            """{"id":"$id","hosts":$hosts,"features":$features}"""
+    fun policyRequiresAToolAndProtectsBundledIds() {
+        val voice = JsVoicePluginMeta.parse(
+            """{"id":"demo","hosts":["example.com"],"features":[{"type":"voice.asr"}]}"""
         )!!
-
-        val voice = """[{"type":"voice.asr"}]"""
-        val other = """[{"type":"text.transform"}]"""
-
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.INVALID_ID,
-            JsVoiceImportPolicy.validate(meta("bad id", voice, """["example.com"]"""), emptySet()),
-        )
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.RESERVED_ID,
-            JsVoiceImportPolicy.validate(meta("qwen-asr", voice, """["example.com"]"""), setOf("js:qwen-asr")),
-        )
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.NO_VOICE_FEATURE,
-            JsVoiceImportPolicy.validate(meta("demo", other, """["example.com"]"""), emptySet()),
-        )
-        assertEquals(
-            JsVoiceImportResult.Failure.Reason.NO_HOSTS,
-            JsVoiceImportPolicy.validate(meta("demo", voice, "[]"), emptySet()),
-        )
-        assertNull(
-            JsVoiceImportPolicy.validate(meta("demo", voice, """["example.com"]"""), emptySet()),
-        )
+        assertEquals(JsVoiceImportResult.Failure.Reason.INVALID_ID,
+            JsVoiceImportPolicy.validate(voice.copy(id = "bad id"), emptySet()))
+        assertEquals(JsVoiceImportResult.Failure.Reason.RESERVED_ID,
+            JsVoiceImportPolicy.validate(voice, setOf("js:demo")))
+        assertEquals(JsVoiceImportResult.Failure.Reason.NO_APP_FEATURE,
+            JsVoiceImportPolicy.validate(voice, emptySet()))
+        assertNull(JsVoiceImportPolicy.validate(
+            voice.copy(apps = listOf(JsPluginApp("tool", "Tool", emptySet()))), emptySet()))
     }
 }

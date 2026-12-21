@@ -19,6 +19,7 @@ import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.action.ButtonAction
+import org.fcitx.fcitx5.android.input.action.JsToolsAction
 import org.fcitx.fcitx5.android.input.action.SettingsInputStatsAction
 import org.fcitx.fcitx5.android.input.keyboard.MacroStep
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
@@ -88,9 +89,12 @@ class MacroAppActionTest {
 
     @Test fun newlyOfferedActionsResolveThroughTheKeyboardExecutor() {
         val pickerIds = MacroEditorDialogFragment.APP_ACTION_IDS.toSet()
-        val addedIds = listOf("settings_input_stats", "voice_input", "ai_assistant", "split_keyboard",
+        val addedIds = listOf("settings_input_stats", "ai_assistant", "split_keyboard",
             "theme_toggle", "random_theme", "text_keyboard_layout_profiles", "settings_js_plugins",
             "settings_scheme_updates", "settings_data_backup", "rime_sync")
+        assertFalse("voice_input" in pickerIds)
+        assertNull(ButtonAction.fromId("voice_input"))
+        assertSame(JsToolsAction, ButtonAction.fromId("js_tools"))
         addedIds.forEach { id ->
             assertTrue("The app action picker must offer $id", id in pickerIds)
             assertNotNull("The keyboard executor must recognize $id", ButtonAction.fromId(id))

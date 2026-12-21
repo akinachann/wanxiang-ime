@@ -18,7 +18,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">外掛程式套件名稱前綴</string>
     <string name="allowed_plugin_prefixes_dialog_message">輸入額外的套件名稱前綴（每行一個）。內建的 org.fcitx.fcitx5.android 會一直允許。</string>
     <string name="allowed_plugin_prefixes_add_hint">輸入額外前綴，例如 com.example.fcitx.plugin</string>
-    <string name="_not_available_">（無法使用）</string>
     <string name="button_haptic_feedback">按下按鍵時的觸覺回饋</string>
     <string name="button_up_haptic_feedback">鬆開按鍵時振動</string>
     <string name="button_vibration_milliseconds">按鍵振動時長</string>
@@ -342,14 +341,6 @@
     <string name="toolbar_num_row_on_password">輸入密碼時在工具欄上顯示數字列</string>
     <string name="allow_ime_in_password_fields">允許在密碼欄位使用輸入法</string>
     <string name="allow_ime_in_password_fields_summary">密碼欄位也交由 Rime 處理。在密碼欄位輸入時，使用者詞彙學習、輸入統計與語音輸入仍維持關閉。</string>
-    <string name="space_long_press_behavior">空格鍵長按行為</string>
-    <string name="space_behavior_none">無</string>
-    <string name="space_behavior_repeat">重複輸入空格（按住連續輸入）</string>
-    <string name="space_behavior_enumerate">輪換目前啟用的 Rime 方案</string>
-    <string name="space_behavior_activate">在目前啟用的 Rime 方案與第一個方案間切換</string>
-    <string name="space_behavior_picker">顯示 Rime 方案選單</string>
-    <string name="space_behavior_voice_input">切換到語音輸入</string>
-    <string name="space_behavior_voice_input_hold">按住說話</string>
     <string name="space_bar_password_hint">（密碼輸入）</string>
     <string name="show_lang_switch_key">顯示方案切換鍵</string>
     <string name="horizontal_candidate_style">橫向候選詞樣式</string>
@@ -383,7 +374,6 @@
     <string name="edit_theme">編輯主題</string>
     <string name="edit_color">編輯顏色</string>
     <string name="theme_color_editor_argb_label">ARGB</string>
-    <string name="show_voice_input_button">顯示語音輸入鍵</string>
     <string name="edit_fontset">字型設定</string>
     <string name="edit_popup_preset">彈出字元設定</string>
     <string name="edit_buttons">編輯按鈕</string>
@@ -523,7 +513,6 @@
     <string name="status_area">狀態區</string>
     <string name="expand_candidates_list">展開選字列表</string>
     <string name="hide_candidates_list">隱藏選字列表</string>
-    <string name="switch_to_voice_input">切換到語音輸入</string>
     <string name="hide_keyboard">隱藏鍵盤</string>
     <string name="private_mode">隱私模式（點擊開啟狀態區）</string>
     <string name="return_to_toolbar">返回工具列</string>
@@ -746,7 +735,6 @@
     <string name="fontset_save_failed_io_error">儲存字體集失敗：發生 I/O 錯誤</string>
     <string name="fontset_save_failed_permission_error">儲存字體集失敗：權限被拒絕</string>
     <string name="fontset_save_failed_unknown_error">儲存字體集失敗：%1$s</string>
-    <string name="preferred_voice_input">首選語音輸入</string>
 
     <!-- KeyEditorDialog -->
     <string name="text_keyboard_layout_macro_key_label_required">標籤不能為空</string>
@@ -972,7 +960,6 @@
     <string name="voice_status_opening">啟動中…</string>
     <string name="voice_status_loading">載入中…</string>
     <string name="voice_status_floating_ready">就緒</string>
-    <string name="voice_input_finish">結束錄音</string>
     <string name="voice_status_recognizing">識別中</string>
     <string name="voice_status_listening">聆聽中</string>
     <string name="voice_status_committed">完成</string>
@@ -1172,9 +1159,6 @@
     <string name="settings_ui_restore_default">還原預設外觀</string>
     <string name="settings_ui_restore_default_message">把本頁所有外觀選項還原為預設值？還原後立即生效。</string>
     <string name="settings_search_clear">清除搜尋</string>
-    <string name="js_voice_provider_qwen_asr">通義千問語音 (JS)</string>
-    <string name="js_voice_provider_doubao_asr">豆包語音 (JS)</string>
-    <string name="js_voice_provider_tencent_asr">騰訊雲語音 (JS)</string>
     <string name="js_voice_settings_title">語音外掛設定</string>
     <string name="js_voice_settings_summary">內建 JS 語音外掛的金鑰與辨識選項</string>
     <string name="js_voice_settings_loading">正在讀取外掛設定…</string>
@@ -1186,17 +1170,15 @@
     <string name="js_voice_secret_save_failed">無法在本機加密儲存金鑰，原值維持不變</string>
     <string name="js_voice_undeclared_host">外掛要連線的網域未獲授權：%1$s</string>
 
-    <string name="js_voice_plugins_current">%1$s · 目前使用</string>
     <string name="js_voice_plugins_title">JS 外掛設定</string>
-    <string name="js_voice_plugins_summary">管理內建與匯入的語音、文字助手外掛</string>
+    <string name="js_voice_plugins_summary">管理內建和匯入的 JS 工具</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">移除外掛？</string>
     <string name="js_voice_plugins_delete_message">將移除 %1$s。已儲存的設定與金鑰會保留。</string>
     <string name="js_voice_plugins_delete_confirm">移除</string>
     <string name="js_voice_plugins_deleted">已移除 %1$s</string>
-    <string name="js_voice_plugins_preferred_reset">它原是首選語音輸入，該選項已被清空</string>
     <string name="js_voice_import">匯入外掛…</string>
-    <string name="js_voice_import_summary">選擇語音或應用外掛的 .js 檔案</string>
+    <string name="js_voice_import_summary">選擇 JS 工具的 .js 檔案</string>
     <string name="js_voice_import_loading">正在辨識外掛…</string>
     <string name="js_voice_import_dialog_title">匯入外掛</string>
     <string name="js_voice_import_dialog_confirm">匯入</string>
@@ -1211,30 +1193,16 @@
     <string name="js_voice_import_failed_too_large">腳本過大（上限 256 KiB）</string>
     <string name="js_voice_import_failed_load">腳本無法執行：%1$s</string>
     <string name="js_voice_import_failed_no_plugin">沒有找到 foxy.plugin.register() 呼叫</string>
-    <string name="js_voice_import_failed_no_asr">腳本沒有宣告支援的 voice.asr 或應用能力</string>
     <string name="js_voice_import_failed_invalid_id">外掛 ID %1$s 不是合法 ID</string>
     <string name="js_voice_import_failed_reserved_id">外掛 ID %1$s 已被內建外掛占用</string>
-    <string name="js_voice_import_failed_no_hosts">腳本沒有宣告任何合法網域</string>
     <string name="js_voice_import_failed_read">無法讀取檔案：%1$s</string>
     <string name="js_voice_import_failed_save">無法儲存外掛：%1$s</string>
     <string name="js_voice_plugins_delete_entry">移除此外掛</string>
     <string name="js_voice_plugins_delete_entry_summary">來源 %1$s</string>
     <string name="js_voice_service_none">未選擇</string>
-    <string name="choose_voice_engine">選擇語音引擎</string>
-    <string name="js_voice_plugins_settings">JS 語音外掛設定</string>
-    <string name="voice_engine_system">系統語音輸入</string>
-    <string name="voice_engine_javascript">JavaScript 外掛</string>
-    <string name="voice_engine_plugin">語音服務外掛</string>
     <string name="js_voice_network_title">批准外掛網路存取</string>
-    <string name="js_voice_network_message">%1$s 可以向以下主機傳送音訊和已儲存的憑證：\n\n%2$s\n\n只批准你信任的主機。</string>
-    <string name="js_voice_network_approve">批准主機</string>
     <string name="js_voice_network_install_approve">安裝並批准主機</string>
-    <string name="js_voice_network_revoke">撤銷授權</string>
-    <string name="js_voice_network_entry">網路存取授權</string>
-    <string name="js_voice_network_granted">已批准的主機：\n%1$s\n點按可撤銷授權。</string>
-    <string name="js_voice_network_pending">待批准的主機：\n%1$s\n點按檢視並授權。</string>
-    <string name="js_voice_network_not_approved">外掛尚未獲准存取網路，請在 JS 語音外掛設定中檢視並批准主機。</string>
-    <string name="js_voice_network_approved_hint">已批准，再次點按語音按鈕即可開始。</string>
+    <string name="js_voice_network_not_approved">外掛尚未獲得網路存取授權。請在 JS 外掛設定中檢查已授權的網域。</string>
     <string name="js_voice_secret_unavailable">本機無法解密，請重新填寫金鑰</string>
     <string name="rime_engine_variants_title">切換引擎</string>
     <string name="rime_input_types">輸入類型</string>
@@ -1306,4 +1274,5 @@
     <string name="settings_rime_section_engine">引擎與方案</string>
     <string name="settings_rime_section_data">資料管理</string>
     <string name="rime_schema_switching">方案切換中</string>
+    <string name="js_plugin_network_hosts_message">%1$s 可以使用已設定的憑證存取以下網域：\n\n%2$s</string>
 </resources>

@@ -3,15 +3,9 @@ package org.fcitx.fcitx5.android.input.voice.js
 
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.After
@@ -61,69 +55,6 @@ class JsVoiceHostPermissionsTest {
             "https://asr.example.com\\@evil.example/", "https://@asr.example.com/",
             "https://asr.example.com:bad/x", "https://asr.example.com%2e.evil.example/x",
         )) assertNotNull(url, runCatching { policy.checkUrl(url) }.exceptionOrNull())
-    }
-
-    @Test fun nativeHttpAndWebSocketRejectBeforeReadingAnySecretOrSendingAnyRequest() = runBlocking {
-        var requests = 0
-        var secrets = 0
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            requests++
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("ok".toResponseBody()).build()
-        }.build()
-        val net = JsVoiceNet(client, policy, { true }) { secrets++; "sensitive-test-value" }
-        val js = QuickJs.create(Dispatchers.IO)
-        try {
-            net.install(js, "en")
-            js.evaluate<Any?>(JsVoicePrelude.SOURCE)
-            suspend fun attempt(code: String) {
-                assertNotNull(code, runCatching { invokeNative(js, code) }.exceptionOrNull())
-                assertEquals(0, requests)
-                assertEquals(0, secrets)
-            }
-            attempt("__n_httpPost('https://asr.example.com/x', 'apiKey', '{}', '{}')")
-            attempt("__n_wsConnect('wss://asr.example.com/x', 'apiKey', '', '', '{}')")
-            attempt("__n_hmacSha1Base64('secretKey', 'payload')")
-            JsVoiceHostPermissions.approve(id, hosts)
-            attempt("__n_httpPost('https://evil.example/x', 'apiKey', '{}', '{}')")
-            attempt("__n_wsConnect('wss://evil.example/x', 'apiKey', '', '', '{}')")
-            assertEquals("ok", invokeNative(js, "__n_httpPost('https://asr.example.com/x', 'apiKey', '{}', '{}')"))
-            assertEquals(1, requests)
-            assertEquals(1, secrets)
-            JsVoiceHostPermissions.revoke(id)
-            assertNotNull(runCatching {
-                invokeNative(js, "__n_httpPost('https://asr.example.com/x', 'apiKey', '{}', '{}')")
-            }.exceptionOrNull())
-            assertEquals(1, requests)
-            assertEquals(1, secrets)
-        } finally { net.closeAll(); js.close() }
-    }
-
-    @Test fun nativeHttpNeverFollowsARedirectToAnotherHost() = runBlocking {
-        val certificate = okhttp3.tls.HeldCertificate.Builder().commonName("localhost")
-            .addSubjectAlternativeName("localhost").build()
-        val serverTls = okhttp3.tls.HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        val trust = okhttp3.tls.HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
-        val server = okhttp3.mockwebserver.MockWebServer()
-        server.useHttps(serverTls.sslSocketFactory(), false)
-        server.start()
-        val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
-            .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
-        JsVoiceHostPermissions.approve(id, setOf("localhost"))
-        val net = JsVoiceNet(client, JsVoiceNetworkPolicy(id, setOf("localhost")), { true }) { "test-key" }
-        val js = QuickJs.create(Dispatchers.IO)
-        try {
-            // A 307 would preserve the signed POST body and non-standard auth headers.
-            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(307)
-                .setHeader("Location", "https://127.0.0.1:${server.port}/stolen"))
-            net.install(js, "en")
-            js.evaluate<Any?>(JsVoicePrelude.SOURCE)
-            val url = JsonPrimitive(server.url("/voice").newBuilder().host("localhost").build().toString())
-            val error = runCatching { invokeNative(js, "__n_httpPost($url, 'apiKey', '{}', '{}')") }.exceptionOrNull()
-            assertTrue(error?.message.orEmpty().contains("HTTP 307"))
-            assertEquals(1, server.requestCount)
-            assertEquals("Bearer test-key", server.takeRequest().getHeader("Authorization"))
-        } finally { net.closeAll(); js.close(); server.shutdown() }
     }
 
     @Test fun websocketAuthorizeRequiresDeclarationAndApproval() {

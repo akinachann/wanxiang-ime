@@ -196,6 +196,9 @@
     <ClInclude Include="..\resource\settings-icons\paths.generated.h" />
     <ClInclude Include="SettingsRuntimeSummary.h" />
     <ClInclude Include="ResourceImports.h" />
+    <ClInclude Include="WebDavClient.h" />
+    <ClInclude Include="WebDavSync.h" />
+    <ClInclude Include="..\include\WanxiangWebDavPlan.h" />
     <ClInclude Include="InlineFontPreview.h" />
     <ClInclude Include="Resource.h" />
     <ClInclude Include="stdafx.h" />
@@ -209,6 +212,8 @@
     <ClCompile Include="Configurator.cpp" />
     <ClCompile Include="SettingsCenter.cpp" />
     <ClCompile Include="ResourceImports.cpp" />
+    <ClCompile Include="WebDavClient.cpp" />
+    <ClCompile Include="WebDavSync.cpp" />
 
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

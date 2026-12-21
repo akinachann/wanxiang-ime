@@ -39,7 +39,7 @@ fun PreferenceFragmentCompat.scrollToPendingPreference(viewModel: MainViewModel)
     val preference = findPreference<Preference>(key) ?: return
 
     if (!preference.isVisible) {
-        // 该项当前被隐藏（例如「首选语音输入」要等语音按钮打开才出现）。
+        // 该项当前被设置条件隐藏时，结束这次定位。
         // 滚动无处可去，但键已算处理完毕——留着会让下次进入本页莫名滚动。
         viewModel.consumePendingPreferenceScrollKey(key)
         return

@@ -230,7 +230,13 @@ class LayoutJsonUtilsTest {
             assertEquals(key.swipeUp, def.layoutMacros?.swipeFor(-1))
             assertNull(def.layoutMacros?.swipeFor(1))
             assertTrue(def.behaviors.none { it is KeyDef.Behavior.Swipe || it is KeyDef.Behavior.Repeat })
-            assertEquals(key.longPress, def.behaviors.filterIsInstance<KeyDef.Behavior.LongPress>().single().action)
+            val longPressAction = def.behaviors.filterIsInstance<KeyDef.Behavior.LongPress>().single().action
+            if (type == "BackspaceKey") {
+                assertEquals(key.longPress, longPressAction)
+            } else {
+                assertEquals(KeyAction.SpaceLongPressAction, longPressAction)
+                assertNull(def.layoutMacros?.longPress)
+            }
         }
     }
 

@@ -33,8 +33,10 @@ internal class DirectRimeMaintenanceCoordinator<B>(private val owner: Owner<B>) 
     suspend fun <T> run(
         refreshAfterOperation: Boolean = true,
         synchronizing: Boolean = false,
+        checkAdmission: () -> Unit = {},
         operation: () -> T,
     ) = mutex.withLock {
+        checkAdmission()
         // Keep the original barrier outside try: entering can fail before recovery is active.
         val (token, previousBinding) = owner.enterMaintenance()
         try {

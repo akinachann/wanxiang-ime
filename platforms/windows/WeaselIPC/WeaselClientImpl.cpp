@@ -176,8 +176,9 @@ void ClientImpl::EndSession() {
   session_id = 0;
 }
 
-bool ClientImpl::StartMaintenance() {
-  const bool acknowledged = _SendMessage(WEASEL_IPC_START_MAINTENANCE, 0, 0) != 0;
+bool ClientImpl::StartMaintenance(bool when_idle) {
+  const bool acknowledged =
+      _SendMessage(WEASEL_IPC_START_MAINTENANCE, when_idle, 0) != 0;
   session_id = 0;
   return acknowledged;
 }
@@ -306,8 +307,8 @@ void Client::EndSession() {
   m_pImpl->EndSession();
 }
 
-bool Client::StartMaintenance() {
-  return m_pImpl->StartMaintenance();
+bool Client::StartMaintenance(bool when_idle) {
+  return m_pImpl->StartMaintenance(when_idle);
 }
 
 bool Client::EndMaintenance() {
