@@ -191,6 +191,15 @@ class UpstreamReleaseSyncTest(unittest.TestCase):
             self.git(repo, 'commit', '-m', 'Fork Windows changes')
             fork = self.git(repo, 'rev-parse', 'HEAD')
             self.sync(repo, metadata, 'merge', 'v0.1.1', upstream)
+            self.assertEqual(
+                set(self.git(repo, 'diff', '--name-only', '--diff-filter=U').splitlines()),
+                {
+                    'platforms/windows/Deleted.txt',
+                    'platforms/windows/nested/Added.txt',
+                    '.github/workflows/windows-build.yml',
+                },
+                self.git(repo, 'ls-files', '--stage'),
+            )
 
             for path in (
                 'platforms/windows/Deleted.txt',

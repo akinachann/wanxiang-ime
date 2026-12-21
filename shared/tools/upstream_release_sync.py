@@ -78,15 +78,17 @@ def conflict_stage(revision: str, path: str, stage: int) -> str | None:
 
 def materialize_merge(tree: str, base: str, target: str, conflicts: list[str]) -> None:
     git("read-tree", "-m", "-u", "HEAD", tree)
-    entries = []
     for path in conflicts:
-        entries.append(f"0 {'0' * 40}\t{path}")
+        entries = [f"0 {'0' * 40}\t{path}"]
         for stage, revision in ((1, base), (2, "HEAD"), (3, target)):
             entry = conflict_stage(revision, path, stage)
             if entry:
                 entries.append(entry)
-    if entries:
-        git("update-index", "--index-info", input_text="\n".join(entries) + "\n")
+        # Avoid Windows text-stdin CRLF conversion becoming part of each path.
+        git("update-index", "-z", "--index-info", input_text="\0".join(entries) + "\0")
+    unresolved = set(git("diff", "--name-only", "--diff-filter=U").stdout.splitlines())
+    if unresolved != set(conflicts):
+        raise SyncError("Could not preserve the explicit merge conflict state")
 
 
 def merge(path: Path, tag: str, commit: str) -> None:
@@ -99,7 +101,7 @@ def merge(path: Path, tag: str, commit: str) -> None:
         "merge-tree", "--write-tree", "--name-only",
         f"--merge-base={metadata['commit']}", "HEAD", commit, check=False,
     )
-    lines = result.stdout.splitlines()
+    lines = result.stdout.partition("\n\n")[0].splitlines()
     if not lines or not SHA_PATTERN.fullmatch(lines[0]):
         raise SyncError(result.stderr.strip() or "Explicit three-way merge failed")
     if result.returncode not in (0, 1):
