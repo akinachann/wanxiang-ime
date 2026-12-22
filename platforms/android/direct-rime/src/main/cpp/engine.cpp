@@ -430,10 +430,6 @@ bool Engine::setEditorContext(int64_t generation, uint64_t id, const std::option
 #endif
     return true; // Older SDKs continue without host-editor context.
 }
-bool Engine::setCodeChoiceSecondLayer(bool enabled) {
-    owner();
-    return std::exchange(codeChoiceSecondLayer_, enabled) != enabled;
-}
 void Engine::clearCodeChoices() {
     selectedCode_.reset();
 #ifdef RIME_EVO_CODE_CHOICE_GRAPH
@@ -696,7 +692,7 @@ Snapshot Engine::snapshot(int64_t generation, bool handled, int64_t inputStatist
               for (size_t i = 0; choices && i < count; ++i) {
                   const auto& detail = choices[i];
                   const auto& choice = detail.choice;
-                  if (!codeChoiceSecondLayer_ && selectedCode_ &&
+                  if (selectedCode_ &&
                       choice.start >= selectedCode_->start &&
                       choice.end <= selectedCode_->inputPrefix.size()) continue;
                   auto label = safe(choice.label);

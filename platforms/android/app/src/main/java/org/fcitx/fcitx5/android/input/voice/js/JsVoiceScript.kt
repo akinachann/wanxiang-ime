@@ -58,12 +58,12 @@ internal object JsVoiceStubNatives {
 
 /** Loads a plugin script in a throwaway QuickJS instance, e.g. to render its settings screen. */
 internal object JsVoiceScript {
-    suspend fun describe(script: String, locale: String): List<JsVoiceField> {
+    suspend fun describe(script: String, locale: String, strict: Boolean = false): List<JsVoiceField> {
         val js = JsVoiceRuntime.create()
         return try {
             JsVoiceStubNatives.install(js, locale)
             JsVoiceRuntime.initialize(js, JsVoicePrelude.SOURCE + "\n" + script)
-            JsVoiceFields.parse(js.evaluate<String>("__describe(" + JsonPrimitive(locale) + ")"))
+            JsVoiceFields.parse(js.evaluate<String>("__describe(" + JsonPrimitive(locale) + ", " + strict + ")"))
         } finally {
             runCatching { js.close() }
         }

@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
-import androidx.annotation.Keep
 import androidx.annotation.StringRes
 import androidx.tracing.trace
 import kotlinx.coroutines.*
@@ -33,7 +32,6 @@ import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.utils.LogTag
 import org.fcitx.fcitx5.android.utils.Logx
 import timber.log.Timber
@@ -51,20 +49,6 @@ class DirectRimeBackend(context: Context) : InputEngine {
     override val interactiveDispatcher: CoroutineDispatcher get() = owner
     private val interactivePriority = InteractiveThreadPriority()
     private val engineScope = CoroutineScope(SupervisorJob() + owner)
-    private val codeChoiceSecondLayer = AppPrefs.getInstance().codeChoices.secondLayer
-    @Keep
-    private val codeChoiceSecondLayerListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
-        engineScope.launch {
-            if (started && !maintenance &&
-                Native.setCodeChoiceSecondLayer(codeChoiceSecondLayer.getValue())
-            ) refreshPresentation()
-        }
-    }
-
-    init {
-        if (!directBootMode) codeChoiceSecondLayer.registerOnChangeListener(codeChoiceSecondLayerListener)
-    }
-
     private val assetPrewarmer = DirectRimeAssetPrewarmer(this.context, engineScope)
     private var memoryCallbacksRegistered = false
     private val memoryCallbacks = object : ComponentCallbacks2 {
@@ -456,7 +440,6 @@ class DirectRimeBackend(context: Context) : InputEngine {
         // Native binding restores Rime's schema/options and can do synchronous I/O.
         // Keep it and the first status read at interactive priority, including failure paths.
         val details = interactivePriority.run {
-            Native.setCodeChoiceSecondLayer(codeChoiceSecondLayer.getValue())
             val before = Native.sessionStats()
             val beginAt = SystemClock.elapsedRealtimeNanos()
             val result = Native.beginInput(generation, program, noLearning)

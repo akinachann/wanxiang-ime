@@ -2,11 +2,59 @@
 #include <WanxiangAppOptions.h>
 #include <WanxiangGeneralSettings.h>
 #include <rime_levers_api.h>
+#include "../WeaselDeployer/FontOrder.h"
 #include <cassert>
 #include <iostream>
 
 namespace fs = std::filesystem;
 namespace theme = weasel::theme;
+
+// Exercise the same picker model used by the settings page, then persist its
+// result through the real compiler and reload it below.
+static std::string TestFontOrder() {
+  namespace fp = weasel::font_preview;
+  const std::wstring prefix = L"Segoe UI Emoji:23:23,Segoe UI Emoji:30:39,Cambria Math:2200:22ff,";
+  const auto base = prefix + L"Microsoft YaHei,SimSun";
+  auto order = fp::FontOrder::Read(base);
+  assert(order && order->families.size() == 2 && order->families.front() == L"Microsoft YaHei");
+  assert(order->Place(L"LXGW WenKai", 2) == 2);
+  assert(order->Place(L"LXGW WenKai", 0) == 0);
+  assert(order->Expression() == prefix + L"LXGW WenKai,Microsoft YaHei,SimSun");
+  assert(order->Place(L"LXGW WenKai", 2) == 1);
+  assert(order->Place(L"LXGW WenKai", 1) == 1);
+  assert(order->Place(L"LXGW WenKai", 0) == 0);
+  assert(order->families.size() == 3 && order->Remove(2));
+  assert(order->Expression() == prefix + L"LXGW WenKai,Microsoft YaHei");
+  assert(!order->Remove(-1) && order->Place(L"Invalid:name", 0) < 0);
+  fp::Attributes attrs;
+  std::vector<fp::Mapping> mappings;
+  assert(fp::Parse(order->Expression(), attrs, mappings));
+  auto first = [&](UINT32 cp) -> std::wstring {
+    for (const auto& m : mappings)
+      if (cp >= m.range.first && cp <= m.range.last) return m.family;
+    return {};
+  };
+  assert(first(0x23) == L"Segoe UI Emoji" && first(0x31) == L"Segoe UI Emoji");
+  assert(first(0x2211) == L"Cambria Math" && first(0x4e2d) == L"LXGW WenKai");
+  auto comment = fp::FontOrder::Read(L"Cambria Math:2200:22ff:bold,Base,Other");
+  assert(comment && comment->Place(L"Other", 0) == 0);
+  assert(comment->Expression() == L"Cambria Math:2200:22ff:bold,Other,Base");
+  auto label = fp::FontOrder::Read(L"Base:italic,Symbol::7f,Other");
+  assert(label && label->Remove(0) && !label->Remove(0));
+  assert(label->Expression() == L"Symbol::7f:italic,Other");
+  auto only_range = fp::FontOrder::Read(L"Symbols:2200:22ff");
+  assert(only_range && only_range->families.empty() && only_range->Place(L"New", 0) == 0);
+  assert(only_range->Expression() == L"Symbols:2200:22ff,New");
+  auto full = fp::FontOrder::Read(L"Base:0:10ffff,base,Other");
+  assert(full && full->families.size() == 2);
+  const auto broken = L"Chosen" + base.substr(base.find(L':'));
+  assert(fp::LegacyChoice(broken, base) == L"Chosen");
+  assert(fp::LegacyChoice(base, base).empty());
+  assert(fp::LegacyChoice(broken + L",Custom", base).empty());
+  assert(fp::LegacyChoice(L"X:2200:22ff,A", L"Cambria Math:2200:22ff,A") == L"X");
+  const auto face = order->Expression();
+  return std::string(face.begin(), face.end());
+}
 
 static YAML::Node Fonts(int point) {
   YAML::Node fonts(YAML::NodeType::Map);
@@ -290,6 +338,7 @@ patch:
   const auto appearance_base = theme::Parse(theme::ReadThemeFile(compiled));
   const auto old_fonts = theme::ReadFontOverrides(appearance_base);
   auto new_fonts = old_fonts;
+  new_fonts["font_face"] = TestFontOrder();
   new_fonts["font_point"] = "19";
   new_fonts["label_font_point"] = "0";
   auto appearance_before = general::Read(appearance_base);
@@ -321,6 +370,8 @@ patch:
   assert(api->config_get_int(&appearance_config, "wanxiang_font_override/font_point", &point) && point == 19);
   assert(api->config_get_int(&appearance_config, "wanxiang_font_override/label_font_point", &point) && point == 0);
   assert(!api->config_get_int(&appearance_config, "wanxiang_font_override/comment_font_point", &point));
+  const auto* selected_face = api->config_get_cstring(&appearance_config, "wanxiang_font_override/font_face");
+  assert(selected_face && new_fonts.at("font_face") == selected_face);
   const auto* layout = api->config_get_cstring(&appearance_config, "wanxiang_behavior_override/layout_type");
   assert(layout && std::string(layout) == "horizontal");
   api->config_close(&appearance_config);

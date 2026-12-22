@@ -201,7 +201,6 @@ object SettingsSearchIndex {
 
         /* 输入与候选 · 编码筛选器 */
         R.string.code_choice_display to "code_choice_display",
-        R.string.code_choice_second_layer to "code_choice_second_layer",
 
         /* 键盘形态（原先无入口的两个功能） */
         R.string.floating_keyboard_enabled to "floating_mode_enabled",
@@ -389,6 +388,12 @@ object SettingsSearchIndex {
             R.string.keyboard_category_voice, P_ANDROID,
             listOf("voice", "hold space", "语音", "yuyin", "话筒", "按住说话", "长按空格"),
             route = keyboard(VOICE)
+        ),
+        SettingsSearchEntry(
+            R.string.voice_service_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice service", "语音识别", "豆包语音", "腾讯云语音", "千问语音", "tencent", "doubao", "qwen"),
+            route = keyboard(VOICE),
+            preferenceKey = KeyboardGroupFragment.VOICE_SERVICE_KEY
         ),
         SettingsSearchEntry(
             R.string.offline_voice_model_title, P_ANDROID + R.string.keyboard_category_voice,
@@ -824,11 +829,6 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.code_choice_display, P_INPUT + R.string.code_choice_settings,
             listOf("code choice", "code selector", "original code", "编码筛选器", "编码选择", "原始编码", "转换后编码"),
-            route = SettingsRoute.CodeChoices
-        ),
-        SettingsSearchEntry(
-            R.string.code_choice_second_layer, P_INPUT + R.string.code_choice_settings,
-            listOf("second-level filtering", "编码筛选器", "二次筛选", "二级筛选", "声调筛选"),
             route = SettingsRoute.CodeChoices
         ),
         SettingsSearchEntry(

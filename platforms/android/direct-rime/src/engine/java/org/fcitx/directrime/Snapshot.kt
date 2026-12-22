@@ -132,7 +132,6 @@ internal object Native {
     external fun setEditorContext(generation: Long, id: Long, before: String?, after: String?, selection: Int): Boolean
     external fun action(generation: Long, revision: Long, action: Int, index: Int, value: String, statistics: Boolean = false): Snapshot
     /** Controls further filtering of a code selected through the frontend. */
-    external fun setCodeChoiceSecondLayer(enabled: Boolean): Boolean
     external fun rawInput(generation: Long, revision: Long): RawInputState?
     external fun deploy(): Boolean
     external fun deploymentDegraded(): Boolean

@@ -24,6 +24,7 @@ internal object JsVoiceHostPermissions {
     }
 
     fun revoke(pluginId: String) {
+        JsVoiceSelection.invalidate(pluginId)
         check(prefs().edit().remove(pluginId).commit())
     }
 }

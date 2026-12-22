@@ -137,7 +137,7 @@ class JsVoicePluginStoreTest {
         assertFalse(tombstone.exists())
     }
 
-    @Test fun aRetiredVoicePluginCanBeReplacedByATool() {
+    @Test fun directStoreUpgradeCannotDropAnExistingVoiceCapability() {
         val id = "store-voice-capability"
         val voice = requireNotNull(JsVoicePluginMeta.parse("""
             {"id":"$id","name":"Voice","version":"1","hosts":["example.com"],
@@ -149,12 +149,11 @@ class JsVoicePluginStoreTest {
         """.trimIndent()))
         try {
             assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(voice, "voice.js", 1), "// voice"))
-            assertTrue(JsVoicePluginStore.save(JsVoicePluginRecord(appOnly, "tool.js", 2), "// tool"))
-            assertNull(JsVoicePluginStore.recordOf(id)!!.meta.voiceAsr)
-            assertEquals("// tool", JsVoicePluginStore.readScript(id))
+            assertFalse(JsVoicePluginStore.save(JsVoicePluginRecord(appOnly, "tool.js", 2), "// tool"))
+            assertNotNull(JsVoicePluginStore.recordOf(id)!!.meta.voiceAsr)
+            assertEquals("// voice", JsVoicePluginStore.readScript(id))
         } finally {
             JsVoicePluginStore.delete(id)
-            JsVoiceProviders.reload()
         }
     }
 }

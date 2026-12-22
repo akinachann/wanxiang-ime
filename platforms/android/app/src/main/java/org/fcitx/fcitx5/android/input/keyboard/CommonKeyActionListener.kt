@@ -157,9 +157,9 @@ class CommonKeyActionListener :
                     }
                 }
                 is VoiceInputHoldStart ->
-                    VoiceInputProviderManager.startOfflineHold(service, action.press)
+                    VoiceInputProviderManager.startVoiceHold(service, action.press)
                 is VoiceInputHoldEnd ->
-                    VoiceInputProviderManager.endOfflineHold(service, action.press, action.cancelled)
+                    VoiceInputProviderManager.endVoiceHold(service, action.press, action.cancelled)
                 else -> {}
             }
         }

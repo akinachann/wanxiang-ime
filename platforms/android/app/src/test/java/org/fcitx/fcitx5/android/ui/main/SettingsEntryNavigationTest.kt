@@ -216,7 +216,7 @@ class SettingsEntryNavigationTest {
         assertEquals(listOf(R.string.about), indexed.pathRes)
     }
 
-    @Test fun voicePreferencesOpenFromHomeAndJsToolsOpenFromConvenience() = page { activity, current ->
+    @Test fun voiceServiceAndOfflineModelOpenFromHomeAndJsToolsRemainInConvenience() = page { activity, current ->
         shadowOf(activity.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         current().preferenceScreen.find(activity.getString(R.string.settings_group_convenience)).performClick()
         val convenience = current() as SettingsGroupFragment
@@ -229,13 +229,26 @@ class SettingsEntryNavigationTest {
         assertTrue(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
         current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
-        val preferred = requireNotNull(voice.findPreference<Preference>("preferred_voice_input"))
-        assertEquals(activity.getString(R.string.preferred_voice_input), preferred.title)
-        val model = requireNotNull(
-            voice.findPreference<Preference>(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY)
+        val entries = voice.preferenceScreen.entries()
+        // Fork keeps the preferred AIDL provider and the JS tools entry next to upstream's voice service selector.
+        assertEquals(
+            setOf(
+                "show_voice_input_button",
+                KeyboardGroupFragment.VOICE_SERVICE_KEY,
+                "preferred_voice_input",
+                KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY,
+                "tool_js_voice_plugins",
+            ),
+            entries.map { it.key }.toSet(),
         )
+        val service = entries.single { it.key == KeyboardGroupFragment.VOICE_SERVICE_KEY }
+        assertEquals(activity.getString(R.string.voice_service_title), service.title)
+        assertEquals(activity.getString(R.string.offline_voice_model_title), service.summary)
+        val preferred = entries.single { it.key == "preferred_voice_input" }
+        assertEquals(activity.getString(R.string.preferred_voice_input), preferred.title)
+        val model = entries.single { it.key == KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY }
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
-        val voiceTools = requireNotNull(voice.findPreference<Preference>("tool_js_voice_plugins"))
+        val voiceTools = entries.single { it.key == "tool_js_voice_plugins" }
         assertEquals(activity.getString(R.string.js_voice_plugins_title), voiceTools.title)
         model.performClick()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
@@ -265,6 +278,9 @@ class SettingsEntryNavigationTest {
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)
+        val serviceEntry = index.single { it.titleRes == R.string.voice_service_title }
+        assertEquals(modelEntry.route, serviceEntry.route)
+        assertEquals(KeyboardGroupFragment.VOICE_SERVICE_KEY, serviceEntry.preferenceKey)
         val voiceEntry = index.single { it.titleRes == R.string.keyboard_category_voice }
         assertEquals(voiceEntry.route, modelEntry.route)
         assertEquals(listOf(R.string.settings_search_group_android), voiceEntry.pathRes)

@@ -285,6 +285,7 @@ function __field(kind, key, label, defaultValue, settings, options, serviceId, s
     "default": __str(defaultValue),
     options: options || [],
     allowCustom: s.allowCustom === true,
+    required: s.required === true,
     visibleWhen: s.visibleWhen || null,
     defaultWhen: s.defaultWhen || null,
     serviceId: __str(serviceId),
@@ -307,12 +308,13 @@ function __options(list) {
 }
 
 // Runs configure(ui, locale) and returns the declared settings. A plugin that fails to configure
-// yields an empty list rather than breaking the settings screen.
-function __describe(locale) {
+// fails closed for voice configuration, where an empty list could skip credentials.
+function __describe(locale, strict) {
   __fields = [];
   try {
     if (__plugin && typeof __plugin.configure === "function") __plugin.configure(foxy.ui, __str(locale));
   } catch (e) {
+    if (strict) throw e;
     __fields = [];
   }
   return JSON.stringify(__fields);

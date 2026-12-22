@@ -33,6 +33,7 @@ internal data class JsVoiceField(
     /** serviceSelect：只会被选中的插件 ID 成为值；这一对字段定义候选服务。 */
     val serviceId: String = "",
     val serviceVersion: String = "",
+    val required: Boolean = false,
 ) {
     val isSecret: Boolean get() = kind == KIND_SECRET
 
@@ -84,6 +85,7 @@ internal object JsVoiceFields {
             description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             defaultValue = obj["default"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             options = options,
+            required = obj["required"]?.jsonPrimitive?.booleanOrNull == true,
             allowCustom = obj["allowCustom"]?.jsonPrimitive?.booleanOrNull == true,
             visibleWhen = obj["visibleWhen"] as? JsonObject,
             defaultWhen = obj["defaultWhen"] as? JsonObject,
@@ -119,6 +121,39 @@ internal object JsVoiceFields {
             storedKey.utf8Size() + storedValue.utf8Size()
         }
         require(total <= MAX_WRITABLE_VALUES_BYTES) { "Plugin settings exceed their limit" }
+    }
+
+    /** Check only the controls used by this mode. Empty hotwords and other optional text are valid. */
+    fun invalidVoiceField(
+        pluginId: String,
+        fields: List<JsVoiceField>,
+        values: Map<String, String>,
+        hosts: Set<String>,
+        services: List<JsServiceDescriptor> = emptyList(),
+        hasSecret: (String) -> Boolean,
+    ): JsVoiceField? = fields.firstOrNull { field ->
+        if (!isVisible(field, values)) return@firstOrNull false
+        val value = values[field.key].orEmpty().trim()
+        when {
+            field.isSecret -> !hasSecret(field.key)
+            field.required && value.isEmpty() -> true
+            pluginId == JsVoiceProviders.TENCENT_ASR_ID && field.key == "appId" ->
+                !value.matches(Regex("[0-9]{10}"))
+            pluginId == JsVoiceProviders.TENCENT_ASR_ID && field.key == "secretId" -> value.isEmpty()
+            (pluginId == JsVoiceProviders.DOUBAO_ASR_ID && field.key == "endpoint") ||
+                (pluginId == JsVoiceProviders.QWEN_ASR_ID && field.key in setOf("streamEndpoint", "flashEndpoint")) -> {
+                val protocol = if (field.key == "flashEndpoint") "https://" else "wss://"
+                !value.startsWith(protocol) || JsVoiceHelpers.secureUrl(value)?.host.orEmpty() !in hosts
+            }
+            field.kind == JsVoiceField.KIND_SERVICE_SELECT && (field.required ||
+                values["translationEnabled"] == "true" || value.isNotEmpty()) -> {
+                val candidates = services.filter {
+                    it.serviceId == field.serviceId && it.version == field.serviceVersion.toIntOrNull()
+                }
+                if (value.isEmpty()) candidates.size != 1 else candidates.none { it.pluginId == value }
+            }
+            else -> false
+        }
     }
 
     /** 递归判断 `visibleWhen`：`{key,value}` 与 `{all:[...]}` 两种形态。 */

@@ -368,22 +368,24 @@ print("Verified global ASCII isolation, live session style and schema-before-res
 
 
 # The font section owns three editable roles, an in-page owner-drawn preview
-# and advanced fallback controls. Legacy dialogs are no longer built.
-font_block = center.split("void BuildFonts(", 1)[1].split("void ResetGeneralDraft(", 1)[0]
+# and an inline ordered family picker. Legacy dialogs are no longer built.
+font_block = center.split("void FilterFonts(", 1)[1].split("void ResetGeneralDraft(", 1)[0]
 assert "OpenFontEditor" not in center and "FontSettingDialog" not in center
 assert "IDD_DIALOG_FONT" not in theme_rc
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.cpp").exists()
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.h").exists()
-assert all(word in font_block for word in ("候选文字", "候选序号", "注释文字", "字体回退与字重",
-                                            "聪明的输入法懂我心意", "字形", "字重", "追加回退"))
+assert all(word in font_block for word in ("候选文字", "候选序号", "注释文字", "设为首选",
+                                            "聪明的输入法懂我心意", "字形", "字重", "置顶", "上移", "下移", "移除"))
+assert all(word not in font_block for word in ("追加回退", "回退目标", "font_fallback_", "ReplacePrimary"))
 assert "FontDraftValid()" in center and "weasel::font_preview::Draw" in center
-assert "SS_OWNERDRAW" in font_block
-assert "SetFontFace(role, face)" in font_block and "RunJob(" not in font_block
-# Font selectors must not destroy their native combo/listbox while Windows is
-# still processing CBN_SELCHANGE. Structural rebuilds are drained by Run().
-family_change = font_block.split("weasel::font_preview::ReplacePrimary(FontExpression(role), choices[index])", 1)[1].split("});", 1)[0]
+assert "SS_OWNERDRAW" in font_block and "LBS_OWNERDRAWFIXED" in font_block
+assert "font_drag_.Attach(font_available_, font_ordered_" in font_block
+assert "SetFontFace(font_role_, face)" in font_block and "RunJob(" not in font_block
+# A drop updates the draft and the preview without destroying captured controls.
+family_change = font_block.split("void CommitFontOrder(", 1)[1].split("void DrawFontRow(", 1)[0]
 assert "FontChanged()" in family_change and "BuildPage()" not in family_change
-assert "SetWindowTextW(font_expression_edits_[role]" in family_change
+assert "ShowFontOrder(selected)" in family_change
+# The style and weight combos still require deferred structural rebuilds.
 build_page = center.split("void BuildPage()", 1)[1].split("void Heading(", 1)[0]
 assert build_page.index("if (combo_change_depth_)") < build_page.index("ClearPage()")
 assert "DeferPageRebuild()" in build_page

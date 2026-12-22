@@ -95,7 +95,7 @@ public static class WanxiangPathCheck {
     private static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")]
     public static extern int GetDlgCtrlID(IntPtr window);
-    public static IntPtr[] FindFontCombos(IntPtr parent, string family) {
+    public static IntPtr[] FindCombosWith(IntPtr parent, string family) {
         var matches = new System.Collections.Generic.List<IntPtr>();
         EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
             if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
@@ -189,30 +189,11 @@ public static class WanxiangPathCheck {
         return PostMessage(GetParent(combo), 0x0111, new UIntPtr(command), combo) ? null :
             "posting CBN_SELCHANGE failed";
     }
-    public static void SelectFontFamily(IntPtr combo, string text) {
-        int controlId = GetDlgCtrlID(combo);
-        IntPtr parent = GetParent(combo);
-        string context = "Font [" + text + "], control " + controlId + " (HWND " + combo + ")";
-        if (parent == IntPtr.Zero || !IsWindowEnabled(combo))
-            throw new InvalidOperationException(context + " is unavailable before selection");
-        int? index = FindComboItem(combo, text);
-        if (!index.HasValue)
-            throw new InvalidOperationException(context + ": CB_FINDSTRINGEXACT failed (Win32 " +
-                Marshal.GetLastWin32Error() + ")");
-        if (index.Value < 0)
-            throw new InvalidOperationException(context + " is missing from the native combo");
-        string error = ChangeComboSelection(combo, (uint)index.Value, true);
-        if (error != null)
-            throw new InvalidOperationException(context + ": " + error);
-        if (GetDlgCtrlID(combo) != controlId || GetParent(combo) != parent)
-            throw new InvalidOperationException(context + " was replaced during selection");
+    public static bool ToggleFont(IntPtr list, uint row) {
         UIntPtr result;
-        if (QueryControl(combo, 0x0147, UIntPtr.Zero, IntPtr.Zero,
-            ControlMessageFlags, 2000, out result) == IntPtr.Zero)
-            throw new InvalidOperationException(context + ": CB_GETCURSEL failed (Win32 " +
-                Marshal.GetLastWin32Error() + ")");
-        if (result.ToUInt64() != (uint)index.Value)
-            throw new InvalidOperationException(context + " ended on index " + result + ", expected " + index.Value);
+        return QueryControl(list, 0x0186, (UIntPtr)row, IntPtr.Zero, ControlMessageFlags, 2000, out result) != IntPtr.Zero
+            && result.ToUInt64() == row
+            && QueryControl(list, 0x0100, (UIntPtr)0x20u, IntPtr.Zero, ControlMessageFlags, 3000, out result) != IntPtr.Zero;
     }
     public static string ControlText(IntPtr window) {
         var buffer = new StringBuilder(2048);
@@ -220,13 +201,14 @@ public static class WanxiangPathCheck {
         return ReadControlText(window, 0x000D, (UIntPtr)(uint)buffer.Capacity, buffer,
             0x0002, 2000, out result) == IntPtr.Zero ? null : buffer.ToString();
     }
-    public static IntPtr[] FindEdits(IntPtr parent) {
+    public static IntPtr[] FindEdits(IntPtr parent) { return FindFields(parent, "Edit"); }
+    public static IntPtr[] FindFields(IntPtr parent, string type) {
         var matches = new System.Collections.Generic.List<IntPtr>();
         EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
             if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
             var cls = new StringBuilder(64);
             GetClassName(window, cls, cls.Capacity);
-            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(cls.ToString(), type, StringComparison.OrdinalIgnoreCase))
                 matches.Add(window);
             return true;
         }, IntPtr.Zero);
@@ -860,7 +842,7 @@ function Check-ResourceManagement {
                 [void](Wait-GuideControl $settings $window 'Button' '应用')
                 # Reopen the first rule in the editor and explicitly update it.
                 [void][WanxiangPathCheck]::SetControlText($entry, 'ci_preference_one')
-                $state = @([WanxiangPathCheck]::FindFontCombos($window, '开启') | Where-Object {
+                $state = @([WanxiangPathCheck]::FindCombosWith($window, '开启') | Where-Object {
                     [WanxiangPathCheck]::ComboItemIndex($_, '开启') -eq 0 -and
                     [WanxiangPathCheck]::ComboItemIndex($_, '关闭') -eq 1
                 })
@@ -1519,73 +1501,55 @@ try {
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '配色')
         Click-GuideButton $fontSettings $fontWindow '候选样式'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '候选排列')
-        foreach ($label in @('字体与字号', '候选文字', '候选序号', '注释文字', '聪明的输入法懂我心意')) {
-            [void](Wait-GuideControl $fontSettings $fontWindow 'Static' $label)
-        }
-        if ([WanxiangPathCheck]::FindComboWith($fontWindow, '统一自定义字体') -ne [IntPtr]::Zero) {
-            throw 'Legacy font mode selector remained'
-        }
-        Click-GuideButton $fontSettings $fontWindow '字体回退与字重'
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '收起字体高级设置')
-        # Prefer the exact reported family; Server CI images may not have
-        # Microsoft's optional East Asian fonts. Exercise real installed fonts
-        # even on those images, and explicitly report which families ran.
-        $primaryFont = $null
-        foreach ($family in @('微软雅黑', 'Microsoft YaHei', 'Segoe UI', 'Arial')) {
-            $matches = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $family))
-            if ($matches.Count -eq 4) { $primaryFont = $family; break }
-        }
-        if (-not $primaryFont) { throw 'Could not find three installed-font selectors' }
-        $alternateFont = $null
-        foreach ($family in @('Arial', 'Segoe UI', 'Tahoma')) {
-            if ($family -ne $primaryFont -and
-                @([WanxiangPathCheck]::FindFontCombos($fontWindow, $family)).Count -eq 4) {
-                $alternateFont = $family; break
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '字体与字号')
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '聪明的输入法懂我心意')
+        foreach ($role in @('候选文字', '候选序号', '注释文字')) {
+            Click-GuideButton $fontSettings $fontWindow $role
+            [void](Wait-GuideControl $fontSettings $fontWindow 'Static' "$role · 使用顺序")
+            $lists = @([WanxiangPathCheck]::FindFields($fontWindow, 'ListBox'))
+            $edits = @([WanxiangPathCheck]::FindEdits($fontWindow))
+            if ($lists.Count -ne 2 -or $edits.Count -lt 4) { throw "Missing font picker for $role" }
+            $available, $ordered = $lists
+            $search = $edits[3]
+            $initial = [WanxiangPathCheck]::ListCount($ordered)
+            if ($initial -lt 1 -or [WanxiangPathCheck]::ListItemIndex($ordered, 'Microsoft YaHei', $true) -ne 0) {
+                throw "A restricted mapping occupied the first ordinary font slot for $role"
             }
-        }
-        if (-not $alternateFont) { throw 'No second installed family for font-switch regression' }
-        Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
-        Write-Host "Testing native font switches: [$primaryFont] and [$alternateFont]"
-        $fontCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-        if ($fontCombos.Count -ne 3) { throw 'Expected three native font selectors' }
-        foreach ($family in @($alternateFont, $primaryFont, $alternateFont, $primaryFont)) {
-            foreach ($combo in $fontCombos) {
-                [WanxiangPathCheck]::SelectFontFamily($combo, $family)
+            # Choose an installed font absent from the default chain. A space
+            # toggles the same checkbox as a click, without depending on focus.
+            $added = $null
+            foreach ($name in @('Tahoma', 'Verdana', 'Consolas', 'Calibri', 'Courier New')) {
+                if (-not [WanxiangPathCheck]::SetControlText($search, $name)) { throw 'Font search failed' }
+                $row = [WanxiangPathCheck]::ListItemIndex($available, $name, $true)
+                if ($row -ge 0 -and [WanxiangPathCheck]::ListItemIndex($ordered, $name, $true) -lt 0) {
+                    $added = $name
+                    break
+                }
             }
-            # Let owner-drawn preview and Windows paint messages run.
-            Start-Sleep -Milliseconds 150
-            if ($fontSettings.HasExited -or [WanxiangPathCheck]::FindSettingsWindow() -ne $fontWindow) {
-                throw "Settings crashed after selecting [$family]"
+            if (-not $added) { throw "No unused test font for $role" }
+            if (-not [WanxiangPathCheck]::ToggleFont($available, $row) -or
+                [WanxiangPathCheck]::ListItemIndex($ordered, $added, $true) -ne $initial) {
+                throw "Checking [$added] did not append it for $role"
             }
-            $now = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-            if (($now -join ',') -ne ($fontCombos -join ',')) {
-                throw 'Font family selection recreated the settings controls'
+            foreach ($move in @(@('置顶', 0), @('下移', 1), @('上移', 0), @('移除', -1))) {
+                Click-GuideButton $fontSettings $fontWindow $move[0]
+                $deadline = [DateTime]::UtcNow.AddSeconds(5)
+                do {
+                    Start-Sleep -Milliseconds 50
+                    $index = [WanxiangPathCheck]::ListItemIndex($ordered, $added, $true)
+                } while ($index -ne $move[1] -and [DateTime]::UtcNow -lt $deadline)
+                if ($index -ne $move[1]) { throw "Unexpected [$added] index $index after $($move[0]) for $role" }
             }
+            if ([WanxiangPathCheck]::ListCount($ordered) -ne $initial -or
+                [WanxiangPathCheck]::ListItemIndex($ordered, 'Microsoft YaHei', $true) -ne 0 -or
+                $fontSettings.HasExited) { throw "Font controls or order lost for $role" }
         }
-        Click-GuideButton $fontSettings $fontWindow '字体回退与字重'
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '收起字体高级设置')
-        $advancedCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-        $advancedEdits = @([WanxiangPathCheck]::FindEdits($fontWindow))
-        if ($advancedCombos.Count -ne 4 -or $advancedEdits.Count -lt 6) {
-            throw 'Advanced font controls missing'
+        Click-GuideButton $fontSettings $fontWindow '注释文字'
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (@([WanxiangPathCheck]::FindFields($fontWindow, 'ListBox')).Count -gt 0) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Font picker did not close' }
+            Start-Sleep -Milliseconds 50
         }
-        # The first three edits are sizes; the next three are font expressions.
-        # Preserve existing fallback ranges and attributes when changing family.
-        $expression = $advancedEdits[3]
-        $before = [WanxiangPathCheck]::ControlText($expression)
-        if (-not $before -or ($before -split '[,:]', 2)[0].Trim() -ne $primaryFont) {
-            throw "Candidate draft did not match the selected family: [$before]"
-        }
-        $suffixIndex = $before.IndexOfAny([char[]]',:')
-        $expected = if ($suffixIndex -lt 0) { $alternateFont } else { $alternateFont + $before.Substring($suffixIndex) }
-        [WanxiangPathCheck]::SelectFontFamily($advancedCombos[0], $alternateFont)
-        $actual = [WanxiangPathCheck]::ControlText($expression)
-        if ($actual -ne $expected) {
-            throw "Advanced font expression did not update in place. Expected [$expected], got [$actual]."
-        }
-        Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
         $size = Wait-GuideControl $fontSettings $fontWindow 'Edit' $null
         if (-not [WanxiangPathCheck]::SetControlText($size, '201')) {
             throw 'Embedded font size editor was not editable'
@@ -1595,7 +1559,7 @@ try {
             throw 'Invalid embedded font size was accepted'
         }
         Click-GuideButton $fontSettings $fontWindow '恢复候选样式默认'
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '候选文字')
         if ([WanxiangPathCheck]::FindControl($fontWindow, 'Button', '应用') -ne [IntPtr]::Zero) {
             throw 'Reset should restore an unchanged draft on a clean installation'
         }
@@ -1604,7 +1568,7 @@ try {
         }
         if (-not [WanxiangPathCheck]::PostMessage($fontWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
             -not $fontSettings.WaitForExit(5000)) { throw 'General settings did not close normally' }
-        Write-Host 'Verified repeated native font switches, advanced draft synchronization and simplified preview in native settings.'
+        Write-Host 'Verified all three font lists, search, check, reorder, remove, draft validation and reset.'
     } finally {
         if (-not $fontSettings.HasExited) { Stop-Process -Id $fontSettings.Id -Force -ErrorAction SilentlyContinue }
         $fontSettings.Dispose()

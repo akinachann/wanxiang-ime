@@ -121,7 +121,7 @@ class VoiceInputDialogsTest {
         }
         shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         val root = File(noBackup, "offline-voice")
-        val version = "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+        val version = "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
         val model = File(root, version).apply { mkdirs() }
         val tokens = File(model, OfflineVoiceModel.TOKENS).apply { writeText("sample") }
         val other = File(root, "other-version").apply { writeText("keep") }

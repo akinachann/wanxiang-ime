@@ -382,7 +382,7 @@ void testCodeChoiceDetails() {
 #endif
 }
 
-void testCodeChoiceSecondLayer() {
+void testLegacyCodeChoiceProgression() {
 #ifdef RIME_EVO_CODE_CHOICE_DETAILS
     f = {};
     auto a = api();
@@ -415,16 +415,9 @@ void testCodeChoiceSecondLayer() {
     CHECK(f.rawReads == 0);
 
     state = engine.action(1, state.revision, 4, 0, "");
-    CHECK(state.handled && state.tabs.size() == 2 && state.tabs[0] == "ni9");
-    CHECK(engine.setCodeChoiceSecondLayer(false));
-    state = engine.action(1, state.revision, 13, 0, "");
-    CHECK(state.tabs == std::vector<std::string>{"hao"});
+    CHECK(state.handled && state.tabs == std::vector<std::string>{"hao"});
     CHECK(f.rawInput == "ni'426");
-    CHECK(engine.setCodeChoiceSecondLayer(true));
-    state = engine.action(1, state.revision, 13, 0, "");
-    CHECK(state.tabs.size() == 2 && state.tabs[0] == "ni9");
 
-    CHECK(engine.setCodeChoiceSecondLayer(false));
     f.rawInput = "64426";
     state = engine.key(1, '6', 0, false);
     CHECK(state.tabs == std::vector<std::string>{"ni"});
@@ -455,23 +448,19 @@ void testPositionedCodeChoices() {
     a.select_code_choice = nullptr;
     a.get_caret_pos = [](RimeSessionId) -> size_t { return f.rawCaret; };
     a.get_code_choice_graph = [](RimeSessionId, size_t from, RimeCodeChoiceGraph* graph) -> Bool {
-        static char m[] = "m", selectedM[] = "m'";
         static char mang[] = "mang", selectedMang[] = "mǎng'", alias[] = "mǎng";
         static char ma[] = "ma", selectedMa[] = "ma'";
         static char de[] = "de", selectedDe[] = "de'";
         static RimeCodeChoiceNode first[] = {
-            {{{0, 1, m, selectedM}, nullptr}, True},
-            {{{0, 1, ma, selectedMa}, nullptr}, False},
-            {{{0, 1, mang, selectedMang}, alias}, False},
+            {{{0, 1, ma, selectedMa}, nullptr}, True},
+            {{{0, 1, mang, selectedMang}, alias}, True},
         };
-        static RimeCodeChoiceRelation narrower[] = {{0, 1, nullptr}, {1, 2, alias}};
         static RimeCodeChoiceNode next;
         *graph = {};
         graph->editable_start = confirmed;
         queried.push_back(from);
         if (!from && f.rawInput.compare(0, 1, "5") == 0 && !confirmed) {
-            graph->nodes = first; graph->num_nodes = 3;
-            graph->relations = narrower; graph->num_relations = 2;
+            graph->nodes = first; graph->num_nodes = 2;
         } else if (from + 2 <= f.rawCaret && f.rawInput.compare(from, 2, "33") == 0) {
             next = {{{from, from + 2, de, selectedDe}, nullptr}, True};
             graph->nodes = &next; graph->num_nodes = 1;
@@ -488,24 +477,17 @@ void testPositionedCodeChoices() {
     auto state = engine.begin(1, "editor");
     f.rawInput = "533tail"; f.rawCaret = 3;
     state = engine.key(1, '5', 0, false);
-    CHECK(state.tabs == std::vector<std::string>{"m"});
-    state = engine.action(1, state.revision, 4, 0, "");
-    CHECK(state.handled && f.rawInput == "m'33tail" && f.rawCaret == 4);
-    CHECK((state.tabs == std::vector<std::string>{"de", "ma", "mang"}));
-    CHECK(state.tabAliases[2] == "mǎng" && queried.back() == 2);
-    const auto beforeToggle = queried.size();
-    CHECK(engine.setCodeChoiceSecondLayer(false));
+    CHECK((state.tabs == std::vector<std::string>{"ma", "mang"}));
+    CHECK(state.tabAliases[1] == "mǎng");
+    const auto beforeRefresh = queried.size();
     state = engine.action(1, state.revision, 13, 0, "");
-    CHECK(state.tabs == std::vector<std::string>{"de"});
-    CHECK(engine.setCodeChoiceSecondLayer(true));
-    state = engine.action(1, state.revision, 13, 0, "");
-    CHECK(state.tabs.size() == 3 && queried.size() == beforeToggle);
+    CHECK(state.tabs.size() == 2 && queried.size() == beforeRefresh);
 
     f.rejectCodeChoice = true;
-    state = engine.action(1, state.revision, 4, 2, "");
-    CHECK(!state.handled && f.rawInput == "m'33tail" && f.rawCaret == 4);
+    state = engine.action(1, state.revision, 4, 1, "");
+    CHECK(!state.handled && f.rawInput == "533tail" && f.rawCaret == 3);
     f.rejectCodeChoice = false;
-    state = engine.action(1, state.revision, 4, 2, "");
+    state = engine.action(1, state.revision, 4, 1, "");
     CHECK(state.handled && f.rawInput == "mǎng'33tail" && f.rawCaret == 8);
     CHECK(state.tabs == std::vector<std::string>{"de"} && queried.back() == 6);
     f.rawCaret = 6;
@@ -515,7 +497,8 @@ void testPositionedCodeChoices() {
     f.rawInput = "533"; f.rawCaret = 3;
     state = engine.key(1, '5', 0, false);
     state = engine.action(1, state.revision, 4, 0, "");
-    confirmed = 2;
+    CHECK(state.handled && f.rawInput == "ma'33");
+    confirmed = 3;
     state = engine.key(1, ' ', 0, false);
     CHECK(state.tabs == std::vector<std::string>{"de"});
     engine.stop();
@@ -1471,7 +1454,7 @@ int main(int argc, char** argv) {
         if (argc != 1) { std::cerr << "usage: engine-test [--statistics]\n"; return 2; }
         testUserDictionarySyncId();
         testEditorContext();
-        testInputContract(); testCodeChoiceDetails(); testCodeChoiceSecondLayer(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testSyncDirectoryIsReadFromRime(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
+        testInputContract(); testCodeChoiceDetails(); testLegacyCodeChoiceProgression(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testSyncDirectoryIsReadFromRime(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

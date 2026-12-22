@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="offline_voice_settings_summary">Hold Space to speak and manage the offline model</string>
+    <string name="offline_voice_settings_summary">Hold Space to speak, choose a service or manage the offline model</string>
     <string name="offline_voice_name">Wanxiang offline voice</string>
     <string name="offline_voice_source">On-device recognition</string>
     <string name="offline_voice_download_message">Download the Chinese–English model (about %1$s). Voice audio stays on this device.</string>
@@ -18,7 +18,19 @@
     <string name="offline_voice_download_done">Model ready. Hold Space to speak.</string>
     <string name="offline_voice_download_failed">Unable to download the voice model. Try again.</string>
     <string name="offline_voice_storage">Free some storage and try the model download again.</string>
-    <string name="offline_voice_unlock_required">Unlock the device to use offline voice.</string>
+    <string name="offline_voice_unlock_required">Unlock the device to use voice input.</string>
     <string name="offline_voice_recognition_failed">Offline voice recognition failed.</string>
-    <string name="js_plugin_import_requires_app">The script must provide a JavaScript tool.</string>
+    <string name="js_plugin_import_requires_app">The script declares neither a tool nor a voice service.</string>
+    <string name="js_voice_import_failed_no_hosts">Script declares no valid host</string>
+    <string name="js_voice_network_message">%1$s can send audio and saved credentials to these hosts:\n\n%2$s\n\nOnly approve hosts you trust.</string>
+    <string name="js_voice_provider_doubao_asr">Doubao ASR</string>
+    <string name="js_voice_provider_tencent_asr">Tencent Cloud ASR</string>
+    <string name="js_voice_provider_qwen_asr">Qwen ASR</string>
+    <string name="voice_service_title">Voice service</string>
+    <string name="voice_invalid_field">Check the required field %1$s.</string>
+    <string name="voice_save">Save and authorize</string>
+    <string name="voice_save_hint">Changes take effect only after saving. Check the destinations before authorizing.</string>
+    <string name="voice_saved">Saved. Select this service in Voice input.</string>
+    <string name="voice_save_failed">Could not save. Check the plugin settings and try again.</string>
+    <string name="voice_secret_pending">Entered, pending save</string>
 </resources>

@@ -177,6 +177,13 @@ def verify(path):
                     if line.strip() and not line.lstrip().startswith("#")]
         assert settings == ["config_version: '0'", "schema_list: []"], "Shared workspace must be empty"
         descriptor = json.loads(apk.read("assets/descriptor.json"))
+        for service in ("doubao", "tencent", "qwen"):
+            script_name = f"assets/bundled/js-voice/{service}-asr.js"
+            assert script_name in names and b"voice.asr" in apk.read(script_name), f"Missing JS voice service: {service}"
+        number_rules = "assets/offline-voice/number-itn.fst"
+        assert number_rules in names and apk.getinfo(number_rules).file_size > 0, (
+            "Missing offline voice number rules"
+        )
         voice_license_files = {
             "X-ASR-LICENSE.txt", "sherpa-onnx-LICENSE.txt",
             "onnxruntime-LICENSE.txt", "onnxruntime-ThirdPartyNotices.txt",

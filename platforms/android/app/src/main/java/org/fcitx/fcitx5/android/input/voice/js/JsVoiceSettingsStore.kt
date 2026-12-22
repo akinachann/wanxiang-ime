@@ -25,7 +25,7 @@ internal object JsVoiceSettingsStore {
 
     fun secretKey(pluginId: String, field: String) = SECRET_PREFIX + pluginId + ":" + field
 
-    private fun prefs(): SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    internal fun prefs(): SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private fun keysOf(pluginId: String, prefix: String): Map<String, String> {
         val head = prefix + pluginId + ":"
@@ -54,7 +54,7 @@ internal object JsVoiceSettingsStore {
 
     fun secretState(pluginId: String, field: String): SecretState =
         if (!prefs().contains(secretKey(pluginId, field))) SecretState.MISSING
-        else if (secret(pluginId, field) == null) SecretState.UNAVAILABLE else SecretState.READY
+        else if (secret(pluginId, field).isNullOrBlank()) SecretState.UNAVAILABLE else SecretState.READY
 
     fun hasSecret(pluginId: String, field: String): Boolean =
         secretState(pluginId, field) == SecretState.READY

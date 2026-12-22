@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="offline_voice_settings_summary">按住空格说话，管理离线语音模型</string>
+    <string name="offline_voice_settings_summary">长按空格说话，选择语音服务或管理离线模型</string>
     <string name="offline_voice_name">万象离线语音</string>
     <string name="offline_voice_source">本地识别</string>
     <string name="offline_voice_download_message">下载中英双语模型，约 %1$s。语音在本机识别。</string>
@@ -18,7 +18,19 @@
     <string name="offline_voice_download_done">模型已就绪，按住空格说话。</string>
     <string name="offline_voice_download_failed">语音模型下载失败，请重试。</string>
     <string name="offline_voice_storage">存储空间不足，清理空间后再试。</string>
-    <string name="offline_voice_unlock_required">请先解锁设备再使用离线语音。</string>
+    <string name="offline_voice_unlock_required">请先解锁设备再使用语音输入。</string>
     <string name="offline_voice_recognition_failed">离线语音识别失败。</string>
-    <string name="js_plugin_import_requires_app">这个脚本没有声明 JS 工具。</string>
+    <string name="js_plugin_import_requires_app">脚本未声明 JS 工具或语音识别服务。</string>
+    <string name="js_voice_import_failed_no_hosts">脚本没有声明任何合法域名</string>
+    <string name="js_voice_network_message">%1$s 可以向以下主机发送音频和已保存的凭据：\n\n%2$s\n\n只批准你信任的主机。</string>
+    <string name="js_voice_provider_doubao_asr">豆包语音</string>
+    <string name="js_voice_provider_tencent_asr">腾讯云语音</string>
+    <string name="js_voice_provider_qwen_asr">通义千问语音</string>
+    <string name="voice_service_title">语音服务</string>
+    <string name="voice_invalid_field">请检查「%1$s」是否已正确填写。</string>
+    <string name="voice_save">保存并授权</string>
+    <string name="voice_save_hint">修改后请在这里确认接收音频的域名并保存。未保存的修改不会生效。</string>
+    <string name="voice_saved">已保存，可在「语音输入 → 语音服务」中选择。</string>
+    <string name="voice_save_failed">保存失败，请检查插件配置后重试。</string>
+    <string name="voice_secret_pending">已输入，待保存</string>
 </resources>

@@ -71,7 +71,7 @@ internal object JsVoicePluginStore {
     private fun fileName(id: String, digest: String?) =
         if (digest == null) "$id.js" else "$id.$digest.js"
 
-    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
+    internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
     /** Serialize preferences and scripts under the same lock as import/delete. */
@@ -159,6 +159,10 @@ internal object JsVoicePluginStore {
         val previous = prefs().getString(KEY_PREFIX + id, null)
         val previousFile = scriptFile(id)
         val previousRecord = previous?.let(JsVoicePluginRecord::decode)
+        // Import validation normally reports this with a precise message. Keep the storage layer
+        // as the final invariant too: callers must not strand a saved voice-provider selection by
+        // replacing an existing voice plugin with an app-only record.
+        if (previousRecord?.meta?.voiceAsr != null && record.meta.voiceAsr == null) return false
         val stored = record.copy(
             scriptDigest = digest(bytes),
             overridesBuiltIn = record.overridesBuiltIn || previousRecord?.overridesBuiltIn == true,

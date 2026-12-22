@@ -306,10 +306,6 @@ extern "C" JNIEXPORT jobject JNICALL JNI_METHOD(action)(JNIEnv* env, jobject, jl
     try { return snapshot(env, instance().action(generation, revision, action, index, string(env, value), statistics)); }
     catch (const std::exception& e) { error(env, e); return nullptr; }
 }
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(setCodeChoiceSecondLayer)(JNIEnv* env, jobject, jboolean enabled) {
-    try { return instance().setCodeChoiceSecondLayer(enabled); }
-    catch (const std::exception& e) { error(env, e); return false; }
-}
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(deploy)(JNIEnv* env, jobject) {
     try { const bool ok = instance().deploy(); clearSnapshotCache(env); return ok; }
     catch (const std::exception& e) { error(env, e); return false; }

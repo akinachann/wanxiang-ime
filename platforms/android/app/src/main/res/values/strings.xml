@@ -412,8 +412,6 @@
     <string name="show_lang_switch_key">Show schema switch key</string>
     <string name="horizontal_candidate_style">Horizontal candidate style</string>
     <string name="code_choice_settings">Code selector</string>
-    <string name="code_choice_second_layer">Second-level filtering</string>
-    <string name="code_choice_second_layer_summary">Show finer options for a code after selecting it.</string>
     <string name="code_choice_display">Filter label display</string>
     <string name="code_choice_display_original">Input codes</string>
     <string name="code_choice_display_converted">Readable labels</string>
@@ -1226,14 +1224,14 @@
     <string name="js_voice_undeclared_host">The plugin connects to hosts that are not allowed: %1$s</string>
 
     <string name="js_voice_plugins_title">JavaScript plugin settings</string>
-    <string name="js_voice_plugins_summary">Manage built-in and imported JavaScript tools</string>
+    <string name="js_voice_plugins_summary">Manage JS tools and voice services</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">Remove plugin?</string>
     <string name="js_voice_plugins_delete_message">%1$s will be removed. Saved settings and keys are kept.</string>
     <string name="js_voice_plugins_delete_confirm">Remove</string>
     <string name="js_voice_plugins_deleted">Removed %1$s</string>
     <string name="js_voice_import">Import plugin…</string>
-    <string name="js_voice_import_summary">Choose a JavaScript tools (.js) file</string>
+    <string name="js_voice_import_summary">Choose a JavaScript tool or voice service (.js)</string>
     <string name="js_voice_import_loading">Checking plugin…</string>
     <string name="js_voice_import_dialog_title">Import plugin</string>
     <string name="js_voice_import_dialog_confirm">Import</string>

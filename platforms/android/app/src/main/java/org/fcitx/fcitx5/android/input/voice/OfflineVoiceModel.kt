@@ -32,15 +32,18 @@ internal object OfflineVoiceModel {
     const val JOINER = "joiner.int8.onnx"
     const val TOKENS = "tokens.txt"
 
-    private const val VERSION = "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+    private const val CHUNK_MS = 160
+    const val TAIL_PADDING_MS = CHUNK_MS * 4
+    private const val VERSION = "sherpa-onnx-x-asr-${CHUNK_MS}ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+    private const val PREVIOUS_VERSION = "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
     private const val ARCHIVE = "$VERSION.tar.bz2"
     private const val MIRROR = "https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/model/$ARCHIVE"
     private const val UPSTREAM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$ARCHIVE"
     private val asset = ReleaseAsset(
         name = ARCHIVE,
         browserDownloadUrl = UPSTREAM,
-        sizeBytes = 133_895_136,
-        sha256 = "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74",
+        sizeBytes = 133_898_007,
+        sha256 = "8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399",
     )
     private val fileSizes = mapOf(
         ENCODER to 155_278_641L,
@@ -125,6 +128,9 @@ internal object OfflineVoiceModel {
                 } finally {
                     stage.deleteRecursively()
                 }
+            }
+            if (!File(root, PREVIOUS_VERSION).deleteRecursively()) {
+                Timber.w("Cleaning previous offline voice model failed")
             }
             runCatching {
                 downloaded.removeEmptyDirectory()

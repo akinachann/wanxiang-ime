@@ -36,6 +36,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceUi
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModel
 import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModelDialog
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSelection
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.webeditor.ImeWebEditorBridgeServer
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
@@ -110,6 +111,8 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
         }
 
         if (group == GROUP_VOICE) {
+            addTool(screen, VOICE_SERVICE_KEY, R.string.voice_service_title,
+                R.string.offline_voice_model_title, ::chooseVoiceService)
             addTool(
                 screen,
                 "tool_js_voice_plugins",
@@ -149,6 +152,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "tool_popup_editor" -> R.drawable.ic_baseline_emoji_symbols_24
                 "tool_web_editor_bridge" -> R.drawable.ic_baseline_code_24
                 "tool_js_voice_plugins" -> R.drawable.ic_baseline_extension_24
+                VOICE_SERVICE_KEY -> R.drawable.ic_baseline_keyboard_voice_24
                 OFFLINE_VOICE_MODEL_KEY -> R.drawable.ic_settings_line_database
                 else -> continue
             }
@@ -172,6 +176,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
     override fun onResume() {
         super.onResume()
         if (group == GROUP_VOICE) {
+            refreshVoiceService()
             val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput
             findPreference<ListPreference>(preferred.key)?.let {
                 ManagedPreferenceUi.VoiceInputList.refreshEntries(it)
@@ -187,6 +192,42 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
     }
 
     // ---- helpers ----
+
+    private fun refreshVoiceService() {
+        val service = findPreference<Preference>(VOICE_SERVICE_KEY) ?: return
+        val unlocked = OfflineVoiceModel.isUnlocked(requireContext())
+        service.isEnabled = unlocked
+        if (!unlocked) {
+            service.setSummary(R.string.offline_voice_unlock_required)
+            return
+        }
+        val selected = JsVoiceSelection.selected()
+        service.summary = selected?.label ?: getString(R.string.offline_voice_model_title)
+    }
+
+    private fun chooseVoiceService() {
+        if (!OfflineVoiceModel.isUnlocked(requireContext())) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val choices = withContext(Dispatchers.IO) { JsVoiceSelection.available() }
+            if (!isResumed) return@launch
+            val labels = listOf(getString(R.string.offline_voice_model_title)) + choices.map { it.label }
+            val selected = JsVoiceSelection.selected()
+            val checked = choices.indexOfFirst { it.id == selected?.id } + 1
+            SettingsChoiceDialogBuilder(requireContext())
+                .setTitle(R.string.voice_service_title)
+                .setSettingsChoices(labels.toTypedArray(), checked) { dialog, index ->
+                    dialog.dismiss()
+                    val choice = if (index == 0) null else choices[index - 1]
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val saved = withContext(Dispatchers.IO) { JsVoiceSelection.select(choice) }
+                        if (!saved) toast(getString(R.string.voice_save_failed))
+                        refreshVoiceService()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
 
     private fun refreshOfflineVoiceModel(preference: Preference? = findPreference(OFFLINE_VOICE_MODEL_KEY)) {
         preference ?: return
@@ -334,6 +375,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
 
         /** 语音输入：从 [GROUP_TOOLBAR] 拆出，语音是一种输入方式而非工具栏属性。 */
         const val GROUP_VOICE = 6
+        internal const val VOICE_SERVICE_KEY = "voice_input_service"
         internal const val OFFLINE_VOICE_MODEL_KEY = "offline_voice_model"
 
         val KEYS_BY_GROUP: Map<Int, Set<String>> = mapOf(

@@ -503,12 +503,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     }
 
     inner class CodeChoices : ManagedPreferenceCategory(R.string.code_choice_settings, sharedPreferences) {
-        val secondLayer = switch(
-            R.string.code_choice_second_layer,
-            "code_choice_second_layer",
-            true,
-            R.string.code_choice_second_layer_summary,
-        )
         val display = enumList(
             R.string.code_choice_display,
             "code_choice_display",

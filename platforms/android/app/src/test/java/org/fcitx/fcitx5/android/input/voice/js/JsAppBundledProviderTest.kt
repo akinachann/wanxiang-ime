@@ -132,9 +132,10 @@ class JsAppBundledProviderTest {
         } finally { JsVoicePluginStore.delete("llm-assistant"); JsVoiceProviders.reload() }
     }
 
-    @Test fun bundledCatalogueContainsNoCloudSpeechProvider() {
-        val retired = setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr")
-        assertTrue(JsVoiceProviders.builtInIds().intersect(retired).isEmpty())
-        assertTrue(JsVoiceProviders.all().all { it.apps.isNotEmpty() })
+    @Test fun bundledVoiceServicesAreSeparateFromTextTools() {
+        val voice = JsVoiceProviders.all().filter { it.hasVoice }
+        assertEquals(setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr"), voice.map { it.id }.toSet())
+        assertTrue(voice.all { it.apps.isEmpty() && it.hosts.isNotEmpty() && it.sampleRate == 16000 })
+        assertTrue(JsAppSelection.available().none { it.first.hasVoice })
     }
 }

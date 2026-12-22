@@ -200,11 +200,29 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         Timber.w(it, "Failed to release a macro key")
     }
 
+    private var voiceWarmup: Job? = null
+
+    private fun prepareVoiceInput() {
+        voiceWarmup?.cancel()
+        val editor = editorSession.capture() ?: return
+        voiceWarmup = lifecycleScope.launch {
+            // Let the first keyboard frames draw. Ignore transient focus changes and hidden windows.
+            delay(80L)
+            if (editor.isCurrent()) VoiceInputProviderManager.prewarm(this@FcitxInputMethodService)
+        }
+    }
+
+    private fun finishVoiceInput() {
+        voiceWarmup?.cancel()
+        voiceWarmup = null
+        if (VoiceInputProviderManager.isActive()) VoiceInputProviderManager.stop(this)
+    }
+
     private fun endEditorWork() {
         statisticsStore?.endSession()
         jsAppDismiss?.invoke()
         macroInput.cancelAll()
-        if (VoiceInputProviderManager.isActive()) VoiceInputProviderManager.stop(this)
+        finishVoiceInput()
     }
     private var pendingCandidatePagingMode: Int? = null
     private var appliedCandidatePagingMode: Int? = null
@@ -557,7 +575,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun replaceInputView(theme: Theme): InputView {
         // An input view swap ends the touch stream before the old keyboard loses its listeners.
-        VoiceInputProviderManager.cancelOfflineHold(this)
+        VoiceInputProviderManager.cancelVoiceHold(this)
         val startedAt = SystemClock.elapsedRealtime()
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)
@@ -1621,6 +1639,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onWindowShown() {
         super.onWindowShown()
         FcitxDaemon.setKeyboardWindowVisible(true)
+        prepareVoiceInput()
         highlightColor =
             styledColorOrDefault(android.R.attr.colorAccent, DefaultHighlightColor).alpha(0.4f)
         InputFeedbacks.syncSystemPrefs()
@@ -1628,6 +1647,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onWindowHidden() {
+        finishVoiceInput()
         FcitxDaemon.setKeyboardWindowVisible(false)
         super.onWindowHidden()
     }
@@ -2287,6 +2307,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             Timber.d("onStartInputView: restarting=$restarting")
             // A hidden keyboard may return without a new onStartInput.
             prefetchEditorContext()
+            prepareVoiceInput()
             MainService.startSyncService(this, "ime-start-input-view", imeSyncActive = true)
             ensurePreferredVoiceInputProviderAvailable()
             postFcitxSessionJob(inputSessionGeneration) {
@@ -2646,9 +2667,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         macroInput.cancelAll()
         onBackspaceGuardSessionChanged()
         MainService.stopSyncService(this)
-        if (VoiceInputProviderManager.isActive()) {
-            VoiceInputProviderManager.stop(this)
-        }
+        finishVoiceInput()
         decorLocationUpdated = false
         anchorPosition.fill(0f)
         inputDeviceManager.onFinishInputView()
