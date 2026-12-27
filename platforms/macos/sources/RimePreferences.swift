@@ -180,11 +180,19 @@ enum RimePreferences {
     var path = [CChar](repeating: 0, count: capacity)
     rime.get_user_data_dir_s(&path, capacity)
     let directory = String(cString: path)
-    guard !directory.isEmpty else { return false }
+    path = [CChar](repeating: 0, count: capacity)
+    rime.get_staging_dir_s(&path, capacity)
+    let staged = String(cString: path)
+    guard !directory.isEmpty, !staged.isEmpty else { return false }
     let file = URL(fileURLWithPath: directory).appendingPathComponent("squirrel.custom.yaml")
-    let exists = FileManager.default.fileExists(atPath: file.path)
+    let compiled = URL(fileURLWithPath: staged).appendingPathComponent("squirrel.yaml")
+    let manager = FileManager.default
+    let exists = manager.fileExists(atPath: file.path)
+    let compiledExists = manager.fileExists(atPath: compiled.path)
     let previous = try? Data(contentsOf: file)
-    guard (!exists || previous != nil), levers.load_settings(settings) || !exists else { return false }
+    let previousCompiled = try? Data(contentsOf: compiled)
+    guard (!exists || previous != nil), (!compiledExists || previousCompiled != nil),
+          levers.load_settings(settings) || !exists else { return false }
 
     if let theme {
       switch theme {
@@ -211,19 +219,85 @@ enum RimePreferences {
     }
     guard levers.save_settings(settings) else { return false }
     guard let saved = try? Data(contentsOf: file), saved != previous else { return false }
-    if rime.deploy_config_file("squirrel.yaml", "config_version") { return true }
+    do {
+      if try deployAppearance(rime, file: file, saved: saved, compiled: compiled,
+                              previous: previousCompiled, changes: changes, theme: theme) {
+        return true
+      }
+    } catch {
+      NSLog("Could not deploy the macOS configuration: %@", String(describing: error))
+    }
 
-    // Restore only the file just written, in case an external editor has since changed it.
+    // An external editor may have written a newer source while deployment ran.
     if (try? Data(contentsOf: file)) == saved {
       do {
         if let previous { try previous.write(to: file, options: .atomic) }
-        else { try FileManager.default.removeItem(at: file) }
-        _ = rime.deploy_config_file("squirrel.yaml", "config_version")
+        else { try manager.removeItem(at: file) }
+        if (try? Data(contentsOf: compiled)) != previousCompiled {
+          if let previousCompiled { try previousCompiled.write(to: compiled, options: .atomic) }
+          else if manager.fileExists(atPath: compiled.path) { try manager.removeItem(at: compiled) }
+        }
       } catch {
         NSLog("Could not restore the previous macOS configuration: %@", String(describing: error))
       }
     }
     return false
+  }
+
+  private static func deployAppearance(_ rime: RimeApi_stdbool, file: URL, saved: Data, compiled: URL,
+                                       previous: Data?, changes: [(String, AppearanceValue)], theme: ThemeChange?) throws -> Bool {
+    guard rime.deploy_config_file("squirrel.yaml", "config_version") else { return false }
+    var actual = try Data(contentsOf: compiled)
+    if actual == previous {
+      // Like the Windows settings writer, handle librime's one-second timestamp checks.
+      // Unchanged output means the compiler skipped the save. Advance one tick and retry.
+      guard try Data(contentsOf: file) == saved,
+            let stamp = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else {
+        return false
+      }
+      try FileManager.default.setAttributes([.modificationDate: stamp.addingTimeInterval(1)], ofItemAtPath: file.path)
+      guard rime.deploy_config_file("squirrel.yaml", "config_version") else { return false }
+      actual = try Data(contentsOf: compiled)
+    }
+    guard actual != previous, let yaml = String(data: actual, encoding: .utf8) else { return false }
+
+    // Loading the compiled file directly avoids the shared, possibly pinned config cache.
+    var config = RimeConfig()
+    defer { if config.ptr != nil { _ = rime.config_close(&config) } }
+    guard rime.config_load_string(&config, yaml) else { return false }
+    func matches(_ path: String, _ value: AppearanceValue) -> Bool {
+      switch value {
+      case .text(let expected):
+        return rime.config_get_cstring(&config, path).map { String(cString: $0) } == expected
+      case .flag(let expected):
+        var actual = false
+        return rime.config_get_bool(&config, path, &actual) && actual == expected
+      case .number(let expected):
+        var actual: Double = 0
+        guard rime.config_get_double(&config, path, &actual) else { return false }
+        // Levers currently serializes doubles through ConfigValue::SetDouble.
+        return actual == expected || actual == Double(String(format: "%.6f", expected))
+      case .unset:
+        // Removing a customization restores that key's bundled value if it has one.
+        return true
+      }
+    }
+    guard changes.allSatisfy({ matches($0.0, $0.1) }) else { return false }
+    switch theme {
+    case .save(let draft):
+      let prefix = "preset_color_schemes/\(draft.id)"
+      return matches("\(prefix)/name", .text(draft.name.trimmingCharacters(in: .whitespacesAndNewlines))) &&
+        draft.colors.allSatisfy { matches("\(prefix)/\($0.key)", $0.value) }
+    case .remove(let id):
+      var iterator = RimeConfigIterator()
+      if rime.config_begin_map(&iterator, &config, "preset_color_schemes/\(id)") {
+        rime.config_end(&iterator)
+        return false
+      }
+      return true
+    case nil:
+      return true
+    }
   }
 
   private static func writeTheme(_ draft: CandidateThemeDraft, api: RimeApi_stdbool,

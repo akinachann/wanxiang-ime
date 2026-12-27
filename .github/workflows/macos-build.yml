@@ -83,6 +83,11 @@ jobs:
           command -v rsvg-convert >/dev/null || brew install librsvg
           bash platforms/macos/tools/build-package.sh "$RUNNER_TEMP/macos-sdk" \
             "$RUNNER_TEMP/macos-scheme" "$RUNNER_TEMP/wanxiang-macos"
+      - name: Install and exercise the package on Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          bash platforms/macos/tools/check-package.sh "$RUNNER_TEMP/wanxiang-macos/dist"
       - uses: actions/upload-artifact@v7
         with:
           name: wanxiang-ime-macos-universal-build
@@ -92,17 +97,9 @@ jobs:
           retention-days: 3
 
   install:
-    name: 安装与输入 · ${{ matrix.arch }}
+    name: 安装与输入 · x86_64
     needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-26-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -114,11 +111,9 @@ jobs:
           name: wanxiang-ime-macos-universal-build
           path: ${{ runner.temp }}/wanxiang-macos
       - name: Validate installer payload and run EVO using the installed app
-        env:
-          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          test "$(uname -m)" = "$ARCH"
+          test "$(uname -m)" = x86_64
           bash platforms/macos/tools/check-package.sh "$RUNNER_TEMP/wanxiang-macos"
 
   verified-package:

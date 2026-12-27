@@ -147,14 +147,20 @@ enum InstallationCheck {
                 "removing one application override preserves the others")
     style.close()
 
+    try require(RimePreferences.saveAppearance([("chord_duration", .number(0.1 + 0.2))]), "save fractional keyboard duration")
+    try require(style.openBaseConfig() && style.getDouble("chord_duration") == 0.3, "compiled fractional value is readable")
+    style.close()
+
     var draft = CandidateThemeDraft(theme: Scheme(id: "aqua", name: "Aqua"), dark: true, copy: true)
     draft.name = "CI 深色"
     draft.colors[ThemeColor.background.rawValue] = .text("0xff302010")
     let path = "preset_color_schemes/\(draft.id)"
     try require(RimePreferences.saveAppearance([("style/color_scheme_dark", .text(draft.id))], theme: .save(draft)),
                 "copy a built-in palette and select it for dark mode")
-    try require(style.openBaseConfig() && style.colorSchemes().contains { $0.id == draft.id && $0.name == draft.name },
-                "personal theme reloads")
+    try require(style.openBaseConfig(), "open compiled theme configuration")
+    try require(style.getString("style/color_scheme_dark") == draft.id, "saved theme is the active dark theme")
+    try require(style.getString("\(path)/name") == draft.name &&
+                style.colorSchemes().contains { $0.id == draft.id && $0.name == draft.name }, "personal theme reloads")
     try require(style.getString("\(path)/candidate_text_color") == style.getString("preset_color_schemes/aqua/candidate_text_color"),
                 "copy retains untouched theme colors")
     let dark = SquirrelTheme()

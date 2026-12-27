@@ -76,7 +76,7 @@ struct CandidateThemeDraft: Identifiable {
   var colors: [String: RimePreferences.AppearanceValue] = [:]
 
   var isExisting: Bool { id == source }
-  var hasChanges: Bool { !isExisting || name != originalName || !colors.isEmpty }
+  var hasChanges: Bool { !isExisting || name.trimmingCharacters(in: .whitespacesAndNewlines) != originalName || !colors.isEmpty }
 
   init(theme: Scheme, dark: Bool, copy: Bool) {
     self.source = theme.id

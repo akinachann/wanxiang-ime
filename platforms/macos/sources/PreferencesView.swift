@@ -501,11 +501,11 @@ struct PreferencesView: View {
         return model.frontend.applicationFlag(app, "inline") == true ? 1 : -1
       },
       set: { value in
-        model.frontend.setApplicationFlag(value == 0 ? true : nil, app: app, option: "no_inline")
-        model.frontend.setApplicationFlag(value == 1 ? true : nil, app: app, option: "inline")
+        model.frontend.setApplicationFlag(value < 0 ? nil : value == 0, app: app, option: "no_inline")
+        model.frontend.setApplicationFlag(value < 0 ? nil : value == 1, app: app, option: "inline")
       }
     )) {
-      Text("跟随全局").tag(-1)
+      Text("恢复默认").tag(-1)
       Text("启用").tag(1)
       Text("关闭").tag(0)
     }
@@ -517,7 +517,7 @@ struct PreferencesView: View {
       get: { model.frontend.applicationFlag(app, option).map { $0 ? 1 : 0 } ?? -1 },
       set: { value in model.frontend.setApplicationFlag(value < 0 ? nil : value == 1, app: app, option: option) }
     )) {
-      Text("跟随全局").tag(-1)
+      Text("恢复默认").tag(-1)
       Text(on).tag(1)
       Text(off).tag(0)
     }
