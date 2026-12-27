@@ -110,7 +110,14 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
             ("T 九零 S 三四", "T90S34"),
             ("型号 X 幺 Y 〇", "型号 X1Y0"),
             ("T九S三 A四B二", "T9S3 A4B2"),
+            ("T 三联网卡", "T3联网卡"),
+            ("t三联网卡", "t3联网卡"),
+            ("T 三 联网卡WiFi断了", "T3联网卡WiFi断了"),
+            ("T 3 联网卡", "T3联网卡"),
+            ("我用的是 A 二网卡", "我用的是 A2网卡"),
+            ("T 九 S 三联网卡", "T9S3联网卡"),
             ("选择A一会儿再说", "选择A一会儿再说"),
+            ("切到 B 三秒后再说", "切到 B 三秒后再说"),
             ("press T 九 and S 三", "press T 九 and S 三"),
         ):
             with self.subTest(text=text):

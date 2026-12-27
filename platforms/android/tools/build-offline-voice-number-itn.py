@@ -171,8 +171,13 @@ def build_rule():
     spoken = group + (pynutil.delete(separator) + group).plus
     spoken_codes = pynini.cdrewrite(spoken, code_left, spoken_right, sigma)
 
+    # A device name can disambiguate a single group, as in T 三联网卡.
+    device_type = pynini.union("联网卡", "网卡", "上网卡", "路由器", "交换机")
+    device_codes = pynini.cdrewrite(group + gap, code_left, device_type, sigma)
+
     return (
         calendar_year @ short_numbers @ whole_numbers @ decimal_numbers @ compact_codes @ spoken_codes
+        @ device_codes
     ).optimize()
 
 
