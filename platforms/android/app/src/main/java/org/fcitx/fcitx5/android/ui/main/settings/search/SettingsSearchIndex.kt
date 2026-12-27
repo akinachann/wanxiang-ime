@@ -1074,29 +1074,29 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.symbol_panel_style, P_ANDROID,
             listOf(
-                "panel style", "layout", "gboard", "foxy", "sidebar", "bottom bar",
-                "面板风格", "风格", "布局", "左侧分组栏", "底部栏", "底栏"
+                "category position", "panel style", "sidebar", "bottom bar",
+                "分类栏", "面板风格", "左侧", "底部", "底栏"
             ),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_recent_frequency, P_ANDROID,
-            listOf("recent symbols", "frequency", "调频", "最近使用", "点击次数"),
+            listOf("recent symbols", "recent emoji", "frequency", "调频", "最近使用", "最近表情", "使用次数"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_symbols_title, P_ANDROID,
-            listOf("catalog", "数据源", "符号库", "自定义符号"),
+            listOf("catalog", "数据源", "符号库", "自定义符号", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_emoji_title, P_ANDROID,
-            listOf("catalog", "数据源", "表情库", "自定义表情"),
+            listOf("catalog", "数据源", "表情库", "自定义表情", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_kaomoji_title, P_ANDROID,
-            listOf("catalog", "数据源", "颜文字库"),
+            listOf("catalog", "数据源", "颜文字库", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
 

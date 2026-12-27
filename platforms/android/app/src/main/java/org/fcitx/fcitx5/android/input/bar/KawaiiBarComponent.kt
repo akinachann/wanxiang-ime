@@ -414,12 +414,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
         ui.menuButton.setOnClickListener {
             restoreVirtualKeyboardMode()
-            // 符号面板显示时，最左侧的返回箭头回到打开面板的键盘。
             val currentWindow = windowManager.currentWindowOrNull()
-            if (currentWindow is PickerWindow) {
-                windowManager.attachWindow(KeyboardWindow)
-                return@setOnClickListener
-            }
             if (currentWindow is KeyboardWindow && currentWindow.returnFromCompanionSymbolLayout()) {
                 return@setOnClickListener
             }
@@ -477,18 +472,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 )
                 true
             }
-            setOnLongClickListener("theme_toggle") {
-                restoreVirtualKeyboardMode()
-                ButtonAction.fromId("theme_toggle")?.onLongPress(
-                    context = context,
-                    service = service,
-                    fcitx = fcitx,
-                    windowManager = windowManager,
-                    view = ui.buttonsUi.root
-                )
-                true
-            }
-
             setOnClickListener("floating_toggle") {
                 restoreVirtualKeyboardMode()
                 val action = ButtonAction.fromId("floating_toggle")
@@ -940,14 +923,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     override fun onWindowAttached(window: InputWindow) {
-        // 符号面板借用主键盘那一套工具栏：整条栏的形态与按钮都不变，只把最左侧按钮
-        // 换成「返回键盘」箭头（见 IdleUi.setBackToKeyboardMode）。
-        //
-        // 这里在 when 之前统一设置：窗口切换的次序是「先 detach 旧、再 attach 新」，
-        // 因此本行执行后该状态一定是最新的，面板之间互切也不会闪回。
-        idleUi.setBackToKeyboardMode(
-            window is PickerWindow || (window as? KeyboardWindow)?.isCompanionSymbolLayoutShowing() == true
-        )
+        if (window is PickerWindow) idleUi.clearTransientPressState()
+        idleUi.setBackToKeyboardMode((window as? KeyboardWindow)?.isCompanionSymbolLayoutShowing() == true)
         when (window) {
             is InputWindow.ExtendedInputWindow<*> -> {
                 titleUi.setTitle(window.title)

@@ -5,16 +5,12 @@
 
 package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
-import org.fcitx.fcitx5.android.ui.common.SettingsChoiceDialogBuilder
-import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
-import org.fcitx.fcitx5.android.ui.common.setChoiceHint
-
-import org.fcitx.fcitx5.android.utils.readBounded
-
-
 import android.net.Uri
+import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.Dispatchers
@@ -24,50 +20,63 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
-import org.fcitx.fcitx5.android.input.config.UserJsonConfigStore
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogType
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogs
+import org.fcitx.fcitx5.android.ui.common.SettingsChoiceDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.setChoiceHint
+import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.queryFileName
 import org.fcitx.fcitx5.android.utils.toast
 import timber.log.Timber
-import java.io.File
-import java.util.Locale
+import java.io.IOException
 
-/**
- * 「表情和符号」设置页。
- *
- * 在原有「隐藏不支持的 emoji / 默认肤色」之外，追加三项 catalog 数据源选择，
- * 对应 Foxy 输入法的「符号布局」设置（`foxy_symbol_catalogs`）：
- * 每类数据可以是 **APK 内置**，也可以是**用户自备的 JSON 文件**。
- *
- * 自备文件放在 `config/symbol_catalogs/<symbols|emoji|kaomoji>/<名>.json`。
- * 由于 Android 11+ 限制直接写入 `Android/data/`，这里提供「导入」按钮，
- * 走 SAF 选文件后由应用复制进去——这是普通用户唯一可行的落地方式。
- */
 class SymbolSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().symbols) {
 
-    /** 导入时记录目标种类（SAF 回调只有一个，需知道它属于哪一类）。 */
-    private var pendingImportType: SymbolCatalogType? = null
+    private data class ExportSource(val type: SymbolCatalogType, val selection: String)
 
+    private var pendingImportType: SymbolCatalogType? = null
+    private var pendingExportSource: ExportSource? = null
     private val catalogPreferences = linkedMapOf<SymbolCatalogType, Preference>()
 
-    private val importLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val type = pendingImportType
         pendingImportType = null
-        if (uri == null || type == null) return@registerForActivityResult
-        importCatalog(type, uri)
+        if (uri != null && type != null) importCatalog(type, uri)
+    }
+
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val source = pendingExportSource
+        pendingExportSource = null
+        if (uri != null && source != null) exportCatalog(source, uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pendingImportType = savedInstanceState?.catalogType(IMPORT_TYPE)
+        val type = savedInstanceState?.catalogType(EXPORT_TYPE)
+        val selection = savedInstanceState?.getString(EXPORT_SELECTION)
+        if (type != null && selection != null) pendingExportSource = ExportSource(type, selection)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(IMPORT_TYPE, pendingImportType?.name)
+        outState.putString(EXPORT_TYPE, pendingExportSource?.type?.name)
+        outState.putString(EXPORT_SELECTION, pendingExportSource?.selection)
     }
 
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
-        val ctx = requireContext()
+        val prefs = AppPrefs.getInstance().symbols
+        addListHint(screen, prefs.symbolPanelStyle.key, R.string.symbol_panel_style_summary)
+        addListHint(screen, prefs.defaultEmojiSkinTone.key, R.string.emoji_skin_tone_summary)
         SymbolCatalogType.entries.forEach { type ->
-            val pref = Preference(ctx).apply {
-                key = catalogPrefKey(type)
+            val pref = Preference(screen.context).apply {
+                key = "symbol_catalog_${type.subDir}"
                 setTitle(catalogTitleRes(type))
-                setSummary(buildSummary(type))
+                summary = buildSummary(type)
                 isSingleLineTitle = false
                 isIconSpaceReserved = false
                 setOnPreferenceClickListener {
@@ -85,142 +94,111 @@ class SymbolSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().
         catalogPreferences.forEach { (type, pref) -> pref.summary = buildSummary(type) }
     }
 
-    // ---- 选择 ----
+    private fun addListHint(screen: PreferenceScreen, key: String, @StringRes hint: Int) {
+        screen.findPreference<ListPreference>(key)?.summaryProvider =
+            Preference.SummaryProvider<ListPreference> { pref ->
+                listOfNotNull(pref.entry, pref.context.getString(hint)).joinToString("\n")
+            }
+    }
 
     private fun showCatalogDialog(type: SymbolCatalogType) {
-        val ctx = requireContext()
-        val builtin = getString(R.string.symbol_catalog_builtin)
-        val files = SymbolCatalogs.availableFiles(type)
+        val builtin = UserConfigFiles.SYMBOL_CATALOG_BUILTIN
         val current = SymbolCatalogs.selectedName(type)
-
-        // 内置固定为第 0 项；若当前选中的文件已被删掉，也补进列表以便用户看到真实状态
-        val options = mutableListOf(UserConfigFiles.SYMBOL_CATALOG_BUILTIN)
-        options += files
-        if (current != UserConfigFiles.SYMBOL_CATALOG_BUILTIN && current !in options) {
-            options += current
-        }
+        val options = listOf(builtin) + SymbolCatalogs.availableFiles(type)
         val labels = options.map {
-            if (it == UserConfigFiles.SYMBOL_CATALOG_BUILTIN) builtin else it
+            if (it == builtin) getString(R.string.symbol_catalog_builtin) else it
         }.toTypedArray()
-
-        SettingsChoiceDialogBuilder(ctx)
+        val selectedIndex = options.indexOf(current)
+        SettingsChoiceDialogBuilder(requireContext(), revealSelected = true)
             .setTitle(catalogTitleRes(type))
-            .setSettingsChoices(labels, options.indexOf(current).coerceAtLeast(0)) { dialog, which ->
-                val selected = options.getOrNull(which) ?: return@setSettingsChoices
-                applySelection(type, selected)
+            .setSettingsChoices(labels, selectedIndex.takeIf { it >= 0 } ?: 0) { dialog, which ->
+                applySelection(type, options[which])
                 dialog.dismiss()
             }
+            .setChoiceHint(getString(R.string.symbol_catalog_format_hint))
             .setNeutralButton(R.string.symbol_catalog_import) { _, _ ->
                 pendingImportType = type
                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
-            .setChoiceHint(
-                getString(
-                    R.string.symbol_catalog_dir_hint,
-                    UserConfigFiles.symbolCatalogDir(type.subDir)?.absolutePath ?: ""
-                )
-            )
             .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.export) { _, _ ->
+                val source = options[selectedIndex.coerceAtLeast(0)]
+                pendingExportSource = ExportSource(type, source)
+                exportLauncher.launch(if (source == builtin) "${type.subDir}.json" else source)
+            }
             .show()
     }
 
     private fun applySelection(type: SymbolCatalogType, selected: String) {
         AppPrefs.getInstance().symbols.catalogPreference(type).setValue(selected)
-        // 换了数据源必须让缓存失效，否则面板还会读旧内容
         SymbolCatalogs.invalidate()
         catalogPreferences[type]?.summary = buildSummary(type)
     }
 
-    // ---- 导入 ----
-
     private fun importCatalog(type: SymbolCatalogType, uri: Uri) {
-        // 在后台线程不碰 Fragment 上下文（可能已 detach），统一用应用上下文
         val resolver = appContext.contentResolver
-        val displayName = runCatching { resolver.queryFileName(uri) }.getOrNull()
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = resolver.openInputStream(uri)
-                        ?.use { it.readBounded(4 * 1024 * 1024).decodeToString() }
-                        ?: error("cannot open input stream")
-                    // 与加载路径一致：先剥掉 // 行注释再校验
-                    val stripped = UserJsonConfigStore.stripLineComments(text)
-                    // 先做一次解析校验，避免把坏文件装进去让面板变空
-                    val parsed = SymbolCatalogs.parse(stripped, Locale.getDefault().toLanguageTag())
-                    require(parsed.groups.isNotEmpty()) { "no usable group" }
-                    val name = resolveImportName(type, displayName)
-                    val dest = UserConfigFiles.symbolCatalogFile(type.subDir, name)
-                        ?: error("invalid file name: $name")
-                    dest.parentFile?.mkdirs()
-                    writeAtomically(dest, stripped)
-                    name
+                    val name = runCatching { resolver.queryFileName(uri) }.getOrNull()
+                    resolver.openInputStream(uri)?.use { SymbolCatalogs.importDocument(type, name, it) }
+                        ?: throw IOException("Could not open catalog")
                 }
             }
             result.onSuccess { name ->
                 applySelection(type, name)
-                runCatching {
-                    requireContext().toast(getString(R.string.symbol_catalog_import_ok, name))
-                }
+                requireContext().toast(getString(R.string.symbol_catalog_import_ok, name))
             }.onFailure {
                 Timber.w(it, "Failed to import symbol catalog")
-                runCatching {
-                    requireContext().toast(getString(R.string.symbol_catalog_import_failed))
-                }
+                requireContext().toast(R.string.symbol_catalog_import_failed)
             }
         }
     }
 
-    /** 用显示名做候选文件名，去掉非法字符后保证 `.json` 结尾。 */
-    private fun resolveImportName(type: SymbolCatalogType, displayName: String?): String {
-        val raw = displayName?.substringBeforeLast('.')?.trim().orEmpty()
-        val safe = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "").trim().trim('.').take(60)
-        val base = safe.ifEmpty { "${type.subDir}_import" }
-        // 重名时加序号，不覆盖已有文件
-        val existing = SymbolCatalogs.availableFiles(type).toSet()
-        var candidate = "$base.json"
-        var i = 1
-        while (candidate in existing) {
-            candidate = "$base-$i.json"
-            i++
-        }
-        return candidate
-    }
-
-    /**
-     * 原子写入：先写临时文件再改名，避免写一半被读走。
-     * 与 `BundledPresets.installAsset` 的做法一致。
-     */
-    private fun writeAtomically(dest: File, text: String) {
-        val tmp = File(dest.absolutePath + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(dest)) {
-            dest.writeText(text)
-            tmp.delete()
+    private fun exportCatalog(source: ExportSource, uri: Uri) {
+        val resolver = appContext.contentResolver
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    SymbolCatalogs.openDocument(source.type, source.selection).use { input ->
+                        val output = resolver.openOutputStream(uri, "wt")
+                            ?: throw IOException("Could not open export destination")
+                        output.use { input.copyTo(it) }
+                    }
+                }
+            }
+            result.onSuccess {
+                requireContext().toast(R.string.symbol_catalog_export_ok)
+            }.onFailure {
+                Timber.w(it, "Failed to export symbol catalog")
+                requireContext().toast(R.string.symbol_catalog_export_failed)
+            }
         }
     }
-
-    // ---- 摘要 ----
 
     private fun buildSummary(type: SymbolCatalogType): String {
         val current = SymbolCatalogs.selectedName(type)
-        return if (current == UserConfigFiles.SYMBOL_CATALOG_BUILTIN) {
-            getString(R.string.symbol_catalog_summary_builtin)
-        } else {
-            val exists = UserConfigFiles.symbolCatalogFile(type.subDir, current)?.exists() == true
-            if (exists) {
+        return when {
+            current == UserConfigFiles.SYMBOL_CATALOG_BUILTIN -> getString(R.string.symbol_catalog_summary_builtin)
+            UserConfigFiles.symbolCatalogFile(type.subDir, current)?.isFile == true ->
                 getString(R.string.symbol_catalog_summary_custom, current)
-            } else {
-                // 选中的文件已被删除：如实说明，加载时会回退内置
-                getString(R.string.symbol_catalog_summary_missing, current)
-            }
+            else -> getString(R.string.symbol_catalog_summary_missing, current)
         }
     }
 
-    private fun catalogPrefKey(type: SymbolCatalogType) = "symbol_catalog_${type.subDir}"
+    private fun Bundle.catalogType(key: String): SymbolCatalogType? =
+        SymbolCatalogType.entries.firstOrNull { it.name == getString(key) }
 
+    @StringRes
     private fun catalogTitleRes(type: SymbolCatalogType): Int = when (type) {
         SymbolCatalogType.Symbols -> R.string.symbol_catalog_symbols_title
         SymbolCatalogType.Emoji -> R.string.symbol_catalog_emoji_title
         SymbolCatalogType.Kaomoji -> R.string.symbol_catalog_kaomoji_title
+    }
+
+    private companion object {
+        const val IMPORT_TYPE = "import_type"
+        const val EXPORT_TYPE = "export_type"
+        const val EXPORT_SELECTION = "export_selection"
     }
 }

@@ -814,10 +814,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // hand-picked keyboard on every key press, so a selection that deviates from the
         // input class is kept until the editor or its input class actually changes.
         val symbolLayer = companionSymbolLayer
-        val keepSymbolOrigin = restarting && !inputClassChanged && !passwordLockdown && when {
+        val keepPickerOrigin = restarting && !inputClassChanged && !passwordLockdown && when {
             symbolLayer != null -> symbolLayer.editor.isCurrent() &&
                 symbolLayer.layoutKey == TextKeyboard.resolveSymbolLayoutKey()
-            else -> (windowManager.currentWindowOrNull() as? PickerWindow)?.isSymbolPickerForCurrentEditor() == true
+            else -> (windowManager.currentWindowOrNull() as? PickerWindow)?.isForCurrentEditor() == true
         }
         val keepManualLayout = shouldKeepCurrentLayoutOnStartInput(
             restarting = restarting,
@@ -825,7 +825,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
             numericLayoutShowing = numericLayoutShowing(),
             numericLayoutExpected = isNumericClass
         )
-        val keepLayoutRequested = currentKeyboardName.isNotEmpty() && (keepSymbolOrigin || keepManualLayout)
+        val keepLayoutRequested = currentKeyboardName.isNotEmpty() && (keepPickerOrigin || keepManualLayout)
         // A restart keeping the same editor may still arrive after the keyboard group
         // changed. Re-resolve the override before honouring
         // the request: once it no longer resolves, EditorInfo must be re-applied so the editor
@@ -833,7 +833,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         val overrideInvalidated = keepLayoutRequested && TextKeyboard.isNumericLayoutShowing() &&
             TextKeyboard.revalidateNumericLayoutOverride()
         val keepCurrentLayout = !passwordLockdown && keepLayoutRequested && !overrideInvalidated
-        val preserveTemporaryLayers = keepSymbolOrigin && keepCurrentLayout
+        val preserveTemporaryLayers = keepPickerOrigin && keepCurrentLayout
         if (!preserveTemporaryLayers) clearLayerSelection()
         // Read before clearForcedLayoutKey below, which can change the resolved height.
         val heightBefore =

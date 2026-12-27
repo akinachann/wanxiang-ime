@@ -3513,8 +3513,7 @@ class InputView(
      * `windowManager.view` 的约束（`topToBottom = kawaiiBar.view.id`）不需要动：
      * ConstraintLayout 会在下一趟布局里按新高度重算它的可用空间。
      */
-    private fun applyToolbarHeight() {
-        val target = KawaiiBarComponent.resolveHeightPx(context)
+    private fun applyToolbarHeight(target: Int) {
         val lp = kawaiiBar.view.layoutParams as? ConstraintLayout.LayoutParams ?: return
         if (lp.height == target) return
         lp.height = target
@@ -3524,16 +3523,16 @@ class InputView(
     private fun updateKeyboardSize() {
         applyStoredOneHandSideIfNeeded()
 
+        val currentWindow = windowManager.currentWindowOrNull()
+        val pickerOpen = currentWindow is PickerWindow
+        val toolbarHeight = KawaiiBarComponent.resolveHeightPx(context)
+        kawaiiBar.view.visibility = if (pickerOpen) GONE else VISIBLE
         updateKeyboardTopBarPosition()
-        // 工具栏高度由「工具栏大小」决定；窗口模式下它不再随键盘高度变化而自动重算，
-        // 因此每次尺寸刷新都显式重设一次，并让三个页面重放各自的缩放值。
-        applyToolbarHeight()
-        kawaiiBar.refreshButtonsLayout()
+        applyToolbarHeight(toolbarHeight)
+        if (!pickerOpen) kawaiiBar.refreshButtonsLayout()
 
         val collapseKeyboardWindow =
-            isPhysicalCandidateBarMode &&
-                windowManager.currentWindowOrNull() is KeyboardWindow &&
-                !isAdjustingMode
+            isPhysicalCandidateBarMode && currentWindow is KeyboardWindow && !isAdjustingMode
         val targetHeight = when {
             collapseKeyboardWindow -> 1
             isEffectiveFloating -> resolveFloatingHeight()
@@ -3541,7 +3540,8 @@ class InputView(
         }
         windowManager.view.visibility = if (collapseKeyboardWindow) INVISIBLE else VISIBLE
         windowManager.view.updateLayoutParams {
-            height = targetHeight
+            // The picker takes the bar's space while keeping the total IME height.
+            height = targetHeight + if (pickerOpen) toolbarHeight else 0
         }
         bottomPaddingSpace.updateLayoutParams {
             height = keyboardBottomPaddingPx
@@ -3717,9 +3717,9 @@ class InputView(
         keyboardWindow.checkAndApplyFontRefresh()
         broadcaster.onStartInput(info, capFlags, restarting)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
-        val keepingSymbolPicker = !TextKeyboard.isPasswordDefaultLayout() &&
-            (windowManager.currentWindowOrNull() as? PickerWindow)?.isSymbolPickerForCurrentEditor() == true
-        if (!restarting || (focusChangeResetKeyboard && !keepingSymbolPicker)) {
+        val keepingPicker = !TextKeyboard.isPasswordDefaultLayout() &&
+            (windowManager.currentWindowOrNull() as? PickerWindow)?.isForCurrentEditor() == true
+        if (!restarting || (focusChangeResetKeyboard && !keepingPicker)) {
             windowManager.attachWindow(KeyboardWindow)
         }
     }

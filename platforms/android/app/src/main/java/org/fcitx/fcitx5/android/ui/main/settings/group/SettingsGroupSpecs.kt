@@ -123,11 +123,6 @@ object SettingsGroupSpecs {
                         R.drawable.ic_cursor_move,
                         SettingsRoute.TextEditing
                     ),
-                    SettingsGroupEntry.route(
-                        R.string.emoji_and_symbols,
-                        R.drawable.ic_baseline_emoji_symbols_24,
-                        SettingsRoute.Symbol
-                    ),
                     SettingsGroupEntry.activity(
                         R.string.js_voice_plugins_title,
                         R.drawable.ic_baseline_extension_24,

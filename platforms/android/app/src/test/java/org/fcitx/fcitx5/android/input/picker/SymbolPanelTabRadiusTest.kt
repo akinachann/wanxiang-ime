@@ -12,9 +12,6 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.core.view.descendants
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
@@ -33,7 +30,7 @@ import org.robolectric.annotation.Config
 import splitties.dimensions.dp
 
 /**
- * 钉住「分组标签高亮与面板里的 ⌨ / ⌫ 按键是同一套几何」：
+ * 验证符号分类标签沿用主题的按键圆角和间距：
  *
  * 1. 圆角直接取 [ThemeManager.prefs] 的 `keyRadius`（按键圆角），不夹半高、不另起参数；
  * 2. 高亮块从标签格子四边缩进**按键边距**（`keyHorizontalMargin*` / `keyVerticalMargin*`），
@@ -57,18 +54,14 @@ class SymbolPanelTabRadiusTest {
         textSize = 14f,
         policy = DefaultPickerPolicy(),
         keyActionListener = KeyActionListener { _, _ -> },
-        popupActionListener = PopupActionListener { }
+        popupActionListener = PopupActionListener { },
+        onCommitText = { _, _ -> }
     )
-
-    private fun sidebarRecycler(panel: SymbolPanelUi): RecyclerView =
-        (panel.root as android.view.ViewGroup).descendants
-            .filterIsInstance<RecyclerView>()
-            .first { it.layoutManager !is GridLayoutManager }
 
     /** 手动绑定第 [position] 个分组标签，取它当前的背景。 */
     /** 手动绑定第 [position] 个分组标签，取它当前的背景（已剥掉屏蔽 padding 的外壳）。 */
     private fun tabBackground(panel: SymbolPanelUi, position: Int): Drawable {
-        val recycler = sidebarRecycler(panel)
+        val recycler = panel.sidebarRecycler
         val adapter = recycler.adapter!!
         val holder = adapter.createViewHolder(recycler, adapter.getItemViewType(position))
         adapter.bindViewHolder(holder, position)
@@ -305,14 +298,17 @@ class SymbolPanelTabRadiusTest {
     fun switchingSelectionDoesNotResizeTheTabCell() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val panel = panel(activity)
-        val recycler = sidebarRecycler(panel)
+        val recycler = panel.sidebarRecycler
         val adapter = recycler.adapter!!
         val holder = adapter.createViewHolder(recycler, adapter.getItemViewType(0))
         adapter.bindViewHolder(holder, 0)
         val cell = holder.itemView
+        val horizontalPadding = cell.paddingLeft to cell.paddingRight
 
         fun widthWith(background: Drawable): Int {
             cell.background = background
+            assertEquals("背景不能改写标签的左右内边距",
+                horizontalPadding, cell.paddingLeft to cell.paddingRight)
             cell.measure(
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -327,16 +323,6 @@ class SymbolPanelTabRadiusTest {
             "选中态与未选中态的格子宽度必须一致，否则文字会被挤出高亮",
             unselectedWidth,
             selectedWidth
-        )
-        assertEquals(
-            "背景不能改写标签的左右内边距",
-            activity.dp(12),
-            cell.paddingLeft
-        )
-        assertEquals(
-            "背景不能改写标签的左右内边距",
-            activity.dp(12),
-            cell.paddingRight
         )
     }
 }

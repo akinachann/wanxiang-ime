@@ -107,26 +107,26 @@ data class ButtonsLayoutConfig(
     @SerialName("hideKeyboardButton")
     val hideKeyboardButton: ConfigurableButton = ConfigurableButton("hide_keyboard"),
 
-    /** Absent in older layouts, where synchronization was always in the scheme menu. */
+    /** Version of the launcher defaults stored in this layout. */
     val statusAreaVersion: Int = 0
 ) {
     companion object {
-        const val STATUS_AREA_VERSION = 1
+        const val STATUS_AREA_VERSION = 2
 
         /**
          * Default unified button configuration.
          */
         fun default(): ButtonsLayoutConfig = ButtonsLayoutConfig(
             kawaiiBarButtons = listOf(
+                ConfigurableButton("emoji"),
                 ConfigurableButton("undo"),
                 ConfigurableButton("redo"),
                 ConfigurableButton("cursor_move"),
                 ConfigurableButton("floating_toggle"),
-                ConfigurableButton("clipboard"),
-                ConfigurableButton("theme_toggle")
+                ConfigurableButton("clipboard")
             ),
             statusAreaButtons = listOf(
-                ConfigurableButton("theme"),
+                ConfigurableButton("theme_toggle"),
                 ConfigurableButton("one_handed_keyboard"),
                 ConfigurableButton("rime_sync"),
                 ConfigurableButton("reload_config")
@@ -136,38 +136,51 @@ data class ButtonsLayoutConfig(
     }
 }
 
-/**
- * Ignore obsolete launcher IDs saved by older versions.
- * Respect the saved list: removing a default button must not add it back on the next load.
- */
-fun ButtonsLayoutConfig.displayedKawaiiBarButtons(): List<ConfigurableButton> =
-    kawaiiBarButtons.filterNot { it.id == "more" || it.id == "voice_input" }
+private val previousToolbarDefaults = listOf(
+    "undo", "redo", "cursor_move", "floating_toggle", "clipboard", "theme_toggle"
+).map { ConfigurableButton(it) }
 
 /** Removed from the expanded menu, but their old action IDs remain executable by saved macros. */
 internal val retiredStatusAreaButtonIds = setOf("input_method_options", "virtual_keyboard", "icon_theme")
 
+private val previousStatusDefaults = listOf(
+    "theme", "one_handed_keyboard", "rime_sync", "reload_config"
+).map { ConfigurableButton(it) }
+
+/** Update only untouched defaults from an older configuration. */
+fun ButtonsLayoutConfig.displayedKawaiiBarButtons(): List<ConfigurableButton> {
+    val buttons = kawaiiBarButtons.filterNot { it.id == "more" || it.id == "voice_input" }
+    return if (statusAreaVersion < ButtonsLayoutConfig.STATUS_AREA_VERSION && buttons == previousToolbarDefaults) {
+        ButtonsLayoutConfig.default().kawaiiBarButtons
+    } else {
+        buttons
+    }
+}
+
 /**
- * Migrate the old menu on read, including layouts saved before synchronization became a button.
- * Reorder only the former default layout; preserve custom order, labels, icons and extra buttons.
- * The editor writes the current version, so explicitly removing synchronization stays respected.
+ * Upgrade the default menu on read. User-added controls keep their order and presentation.
  */
 fun ButtonsLayoutConfig.displayedStatusAreaButtons(): List<ConfigurableButton> {
-    val buttons = statusAreaButtons.filterNot { it.id == "voice_input" || it.id in retiredStatusAreaButtonIds }
+    var buttons = statusAreaButtons.filterNot { it.id == "voice_input" || it.id in retiredStatusAreaButtonIds }
         .distinctBy { it.id }
     if (statusAreaVersion >= ButtonsLayoutConfig.STATUS_AREA_VERSION) return buttons
 
-    val hasSync = (kawaiiBarButtons + buttons).any { it.id == "rime_sync" }
-    val previousDefault = statusAreaButtons.filterNot { it.id == "input_method_options" }.map { it.id }
-    if (!hasSync && (previousDefault == listOf("theme", "icon_theme", "reload_config", "virtual_keyboard", "one_handed_keyboard") ||
-            previousDefault == listOf("theme", "reload_config", "virtual_keyboard", "one_handed_keyboard"))) {
-        val byId = buttons.associateBy { it.id }
-        return ButtonsLayoutConfig.default().statusAreaButtons.map { byId[it.id] ?: it }
+    // Version 0 stored its synchronization entry in the scheme menu.
+    if (statusAreaVersion == 0 && (kawaiiBarButtons + buttons).none { it.id == "rime_sync" }) {
+        val previousDefault = statusAreaButtons.filterNot { it.id == "input_method_options" }.map { it.id }
+        if (previousDefault == listOf("theme", "icon_theme", "reload_config", "virtual_keyboard", "one_handed_keyboard") ||
+            previousDefault == listOf("theme", "reload_config", "virtual_keyboard", "one_handed_keyboard")
+        ) {
+            val byId = buttons.associateBy { it.id }
+            buttons = previousStatusDefaults.map { byId[it.id] ?: it }
+        } else {
+            val deployIndex = buttons.indexOfFirst { it.id == "reload_config" }
+            buttons = buttons.toMutableList().apply {
+                add(if (deployIndex >= 0) deployIndex else size, ConfigurableButton("rime_sync"))
+            }
+        }
     }
-    if (hasSync) return buttons
-    val deployIndex = buttons.indexOfFirst { it.id == "reload_config" }
-    return buttons.toMutableList().apply {
-        add(if (deployIndex >= 0) deployIndex else size, ConfigurableButton("rime_sync"))
-    }
+    return if (buttons == previousStatusDefaults) ButtonsLayoutConfig.default().statusAreaButtons else buttons
 }
 
 /**

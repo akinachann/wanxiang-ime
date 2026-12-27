@@ -699,19 +699,14 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             EmojiModifier.SkinTone.Default,
         )
 
-        /**
-         * 符号 / 表情 / 颜文字面板的呈现风格，见 [SymbolPanelStyle]。
-         *
-         * 默认 [SymbolPanelStyle.Sidebar]（左侧分组栏）：沿用既有外观，老用户升级后
-         * 第一眼不变；想换 Gboard 式底栏的用户自己到「便捷功能 → 表情和符号」切。
-         */
+        /** 符号、Emoji 和颜文字面板共用的分类栏位置。 */
         val symbolPanelStyle = enumList(
             R.string.symbol_panel_style,
             "symbol_panel_style",
             SymbolPanelStyle.Sidebar,
         )
 
-        val recentSymbolFrequency = switch(
+        val recentPickerFrequency = switch(
             R.string.symbol_recent_frequency,
             "symbol_recent_frequency",
             true,

@@ -55,25 +55,22 @@
   /* ButtonsConfig.kt:107-124 default()：kawaiiBarButtons / statusAreaButtons。
      行首 toolbarToggleButton、行尾 hideKeyboardButton 固定存在（:92 / :101）。 */
   TB.KAWAII_BUTTONS = [
+    { id: 'emoji', label: '表情键盘', slot: 'keys.emoji' },
     { id: 'undo', label: '撤销', slot: 'toolbar.undo' },
     { id: 'redo', label: '重做', slot: 'toolbar.redo' },
     { id: 'cursor_move', label: '文本编辑', slot: 'toolbar.cursor_move' },
     { id: 'floating_toggle', label: '浮动键盘', slot: 'toolbar.floating_toggle' },
-    { id: 'clipboard', label: '剪贴板', slot: 'toolbar.clipboard' },
-    { id: 'theme_toggle', label: '亮色/暗色主题', slot: 'toolbar.theme_toggle' }
+    { id: 'clipboard', label: '剪贴板', slot: 'toolbar.clipboard' }
   ];
 
   TB.STATUS_BUTTONS = [
-    { id: 'theme', label: '主题', slot: 'toolbar.theme' },
-    { id: 'icon_theme', label: '图标主题', slot: 'toolbar.icon_theme' },
-    { id: 'reload_config', label: '重载配置', slot: 'toolbar.reload_config' },
-    { id: 'virtual_keyboard', label: '虚拟键盘', slot: 'toolbar.virtual_keyboard' },
+    { id: 'theme_toggle', label: '亮色/暗色主题', slot: 'toolbar.theme_toggle' },
     { id: 'one_handed_keyboard', label: '单手键盘', slot: 'toolbar.one_handed_keyboard' },
-    /* StatusAreaWindow.kt:85/126：input_method_options 固定追加在末尾，不可配置。 */
-    { id: 'input_method_options', label: '输入法设置', slot: 'toolbar.input_method_options', fixed: true }
+    { id: 'rime_sync', label: '同步用户词典', slot: 'toolbar.rime_sync' },
+    { id: 'reload_config', label: '重新部署', slot: 'toolbar.reload_config' }
   ];
 
-  /* IconTheme.kt TOOLBAR_SLOTS 全量（26 个）。默认预览只渲染 App 默认按钮，
+  /* 默认预览只渲染 App 默认按钮，
      其余通过「额外按钮」下拉加入，便于检查 toolbar.split_keyboard 等新槽位。 */
   TB.ALL_BUTTONS = [
     { id: 'undo', label: '撤销', slot: 'toolbar.undo' },
@@ -82,6 +79,7 @@
     { id: 'floating_toggle', label: '浮动键盘', slot: 'toolbar.floating_toggle' },
     { id: 'split_keyboard', label: '分体键盘', slot: 'toolbar.split_keyboard' },
     { id: 'clipboard', label: '剪贴板', slot: 'toolbar.clipboard' },
+    { id: 'emoji', label: '表情键盘', slot: 'keys.emoji' },
     { id: 'ai_assistant', label: 'AI 助手', slot: 'toolbar.ai_assistant' },
     { id: 'js_tools', label: 'JS 工具', slot: 'toolbar.js_tools' },
     { id: 'language_switch', label: '切换语言', slot: 'toolbar.language_switch' },
@@ -92,7 +90,8 @@
     { id: 'input_method_options', label: '输入法设置', slot: 'toolbar.input_method_options' },
     { id: 'switch_input_method', label: '切换输入法', slot: 'toolbar.switch_input_method' },
     { id: 'rime_schema_menu', label: '方案菜单', slot: 'toolbar.rime_schema_menu' },
-    { id: 'reload_config', label: '重载配置', slot: 'toolbar.reload_config' },
+    { id: 'rime_sync', label: '同步用户词典', slot: 'toolbar.rime_sync' },
+    { id: 'reload_config', label: '重新部署', slot: 'toolbar.reload_config' },
     { id: 'virtual_keyboard', label: '虚拟键盘', slot: 'toolbar.virtual_keyboard' },
     { id: 'one_handed_keyboard', label: '单手键盘', slot: 'toolbar.one_handed_keyboard' },
     { id: 'browse_user_data', label: '浏览用户数据', slot: 'toolbar.browse_user_data' },

@@ -20,6 +20,8 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
 import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -132,6 +134,7 @@ sealed class ButtonAction {
                 FloatingToggleAction,
                 SplitKeyboardAction,
                 ClipboardAction,
+                EmojiPickerAction,
                 AiAssistantAction,
                 JsToolsAction,
                 ThemeToggleAction,
@@ -179,6 +182,7 @@ sealed class ButtonAction {
                 FloatingToggleAction,
                 SplitKeyboardAction,
                 ClipboardAction,
+                EmojiPickerAction,
                 AiAssistantAction,
                 JsToolsAction,
                 ThemeToggleAction,
@@ -353,6 +357,26 @@ data object ClipboardAction : ButtonAction() {
     }
 }
 
+data object EmojiPickerAction : ButtonAction() {
+    override val id = "emoji"
+    override val defaultIcon = R.drawable.ic_baseline_tag_faces_24
+    override val defaultLabelRes = R.string.emoji_picker_keyboard
+    override val iconSlot = "keys.emoji"
+
+    override fun execute(
+        context: Context,
+        service: FcitxInputMethodService,
+        fcitx: FcitxConnection,
+        windowManager: InputWindowManager,
+        view: View?,
+        onActionComplete: (() -> Unit)?
+    ) {
+        if (!service.editorSession.isActive) return
+        (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow)
+            .switchLayout(PickerWindow.Key.Emoji.name, remember = false)
+    }
+}
+
 data object MoreAction : ButtonAction() {
     override val id = "more"
     override val defaultIcon = R.drawable.ic_baseline_more_horiz_24
@@ -376,7 +400,6 @@ data object ThemeToggleAction : ButtonAction() {
     override val defaultIcon = R.drawable.ic_theme_light_dark_24
     override val defaultLabelRes = R.string.toggle_day_night_theme
     override val iconSlot = "toolbar.theme_toggle"
-    override val hasLongPress = true
 
     override fun isActive(service: FcitxInputMethodService): Boolean {
         return ThemeManager.isUsingConfiguredDarkTheme()
@@ -394,15 +417,6 @@ data object ThemeToggleAction : ButtonAction() {
         onActionComplete?.invoke()
     }
 
-    override fun onLongPress(
-        context: Context,
-        service: FcitxInputMethodService,
-        fcitx: FcitxConnection,
-        windowManager: InputWindowManager,
-        view: View
-    ) {
-        AppUtil.launchMainToThemeList(context)
-    }
 }
 
 data object RandomThemeAction : ButtonAction() {

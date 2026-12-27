@@ -403,13 +403,7 @@ class IdleUi(
         }
     }
 
-    /**
-     * 进入 / 退出「返回键盘」模式。
-     *
-     * 符号面板（[PickerWindow]）不是扩展窗口，它借用主键盘那套工具栏；按用户要求，
-     * 工具栏内容一概不变，只把最左侧按钮从「状态区」换成返回箭头。点击行为在
-     * `KawaiiBarComponent` 里按当前窗口判定。
-     */
+    /** Show a return arrow while a custom companion symbol layout is visible. */
     fun setBackToKeyboardMode(active: Boolean) {
         if (backToKeyboardMode == active) return
         backToKeyboardMode = active

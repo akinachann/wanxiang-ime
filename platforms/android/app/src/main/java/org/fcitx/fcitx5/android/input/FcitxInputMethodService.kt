@@ -634,7 +634,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      * subsequent operations can start if the prior operation is not finished (suspended),
      * [postFcitxJob] ensures that operations are executed sequentially.
      */
-    private fun postFcitxJob(
+    internal fun postFcitxJob(
         category: String,
         dispatcher: CoroutineDispatcher? = null,
         block: suspend FcitxAPI.() -> Unit
@@ -756,8 +756,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (!dispatched) postFcitxKeyJob { sendKey(sym, states, code, up) }
     }
 
-    internal fun commitKeyboardTextDuringDeployment(text: String): Boolean =
-        dispatchDuringDeployment { commitText(text) }
+    internal fun commitKeyboardTextDuringDeployment(
+        text: String,
+        onResult: ((Boolean) -> Unit)? = null
+    ): Boolean {
+        var accepted = false
+        val handled = dispatchDuringDeployment { accepted = requestKeyboardTextCommit(text) }
+        if (handled) onResult?.invoke(accepted)
+        return handled
+    }
 
     /** Editor operations stay on main, outside the queue occupied by deployment. */
     private inline fun dispatchDuringDeployment(action: () -> Unit): Boolean {
@@ -1351,6 +1358,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun commitText(text: String, cursor: Int = -1) {
         dispatchCommitText(text, cursor)
     }
+
+    internal fun requestKeyboardTextCommit(text: String): Boolean =
+        dispatchCommitText(text, -1) == CommitRequestResult.REQUEST_ACCEPTED
 
     // A true InputConnection return value acknowledges the request, not that a
     // remote editor displayed it. Never replay uncertain commits into a new

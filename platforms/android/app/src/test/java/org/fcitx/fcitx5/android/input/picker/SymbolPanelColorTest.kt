@@ -4,9 +4,6 @@ package org.fcitx.fcitx5.android.input.picker
 import android.graphics.Color
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.core.view.descendants
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
@@ -39,23 +36,15 @@ class SymbolPanelColorTest {
                 preference.setValue(style)
                 for (catalog in SymbolCatalogType.entries) {
                     val panel = SymbolPanelUi(controller.get(), theme, catalog, 6, 18f,
-                        DefaultPickerPolicy(), KeyActionListener { _, _ -> }, PopupActionListener { })
-                    val recycler = (panel.root as android.view.ViewGroup).descendants
-                        .filterIsInstance<RecyclerView>().first { it.layoutManager !is GridLayoutManager }
-                    val adapter = recycler.adapter!!
-                    val first = adapter.createViewHolder(recycler, adapter.getItemViewType(0))
-                    val second = adapter.createViewHolder(recycler, adapter.getItemViewType(1))
-                    adapter.bindViewHolder(first, 0)
-                    adapter.bindViewHolder(second, 1)
-                    assertEquals("$style / $catalog selected foreground", theme.genericActiveForegroundColor,
-                        (first.itemView as TextView).currentTextColor)
-                    assertEquals(theme.keyTextColor.alpha(0.65f), (second.itemView as TextView).currentTextColor)
+                        DefaultPickerPolicy(), KeyActionListener { _, _ -> }, PopupActionListener { },
+                        onCommitText = { _, _ -> })
+                    fun color(index: Int) = (categoryButton(panel, index) as TextView).currentTextColor
+                    assertEquals("$style / $catalog selected foreground", theme.genericActiveForegroundColor, color(0))
+                    assertEquals(theme.keyTextColor.alpha(0.65f), color(1))
 
-                    second.itemView.performClick()
-                    adapter.bindViewHolder(first, 0)
-                    adapter.bindViewHolder(second, 1)
-                    assertEquals(theme.keyTextColor.alpha(0.65f), (first.itemView as TextView).currentTextColor)
-                    assertEquals(theme.genericActiveForegroundColor, (second.itemView as TextView).currentTextColor)
+                    categoryButton(panel, 1).performClick()
+                    assertEquals(theme.keyTextColor.alpha(0.65f), color(0))
+                    assertEquals(theme.genericActiveForegroundColor, color(1))
                 }
             }
         } finally {

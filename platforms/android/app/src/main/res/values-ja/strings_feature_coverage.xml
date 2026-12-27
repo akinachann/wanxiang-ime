@@ -137,7 +137,7 @@
     <string name="open_link">開く</string>
     <string name="dial">電話をかける</string>
     <string name="upload">アップロード</string>
-    <string name="symbol_panel_style">記号パネルのスタイル</string>
+    <string name="symbol_panel_style">カテゴリーバーの位置</string>
     <string name="symbol_panel_style_sidebar">左側</string>
     <string name="symbol_panel_style_bottom_bar">下部バー</string>
     <string name="web_editor_bridge_pairing_code">ペアリングコード: %1$s\nPC でエディターのアドレスを開き、この 6 桁のコードを入力してください。</string>
@@ -216,7 +216,6 @@
     <string name="symbol_catalog_import">インポート</string>
     <string name="symbol_catalog_import_ok">インポートして選択しました: %1$s</string>
     <string name="symbol_catalog_import_failed">インポート失敗：無効な記号カタログです</string>
-    <string name="symbol_catalog_dir_hint">カスタムカタログの保存先:\n%1$s</string>
     <string name="text_keyboard_layout_add_child_layout">子配列を追加</string>
     <string name="text_keyboard_layout_child_layout_name_hint">子配列名</string>
     <string name="text_keyboard_layout_child_layout_name_empty">子配列名を入力してください</string>
@@ -289,7 +288,7 @@
     <string name="settings_group_appearance">外観</string>
     <string name="settings_group_appearance_summary">テーマ、アイコン、フォント</string>
     <string name="settings_group_convenience">便利な機能</string>
-    <string name="settings_group_convenience_summary">クリップボード、テキスト編集、絵文字と記号</string>
+    <string name="settings_group_convenience_summary">クリップボード、テキスト編集、プラグイン</string>
     <string name="settings_group_data">データとバックアップ</string>
     <string name="settings_group_data_summary">インポート、エクスポート、ユーザーデータディレクトリ</string>
     <string name="settings_group_advanced">詳細設定</string>

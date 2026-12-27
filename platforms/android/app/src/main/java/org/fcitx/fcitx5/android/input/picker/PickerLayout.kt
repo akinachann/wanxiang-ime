@@ -6,41 +6,38 @@ package org.fcitx.fcitx5.android.input.picker
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
-import androidx.constraintlayout.widget.ConstraintLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
-import splitties.views.dsl.constraintlayout.bottomOfParent
-import splitties.views.dsl.constraintlayout.lParams
-import splitties.views.dsl.constraintlayout.leftOfParent
-import splitties.views.dsl.constraintlayout.matchConstraints
-import splitties.views.dsl.constraintlayout.rightOfParent
-import splitties.views.dsl.constraintlayout.topOfParent
-import splitties.views.dsl.core.add
+import splitties.dimensions.dp
 
-/**
- * 符号面板的外层布局：**面板独占整个键盘区域**。
- *
- * 这里刻意不放底部嵌入式键盘行。早期版本沿用旧结构在底部保留了一行
- * `ABC , <切换> 空格 . 回车`，但符号面板的按键本身是「点一下即时上屏」，
- * 空格/回车/逗号在面板里没有意义，那行只会白白吃掉约 1/4 的键盘高度。
- *
- * 键盘级操作只有 ⌨ 与 ⌫ 两枚小键，位置随面板风格而定（左侧分组栏时在左栏底部，
- * 底部栏风格时分居底栏两端，见 [SymbolPanelUi] 与 [SymbolPanelStyle]）；
- * **面板之间的切换属于布局按键/宏的配置**，不在这里硬编码。
- */
+/** The expression switcher sits above the same category and key layout used for symbols. */
 @SuppressLint("ViewConstructor")
 class PickerLayout(
     context: Context,
     theme: Theme,
+    key: PickerWindow.Key,
     catalogType: SymbolCatalogType,
     columns: Int,
     textSize: Float,
     policy: PickerPolicy,
     keyActionListener: KeyActionListener,
-    popupActionListener: PopupActionListener
-) : ConstraintLayout(context) {
+    popupActionListener: PopupActionListener,
+    onCommitText: (String, () -> Unit) -> Unit,
+    onSwitchExpression: (PickerWindow.Key) -> Unit
+) : LinearLayout(context) {
 
     val symbolPanel = SymbolPanelUi(
         ctx = context,
@@ -50,16 +47,63 @@ class PickerLayout(
         textSize = textSize,
         policy = policy,
         keyActionListener = keyActionListener,
-        popupActionListener = popupActionListener
+        popupActionListener = popupActionListener,
+        onCommitText = onCommitText
     )
 
     init {
-        symbolPanel.root.id = View.generateViewId()
-        add(symbolPanel.root, lParams(matchConstraints, matchConstraints) {
-            topOfParent()
-            bottomOfParent()
-            leftOfParent()
-            rightOfParent()
-        })
+        orientation = VERTICAL
+        setBackgroundColor(theme.keyboardColor)
+        if (key != PickerWindow.Key.Symbol) {
+            addView(expressionSwitcher(theme, key, onSwitchExpression), LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
+            ))
+        }
+        addView(symbolPanel.root, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun expressionSwitcher(
+        theme: Theme,
+        current: PickerWindow.Key,
+        onSwitch: (PickerWindow.Key) -> Unit
+    ): View = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER
+        val tabs = listOf(
+            PickerWindow.Key.Emoji to R.string.emoji_picker_tab_emoji,
+            PickerWindow.Key.Kaomoji to R.string.emoji_picker_tab_kaomoji
+        )
+        for ((target, label) in tabs) {
+            val active = target == current
+            addView(TextView(context).apply {
+                setText(label)
+                textSize = 14f
+                gravity = Gravity.CENTER
+                minimumHeight = context.dp(44)
+                minWidth = context.dp(72)
+                setPadding(context.dp(12), 0, context.dp(12), 0)
+                setSingleLine(true)
+                ellipsize = TextUtils.TruncateAt.END
+                isSelected = active
+                isFocusable = true
+                setTextColor(theme.keyTextColor)
+                if (active) setTypeface(typeface, Typeface.BOLD)
+                val indicator = if (active) LayerDrawable(arrayOf(GradientDrawable().apply {
+                    setColor(theme.genericActiveBackgroundColor)
+                    cornerRadius = context.dp(1f)
+                })).apply {
+                    setLayerSize(0, context.dp(18), context.dp(2))
+                    setLayerGravity(0, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                } else null
+                background = RippleDrawable(
+                    ColorStateList.valueOf(theme.keyPressHighlightColor), indicator,
+                    GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = context.dp(10f)
+                    }
+                )
+                setOnClickListener { if (!active) onSwitch(target) }
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
     }
 }

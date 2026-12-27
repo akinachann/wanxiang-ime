@@ -402,6 +402,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     R.string.settings_group_keyboard_layout_summary
                 )
                 addDestinationPreference(
+                    R.string.emoji_and_symbols,
+                    R.drawable.ic_baseline_emoji_symbols_24,
+                    SettingsRoute.Symbol
+                )
+                addDestinationPreference(
                     R.string.settings_group_convenience,
                     R.drawable.ic_clipboard,
                     SettingsRoute.SettingsGroup(SettingsGroupSpecs.ID_CONVENIENCE),
