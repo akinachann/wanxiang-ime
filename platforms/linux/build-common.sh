@@ -2,7 +2,7 @@
 linux_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 linux_version=$(<"$linux_dir/../../version.txt")
 linux_version=${linux_version%$'\r'}
-linux_release=14
+linux_release=15
 if [[ ! "$linux_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
     echo "Invalid Wanxiang version in version.txt: $linux_version" >&2
     return 1

@@ -183,7 +183,10 @@ def desktop_settings(bus, process, data, check_english, packaged):
     other = "3" if size != ["3"] else "4"
     service.SetRuntimeSetting(english, "page_size", strings(other))
     assert read(english)["page_size"] == [other] and read(chinese)["page_size"] == size
+    # Re-select without a sleep. An old default.yaml can still report a
+    # successful deployment when both patches were saved in the same second.
     complete(service.DeploySchemas, strings(chinese))
+    assert [key for key, enabled, built in catalog() if enabled or built] == [chinese], catalog()
     local.unlink()
     assert catalog() == [(chinese, True, True), (english, False, False)], catalog()
     assert read(chinese)["page_size"] == size

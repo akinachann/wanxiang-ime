@@ -4,9 +4,10 @@
 #include "rimestate.h"
 #include "desktop.h"
 #include <fcitx-utils/misc.h>
-#include <ctime>
 
 #include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fcntl.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include <rime/algo/fs.h>
 #include <rime/config.h>
 #include <rime/deployer.h>
 #include <rime/lever/switcher_settings.h>
@@ -60,7 +62,8 @@ class Catalog : public ::rime::SwitcherSettings {
         // Levers reports whether the configuration was modified, even when
         // saving the YAML failed. Verify the patch before restarting EVO.
         ::rime::Config saved;
-        if (!saved.LoadFromFile(deployer_->user_data_dir / "default.custom.yaml")) {
+        const auto patch = deployer_->user_data_dir / "default.custom.yaml";
+        if (!saved.LoadFromFile(patch)) {
             return false;
         }
         const auto list = saved.GetList("patch/schema_list");
@@ -72,6 +75,18 @@ class Catalog : public ::rime::SwitcherSettings {
             if (!saved.GetString("patch/schema_list/@" + std::to_string(i) + "/schema", &actual) ||
                 actual != ids[i]) {
                 return false;
+            }
+        }
+        // EVO compares source timestamps in whole seconds. Two selections
+        // in the same second must still invalidate the previous build.
+        int recorded = 0;
+        if (config_.GetInt("__build_info/timestamps/default.custom", &recorded)) {
+            std::error_code ec;
+            const auto written = fs::last_write_time(patch, ec);
+            if (ec) return false;
+            if (::rime::filesystem::to_time_t(written) == recorded) {
+                fs::last_write_time(patch, written + std::chrono::seconds(1), ec);
+                if (ec) return false;
             }
         }
         return true;
