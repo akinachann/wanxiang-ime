@@ -39,7 +39,7 @@ QFrame[settingDivider="true"] {
     background: @divider@;
 }
 
-QComboBox, QPushButton {
+QLineEdit, QSpinBox, QTimeEdit, QComboBox, QPushButton {
     background: @field@;
     color: @ink@;
     border: 1px solid @border@;
@@ -66,12 +66,12 @@ QComboBox::down-arrow {
     height: 0px;
 }
 
-QComboBox:hover, QPushButton:hover {
+QLineEdit:hover, QSpinBox:hover, QTimeEdit:hover, QComboBox:hover, QPushButton:hover {
     background: @hover@;
     border-color: @outline@;
 }
 
-QComboBox:focus, QPushButton:focus {
+QLineEdit:focus, QSpinBox:focus, QTimeEdit:focus, QComboBox:focus, QPushButton:focus {
     border-color: @focus@;
 }
 
@@ -165,4 +165,15 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
 
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     background: transparent;
+}
+
+QScrollArea#dictionaryScroll {
+    background: @canvas@;
+}
+
+QCheckBox[schemaCheck="true"] {
+    color: @ink@;
+    font-size: 15px;
+    font-weight: 600;
+    spacing: 8px;
 }

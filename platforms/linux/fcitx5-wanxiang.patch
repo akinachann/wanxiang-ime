@@ -28,7 +28,7 @@ index be09b73..fd6bf8d 100644
  }
  
 diff --git a/src/rimeengine.cpp b/src/rimeengine.cpp
-index c762aa1..b5cdc28 100644
+index c762aa1..a60fbed 100644
 --- a/src/rimeengine.cpp
 +++ b/src/rimeengine.cpp
 @@ -24,7 +24,11 @@
@@ -229,7 +229,15 @@ index c762aa1..b5cdc28 100644
      fcitx_rime_traits.distribution_version = FCITX_RIME_VERSION;
      // make librime only log to stderr
      // https://github.com/rime/librime/commit/6d1b9b65de4e7784a68a17d10a3e5c900e4fd511
-@@ -355,7 +377,7 @@ void RimeEngine::updateAppOptions() {
+@@ -335,6 +357,7 @@ void RimeEngine::rimeStart(bool fullcheck) {
+     api_->initialize(&fcitx_rime_traits);
+     api_->set_notification_handler(&rimeNotificationHandler, this);
+     api_->start_maintenance(fullcheck);
++    service_.reloadSchedule();
+
+     if (!api_->is_maintenance_mode()) {
+         updateAppOptions();
+@@ -355,7 +378,7 @@ void RimeEngine::updateAppOptions() {
  }
  
  void RimeEngine::reloadConfig() {
@@ -238,7 +246,7 @@ index c762aa1..b5cdc28 100644
      updateConfig();
  }
  
-@@ -380,7 +402,7 @@ void RimeEngine::updateConfig() {
+@@ -380,7 +403,7 @@ void RimeEngine::updateConfig() {
      }
  
      rimeStart(false);
@@ -247,7 +255,7 @@ index c762aa1..b5cdc28 100644
      updateSchemaMenu();
      refreshSessionPoolPolicy();
  
-@@ -395,12 +417,13 @@ void RimeEngine::updateConfig() {
+@@ -395,12 +418,13 @@ void RimeEngine::updateConfig() {
  void RimeEngine::refreshStatusArea(InputContext &ic) {
      // prevent modifying status area owned by other ime
      // e.g. keyboard-us when typing password
@@ -262,7 +270,7 @@ index c762aa1..b5cdc28 100644
  
      auto *rimeState = state(&ic);
      std::string currentSchema;
-@@ -438,7 +461,7 @@ void RimeEngine::refreshStatusArea(RimeSessionId session) {
+@@ -438,7 +462,7 @@ void RimeEngine::refreshStatusArea(RimeSessionId session) {
  void RimeEngine::updateStatusArea(RimeSessionId session) {
      instance_->inputContextManager().foreachFocused(
          [this, session](InputContext *ic) {
@@ -271,7 +279,7 @@ index c762aa1..b5cdc28 100644
                  return true;
              }
              if (auto *state = this->state(ic)) {
-@@ -561,8 +584,8 @@ void RimeEngine::notify(RimeSessionId session, const std::string &messageType,
+@@ -561,8 +585,8 @@ void RimeEngine::notify(RimeSessionId session, const std::string &messageType,
      const int timeout = 3000;
      bool blockMessage = false;
      if (messageType == "deploy") {
@@ -282,7 +290,7 @@ index c762aa1..b5cdc28 100644
          if (messageValue == "start") {
              message = _("Rime is under maintenance. It may take a few "
                          "seconds. Please wait until it is finished...");
-@@ -589,8 +612,28 @@ void RimeEngine::notify(RimeSessionId session, const std::string &messageType,
+@@ -589,7 +613,30 @@ void RimeEngine::notify(RimeSessionId session, const std::string &messageType,
      } else if (messageType == "schema") {
          // Schema is changed either via status area or shortcut
          refreshStatusArea(session);
@@ -297,21 +305,23 @@ index c762aa1..b5cdc28 100644
 +                }
 +                return true;
 +            });
-     }
- 
++    }
++
 +#ifndef FCITX_RIME_NO_DBUS
 +    if (dbus() &&
 +        (messageType == "setting" ||
 +         (messageType == "deploy" &&
 +          (messageValue == "success" || messageValue == "failure")))) {
++        if (messageType == "deploy") {
++            service_.maintenanceFinished(messageValue == "success");
++        }
 +        service_.settingsChanged();
-+    }
+     }
 +#endif
-+
+
      auto *notifications = this->notifications();
      const auto current = now(CLOCK_MONOTONIC);
-     if (message && notifications && current > silenceNotificationUntil_ &&
-@@ -631,7 +674,7 @@ std::string RimeEngine::subModeLabelImpl(const InputMethodEntry & /*unused*/,
+@@ -631,7 +678,7 @@ std::string RimeEngine::subModeLabelImpl(const InputMethodEntry & /*unused*/,
  
  std::string RimeEngine::subModeIconImpl(const InputMethodEntry & /*unused*/,
                                          InputContext &ic) {
@@ -320,7 +330,7 @@ index c762aa1..b5cdc28 100644
      if (!factory_.registered()) {
          return result;
      }
-@@ -639,14 +682,10 @@ std::string RimeEngine::subModeIconImpl(const InputMethodEntry & /*unused*/,
+@@ -639,14 +686,10 @@ std::string RimeEngine::subModeIconImpl(const InputMethodEntry & /*unused*/,
      if (state) {
          state->getStatus([this, &ic, &result](const RimeStatus &status) {
              if (status.is_disabled) {
@@ -338,7 +348,18 @@ index c762aa1..b5cdc28 100644
              }
          });
      }
-@@ -781,11 +820,13 @@ PropertyPropagatePolicy RimeEngine::getSharedStatePolicy() {
+@@ -674,6 +717,10 @@ void RimeEngine::deploy() {
+ }
+
+ void RimeEngine::sync(bool userTriggered) {
++    if (userTriggered && dbus()) {
++        startProcess({"wanxiang-settings", "--sync"});
++        return;
++    }
+     RIME_DEBUG() << "Rime Sync user data";
+     releaseAllSession(true);
+     if (userTriggered) {
+@@ -781,11 +828,13 @@ PropertyPropagatePolicy RimeEngine::getSharedStatePolicy() {
      }
  }
  
@@ -354,7 +375,7 @@ index c762aa1..b5cdc28 100644
  }
  
 diff --git a/src/rimeengine.h b/src/rimeengine.h
-index 459e727..d119994 100644
+index 459e727..25145c3 100644
 --- a/src/rimeengine.h
 +++ b/src/rimeengine.h
 @@ -24,7 +24,6 @@
@@ -408,7 +429,15 @@ index 459e727..d119994 100644
          updateConfig();
      }
      void setSubConfig(const std::string &path,
-@@ -208,6 +210,7 @@ private:
+@@ -171,6 +173,7 @@ public:
+     bool isCapsLockOn(InputContext *ic) const;
+
+ private:
++    friend class RimeService;
+     static void rimeNotificationHandler(void *context, RimeSessionId session,
+                                         const char *messageTypee,
+                                         const char *messageValue);
+@@ -208,6 +211,7 @@ private:
      SimpleAction separatorAction_;
      SimpleAction deployAction_;
      SimpleAction syncAction_;
@@ -416,7 +445,7 @@ index 459e727..d119994 100644
  
      RimeEngineConfig config_;
      std::unordered_map<std::string, std::unordered_map<std::string, bool>>
-@@ -229,7 +232,9 @@ private:
+@@ -229,7 +233,9 @@ private:
      RimeSessionPool sessionPool_;
      std::thread::id mainThreadId_ = std::this_thread::get_id();
      RimeState *currentKeyEventState_ = nullptr;
@@ -463,18 +492,20 @@ index b8186b2..308d925 100644
      }
      return engine_->state(ic);
 diff --git a/src/rimeservice.h b/src/rimeservice.h
-index a5e8920..13ff693 100644
+index a5e8920..cf0c98b 100644
 --- a/src/rimeservice.h
 +++ b/src/rimeservice.h
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,9 @@
  #ifndef _FCITX5_RIME_RIMESERVICE_H_
  #define _FCITX5_RIME_RIMESERVICE_H_
  
 +#include <cstdint>
++#include <memory>
++#include <fcitx-utils/event.h>
  #include <fcitx-utils/dbus/message.h>
  #include <fcitx-utils/dbus/objectvtable.h>
  
-@@ -25,13 +26,33 @@ public:
+@@ -25,13 +28,56 @@ public:
      std::string currentSchema();
      std::vector<std::string> listAllSchemas();
  
@@ -484,6 +515,18 @@ index a5e8920..13ff693 100644
 +        dbus::DBusStruct<std::string, std::string, int32_t, bool,
 +                         std::vector<SettingValue>>;
 +
++    using SchemaEntry = dbus::DBusStruct<std::string, std::string, bool, bool>;
++    std::vector<SchemaEntry> listSchemaCatalog();
++    void deploySchemas(const std::vector<std::string> &ids);
++    std::vector<std::string> userDataPaths();
++    void changeSyncLocation(const std::string &directory, const std::string &id);
++    void reloadSchedule();
++    std::string resourceCatalog();
++    std::string lastResourceResult();
++    void applyResource(const std::string &request);
++    void manageUserDictionary(const std::string &action, const std::string &name,
++                              const std::string &file);
++    FCITX_OBJECT_VTABLE_SIGNAL(maintenanceFinished, "MaintenanceFinished", "b");
 +    std::vector<SettingsSchema> listSettingsSchemas();
 +    std::vector<RuntimeSetting> getRuntimeSettings(const std::string &schema);
 +    RuntimeSetting setRuntimeSetting(const std::string &schema,
@@ -499,6 +542,17 @@ index a5e8920..13ff693 100644
      FCITX_OBJECT_VTABLE_METHOD(setSchema, "SetSchema", "s", "");
      FCITX_OBJECT_VTABLE_METHOD(currentSchema, "GetCurrentSchema", "", "s");
      FCITX_OBJECT_VTABLE_METHOD(listAllSchemas, "ListAllSchemas", "", "as");
++    FCITX_OBJECT_VTABLE_METHOD(listSchemaCatalog, "ListSchemaCatalog", "", "a(ssbb)");
++    FCITX_OBJECT_VTABLE_METHOD(deploySchemas, "DeploySchemas", "as", "");
++    FCITX_OBJECT_VTABLE_METHOD(userDataPaths, "UserDataPaths", "", "as");
++    FCITX_OBJECT_VTABLE_METHOD(changeSyncLocation, "ChangeSyncLocation", "ss", "");
++    FCITX_OBJECT_VTABLE_METHOD(reloadSchedule, "ReloadSchedule", "", "");
++    FCITX_OBJECT_VTABLE_METHOD(resourceCatalog, "ResourceCatalog", "", "s");
++    FCITX_OBJECT_VTABLE_METHOD(lastResourceResult, "LastResourceResult", "", "s");
++    FCITX_OBJECT_VTABLE_METHOD(applyResource, "ApplyResource", "s", "");
++    std::unique_ptr<EventSourceTime> syncTimer_;
++    std::shared_ptr<std::string> resourceResult_;
++    FCITX_OBJECT_VTABLE_METHOD(manageUserDictionary, "ManageUserDictionary", "sss", "");
 +    FCITX_OBJECT_VTABLE_METHOD(listSettingsSchemas, "ListSettingsSchemas", "",
 +                               "a(ssb)");
 +    FCITX_OBJECT_VTABLE_METHOD(getRuntimeSettings, "GetRuntimeSettings", "s",

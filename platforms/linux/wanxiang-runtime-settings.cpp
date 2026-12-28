@@ -148,6 +148,24 @@ RimeService::getRuntimeSettings(const std::string &schema) {
     auto *api = engine_->api();
     requireSettingsApi(api);
     requireSchema(*engine_, schema);
+    // Retain the two weakly cached configs for the whole expanded card.
+    // Each group queries its metadata and its current selection separately.
+    RimeConfig compiled{}, user{};
+    auto close = [api](RimeConfig *config) {
+        if (config->ptr) {
+            api->config_close(config);
+        }
+    };
+    std::unique_ptr<RimeConfig, decltype(close)> releaseSchema(&compiled, close);
+    std::unique_ptr<RimeConfig, decltype(close)> releaseUser(&user, close);
+    const char *actual = api->schema_open(schema.c_str(), &compiled)
+                             ? api->config_get_cstring(&compiled, "schema/schema_id")
+                             : nullptr;
+    if (!actual || schema != actual) {
+        throw dbus::MethodCallError("org.fcitx.Fcitx.WanxiangIme1.ReadFailed",
+                                    "Missing or invalid compiled schema");
+    }
+    api->user_config_open("user", &user);
     RimeStringList groups{};
     if (!api->get_settings(schema.c_str(), &groups)) {
         throw dbus::MethodCallError("org.fcitx.Fcitx.WanxiangIme1.ReadFailed",

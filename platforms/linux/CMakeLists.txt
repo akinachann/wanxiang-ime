@@ -6,7 +6,15 @@ find_package(Fcitx5Core 5.1.12 CONFIG REQUIRED)
 find_package(Fcitx5Module REQUIRED COMPONENTS DBus Notifications)
 find_package(Gettext REQUIRED)
 find_package(Threads REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Svg)
+find_package(PkgConfig REQUIRED)
+find_package(LibXml2 REQUIRED)
+pkg_check_modules(WX_CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(WX_SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+find_package(yaml-cpp CONFIG REQUIRED)
+set(WANXIANG_REPOSITORY "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Wanxiang frontend sources")
+set(desktop "${WANXIANG_REPOSITORY}/shared/desktop")
+set(common_headers "${WANXIANG_REPOSITORY}/platforms/windows/include")
+find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Svg Concurrent)
 
 set(WANXIANG_VERSION "" CACHE STRING "Wanxiang front-end version")
 set(WANXIANG_PACKAGE_RELEASE "1" CACHE STRING "Linux package revision")
@@ -44,9 +52,13 @@ add_fcitx5_addon(wanxiang-ime
     "${adapter}/rimeservice.cpp"
     "${adapter}/rimesession.cpp"
     "${adapter}/rimestate.cpp"
+    "${desktop}/resources.cpp"
+    "${desktop}/schedule.cpp"
+    wanxiang-management.cpp
     wanxiang-runtime-settings.cpp)
 target_compile_features(wanxiang-ime PRIVATE cxx_std_20)
-target_include_directories(wanxiang-ime PRIVATE "${WANXIANG_EVO_SOURCE}/src" "${adapter}")
+target_include_directories(wanxiang-ime PRIVATE "${WANXIANG_EVO_SOURCE}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}/evo/src" "${adapter}" "${desktop}" "${common_headers}")
 target_compile_definitions(wanxiang-ime PRIVATE
     FCITX_GETTEXT_DOMAIN="fcitx5-wanxiang"
     FCITX_INSTALL_LOCALEDIR="${FCITX_INSTALL_LOCALEDIR}"
@@ -64,9 +76,13 @@ set_target_properties(wanxiang-ime PROPERTIES
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_link_options(wanxiang-ime PRIVATE "LINKER:--exclude-libs,ALL")
 
-add_executable(wanxiang-settings wanxiang-settings.cpp)
+add_executable(wanxiang-settings wanxiang-settings.cpp wanxiang-secrets.cpp
+    "${desktop}/webdav.cpp" "${desktop}/schedule.cpp")
+target_include_directories(wanxiang-settings PRIVATE "${desktop}" "${common_headers}")
+target_link_libraries(wanxiang-settings PRIVATE PkgConfig::WX_CURL PkgConfig::WX_SECRET
+    LibXml2::LibXml2 yaml-cpp)
 target_compile_features(wanxiang-settings PRIVATE cxx_std_20)
-target_link_libraries(wanxiang-settings PRIVATE Qt6::Widgets Qt6::DBus Qt6::Svg)
+target_link_libraries(wanxiang-settings PRIVATE Qt6::Widgets Qt6::DBus Qt6::Svg Qt6::Concurrent)
 set_source_files_properties("${WANXIANG_ICON}" PROPERTIES QT_RESOURCE_ALIAS wanxiang.svg)
 qt_add_resources(wanxiang-settings settings_theme PREFIX "/settings"
     FILES "${WANXIANG_ICON}" wanxiang-settings.qss)
@@ -83,7 +99,24 @@ file(GLOB scheme_configs CONFIGURE_DEPENDS
     "${WANXIANG_SCHEME_SOURCE}/aux_code.yaml"
     "${WANXIANG_SCHEME_SOURCE}/custom_phrase.dict.yaml")
 list(FILTER scheme_configs EXCLUDE REGEX "[.]custom[.]yaml$")
-install(FILES ${scheme_configs} "${WANXIANG_FCITX_RIME_SOURCE}/data/fcitx5.yaml"
+# Desktop ships Chinese and English. User-installed schemas remain discoverable.
+list(FILTER scheme_configs EXCLUDE REGEX "/wanxiang_(9|14|17|18)key[.]schema[.]yaml$")
+foreach(schema IN ITEMS wanxiang wanxiang_english)
+    if(NOT "${WANXIANG_SCHEME_SOURCE}/${schema}.schema.yaml" IN_LIST scheme_configs)
+        message(FATAL_ERROR "Missing desktop scheme: ${schema}")
+    endif()
+endforeach()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(WANXIANG_DESKTOP_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/tools/desktop_scheme.py"
+    CACHE FILEPATH "Prepare desktop scheme resources")
+set(english_source "${WANXIANG_SCHEME_SOURCE}/wanxiang_english.schema.yaml")
+set(english_desktop "${CMAKE_CURRENT_BINARY_DIR}/wanxiang_english.schema.yaml")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${english_source}" "${WANXIANG_DESKTOP_TOOL}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${WANXIANG_DESKTOP_TOOL}"
+    "${english_source}" "${english_desktop}" COMMAND_ERROR_IS_FATAL ANY)
+list(REMOVE_ITEM scheme_configs "${english_source}")
+install(FILES "${english_desktop}" ${scheme_configs} "${WANXIANG_FCITX_RIME_SOURCE}/data/fcitx5.yaml"
     DESTINATION "${shared_data}")
 install(DIRECTORY
     "${WANXIANG_SCHEME_SOURCE}/data" "${WANXIANG_SCHEME_SOURCE}/dicts"

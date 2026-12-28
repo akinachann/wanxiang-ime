@@ -7,8 +7,8 @@ pkgdesc='Wanxiang Pinyin addon for Fcitx 5 with bundled librime-evo'
 arch=('x86_64')
 url='https://github.com/amzxyz/wanxiang-ime'
 license=('LGPL-2.1-or-later' 'GPL-2.0-or-later' 'BSD-3-Clause' 'MIT' 'CC-BY-4.0')
-depends=('fcitx5>=5.1.22' 'glibc' 'gcc-libs' 'leveldb' 'marisa' 'yaml-cpp' 'qt6-base' 'qt6-svg')
-makedepends=('boost' 'cmake' 'gettext' 'ninja')
+depends=('fcitx5>=5.1.22' 'glibc' 'gcc-libs' 'leveldb' 'marisa' 'yaml-cpp' 'qt6-base' 'qt6-svg' 'curl' 'libxml2' 'libsecret')
+makedepends=('boost' 'cmake' 'gettext' 'ninja' 'python-yaml')
 options=('!debug' '!lto')
 
 source=("${linux_sources[@]}"
@@ -21,24 +21,32 @@ source=("${linux_sources[@]}"
     'wanxiang-ime-zh-symbolic.svg'
     'wanxiang-ime-en-symbolic.svg'
     'wanxiang-ime-en-upper-symbolic.svg'
+    'wanxiang-management.cpp'
+    'wanxiang-secrets.cpp'
+    'wanxiang-data-pages.h'
+    'wanxiang-scheme-import.h'
     'wanxiang-runtime-settings.cpp'
     'wanxiang-settings.cpp'
     'wanxiang-settings.qss'
     'org.wanxiang.IME.Settings.desktop'
 )
 sha256sums=("${linux_source_sha256[@]}"
-    '336257f98605185c19a2a4b20d3e61a39a0b775a661276c8c4e27dbc510de9f5'
-    '329f78a889e254c1447f2275354a8a68913a678e2041994f02f9a680a3776d1a'
+    '8d71c121a608e62290fa131e8cd0758fe10a16a7e195235492bb2e042418c781'
+    'f36fb1258fc85e9d78f8fac0ea0d50c8c1e0c6063357b2f429b49b5587efa353'
     '1a8148b6e7a9db3ac58dcfbfcee03191ff2a730e4676364a602fee150fd124eb'
-    '5de3798836c1a8ee8ba558c17bd68047581f9a054c2f3f5207dc1f43252cb4a9'
+    '0348f9897e002b80a6d584e73bbb1d6a9098fe158dff1ef386e56f93466aaffd'
     'b7b308fe5bd62713d527cbf0184ac1cab278ce6b49bf0764d03618a7ccea620d'
     'e77c3f69ce5efd3b60fb8d0932f29932c295ddba006b36b6edff1c5115e8a4f9'
     'c1fda35281465801308ff967c70688a198ea694652206b6b1978edaa4b01c06a'
     '1c904fb1baaece417f7b5a715324b19f096ff2dd710ee40ea57c9b6be8247ccb'
     '03cc164f80bdf4448617826b7fe3016f1bb38ab2253eb981c1d0fc7602eaf91e'
-    '1bab261d7318e2cbcb64b4a791845d4d0d03178b0569ec8846df350fd817168d'
-    '514060fbaa138f29c5324b57a6cb2b25b41dbc1193daf5b8afc4b2026fa966cd'
-    '8caf8fe254cc33a08e137ce9be3f301e16e88d3a5d886319f9db8b31e32033ae'
+    '138f1aa94f7f78de243cfbdbdee552cd4b8efc32dda60972a3eb814c70405921'
+    '4812cbdd380757ea5ec5f32cb782c5973df07e7ac1599e5407d6ab4f6de19cd2'
+    '227c36dbc57b6ff6485df23cf781dc3d9ef311093cae45a00d64b82747732fca'
+    '9cfd9d9b218c2a34f8ef255908ac3a4e37aacc0c21824769e3bab48e0c15e7dc'
+    '402391b417bbf19316a6ddc12a71ff99064f94b31b519eafd572b1752ce5a949'
+    '4f5f885b31ac407b914db083d544d5ed1ab7c2689ac9721c95c621fdb1f6f47c'
+    'e4bef86117701ef1b990beb1b3e3a412a2a6a33fa32e7f78ed9bc40cee43ae23'
     '80baf94e284410d74a3bf7d1f0077266d25ce37c4779e05c9ceb2f958d2b4266'
 )
 

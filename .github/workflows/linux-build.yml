@@ -5,6 +5,10 @@ on:
     branches: [dev, 'codex/linux-*']
     paths: &build_paths
       - 'platforms/linux/**'
+      - 'shared/tools/desktop_scheme.py'
+      - 'shared/desktop/**'
+      - 'platforms/windows/include/WanxiangResourcePatch.h'
+      - 'platforms/windows/include/WanxiangWebDav*.h'
       - 'shared/brand/wanxiang.svg'
       - '.github/workflows/linux-build.yml'
       - '!**/*.md'
@@ -67,7 +71,7 @@ jobs:
           case "$PACKAGE_FORMAT" in
             arch)
               pacman -Syu --needed --noconfirm git cmake ninja boost fcitx5 \
-                qt6-base qt6-svg leveldb marisa yaml-cpp
+                qt6-base qt6-svg leveldb marisa yaml-cpp python-yaml curl libsecret libxml2 pkgconf
               ;;
             DEB)
               export DEBIAN_FRONTEND=noninteractive
@@ -75,13 +79,13 @@ jobs:
               apt-get install -y --no-install-recommends build-essential cmake ninja-build \
                 git ca-certificates curl file gettext dpkg-dev libboost-dev libleveldb-dev \
                 libmarisa-dev libyaml-cpp-dev libfcitx5core-dev fcitx5-modules-dev \
-                qt6-base-dev qt6-svg-dev
+                qt6-base-dev qt6-svg-dev python3-yaml libsecret-1-dev libxml2-dev libcurl4-openssl-dev pkg-config
               ;;
             RPM)
               dnf -y --refresh install gcc gcc-c++ make cmake ninja-build git ca-certificates \
                 curl-minimal gettext patch rpm-build redhat-rpm-config shadow-utils \
                 boost-devel leveldb-devel marisa-devel yaml-cpp-devel \
-                fcitx5-devel qt6-qtbase-devel qt6-qtsvg-devel
+                fcitx5-devel qt6-qtbase-devel qt6-qtsvg-devel python3-pyyaml libsecret-devel libxml2-devel libcurl-devel pkgconf-pkg-config
               ;;
           esac
           useradd --create-home builder
@@ -89,6 +93,9 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
+      - name: Check resource lifecycle and WebDAV on loopback
+        if: matrix.distro == 'Arch-Linux'
+        run: runuser -u builder -- bash shared/desktop/tests/run.sh
       - name: Build native package
         run: |
           mkdir -p dist

@@ -4200,7 +4200,7 @@ class SettingsCenter {
   }
 
   void BuildResourceImports(int width, int& y) {
-    Heading(L"词库导入", L"新文件挂载到所选资源。此处也显示该方案已有的挂载。",
+    Heading(L"词库导入", L"取消勾选可临时停用。移除挂载后，文件仍在资源库。",
             width, y);
     IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 34,
                [this] { ReloadResourceCatalog(true); });
@@ -4323,7 +4323,10 @@ class SettingsCenter {
                    [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });
           EnableWindow(replace, resource.importable);
           IconButton(Glyph::Unlink, L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
-            if (MessageBoxW(hwnd_, L"移除这个共享资源的挂载？文件仍保留在资源库。",
+            const auto prompt = b.kind == ResourceKind::Auxiliary
+                                    ? L"移除挂载并恢复方案的辅助码？文件仍保留在资源库。"
+                                    : L"移除这个共享资源的挂载？文件仍保留在资源库。";
+            if (MessageBoxW(hwnd_, prompt,
                             L"词库导入", MB_YESNO | MB_ICONQUESTION) == IDYES)
               RunResourceRequest({ResourceAction::RemoveBinding, b.kind, id, b.symbol, b.file, {}});
           });

@@ -50,13 +50,14 @@ class RimeResourceImportsTest {
         if (input != null) put(job, "input", input)
         val plan = requireNotNull(RimeResourceImports.prepare(user, shared, job,
             Request(Target("test", user.canonicalPath, scheme, symbol, kind), action, file)))
-        WanxiangUpdateTransaction.install(plan.user, plan.payload, activate, {},
-            generic = true, deletions = plan.deletions)
-        compileFixture(user)
-        RimeResourceImports.verifyDeployment(user, shared, Request(Target("test", user.canonicalPath, scheme, symbol, kind), action, file), plan.resourceReference)
+        RimeProfileUpdateInstaller.install(plan, stop = {}, restart = { compileFixture(user) }) {
+            activate()
+            RimeResourceImports.verifyDeployment(user, shared,
+                Request(Target("test", user.canonicalPath, scheme, symbol, kind), action, file), plan.resourceReference)
+        }
     }
 
-    // A fixture for simple native append directives, never used in production.
+    // A fixture for native append and source overrides, never used in production.
     private fun compileFixture(user: File) {
         user.listFiles().orEmpty().filter { it.name.endsWith(".schema.yaml") }.forEach { source ->
             val root = yaml.rimeDocument(source.readText())
@@ -65,7 +66,9 @@ class RimeResourceImportsTest {
                 val patch = yaml.member(yaml.document(custom.readText()), "patch") as? MappingNode
                 patch?.value?.forEach { entry ->
                     val field = yaml.key(entry.keyNode)
-                    if (field.endsWith("/+") && entry.valueNode is SequenceNode) {
+                    if (field.endsWith("/source") && entry.valueNode is ScalarNode) {
+                        yaml.set(root, field, entry.valueNode)
+                    } else if (field.endsWith("/+") && entry.valueNode is SequenceNode) {
                         val path = field.removeSuffix("/+")
                         val before = (yaml.get(root, path) as? SequenceNode)?.value.orEmpty()
                         yaml.set(root, path, yaml.sequence(before + (entry.valueNode as SequenceNode).value))
@@ -286,27 +289,31 @@ class RimeResourceImportsTest {
         assertTrue(File(user, "convert.schema.yaml").readText().contains("files: [data/original.txt]"))
     }
 
-    @Test fun auxiliaryReplacementRestoresOriginalAndDeletionRollsBackIfDeploymentFails() {
+    @Test fun auxiliarySourcePatchRollsBackWhenDeploymentFails() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         schema(user, "alpha", "\$codes", "auxiliary")
         val live = put(user, "codes.yaml", "字\told\n")
         val replacement = "字\tnew\n"
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "alternative.yaml", replacement)
-        assertEquals(replacement, live.readText())
-        assertEquals(setOf("codes.yaml"), RimeResourceImports.protectedPaths(user))
+        assertEquals("字\told\n", live.readText())
+        assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
+        val custom = File(user, "alpha.custom.yaml")
+        assertTrue("alternative.yaml" in custom.readText())
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "alternative.yaml")
         assertEquals("字\told\n", live.readText())
         assertTrue(RimeResourceImports.protectedPaths(user).isEmpty())
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "alternative.yaml")
-        assertEquals(replacement, live.readText())
+        assertEquals("字\told\n", live.readText())
         assertTrue(runCatching {
             apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "alternative.yaml") {
                 assertEquals("字\told\n", live.readText())
+                assertFalse("alternative.yaml" in custom.readText())
                 error("deploy failed")
             }
         }.isFailure)
-        assertEquals(replacement, live.readText())
+        assertTrue("alternative.yaml" in custom.readText())
+        assertEquals("字\told\n", live.readText())
         assertTrue(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).isFile)
         assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().enabled)
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "alternative.yaml")
@@ -341,61 +348,44 @@ class RimeResourceImportsTest {
         assertTrue(list(disabled, append).isEmpty())
     }
 
-    @Test fun repeatedAuxiliaryReplacementKeepsTheOriginalAndReenableSnapshotsCurrentSource() {
+    @Test fun auxiliarySwitchUsesOnlySourcePatchesAndFollowsUpdatedDefaults() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
-        schema(user, "alpha", "\$codes", "auxiliary")
+        val symbol = "\$codes"
+        for (id in listOf("alpha", "beta")) schema(user, id, symbol, "auxiliary")
         val live = put(user, "codes.yaml", "字\toriginal\n")
-        val backup = File(user, "resource_imports/original/codes.yaml")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "first.yaml", "字\tfirst\n")
-        assertEquals("字\toriginal\n", backup.readText())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "second.yaml", "字\tsecond\n")
-        assertEquals("字\toriginal\n", backup.readText())
-        assertEquals("字\tsecond\n", live.readText())
-        apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "first.yaml")
-        assertFalse(File(user, "resource_imports/auxiliary/first.yaml").exists())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "second.yaml")
+        fun checkSource(file: String?) {
+            for (id in listOf("alpha", "beta")) {
+                val root = yaml.document(File(user, "$id.custom.yaml").readText())
+                val patch = yaml.member(root, "patch") as? MappingNode
+                val value = patch?.let { yaml.member(it, "build/$symbol/source") } as? ScalarNode
+                assertEquals(file?.let { "resource_imports/auxiliary/$it" }, value?.value)
+            }
+            assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
+        }
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.IMPORT, "first.yaml", "字\tfirst\n")
+        checkSource("first.yaml")
+        apply(user, shared, "beta", symbol, Kind.AUXILIARY, Action.IMPORT, "second.yaml", "字\tsecond\n")
+        checkSource("second.yaml")
         assertEquals("字\toriginal\n", live.readText())
-        assertFalse(backup.exists())
-        live.writeText("字\tupdated-original\n")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.ENABLE, "second.yaml")
-        assertEquals("字\tupdated-original\n", backup.readText())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "second.yaml")
-        assertEquals("字\tupdated-original\n", live.readText())
-        assertFalse(backup.exists())
+        apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "first.yaml")
+        live.writeText("字\tupdated\n")
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.DISABLE, "second.yaml")
+        checkSource(null)
+        assertTrue(File(user, "resource_imports/auxiliary/second.yaml").exists())
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.ENABLE, "second.yaml")
+        checkSource("second.yaml")
+        apply(user, shared, "alpha", symbol, Kind.AUXILIARY, Action.DELETE, "second.yaml")
+        checkSource(null)
+        assertEquals("字\tupdated\n", live.readText())
     }
 
-    @Test fun auxiliaryWithSharedOriginalRestoresByRemovingOnlyTheUserOverride() {
-        val user = temp.newFolder()
-        val shared = temp.newFolder()
-        schema(user, "alpha", "\$codes", "auxiliary")
-        val original = put(shared, "codes.yaml", "字\tshared\n")
-        val live = File(user, "codes.yaml")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\textra\n")
-        assertEquals("字\textra\n", live.readText())
-        assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
-        assertFalse(live.exists())
-        assertEquals("字\tshared\n", original.readText())
-    }
-
-    @Test fun missingAuxiliaryBackupRejectsDestructiveOperationsAndKeepsLiveData() {
-        val user = temp.newFolder()
-        val shared = temp.newFolder()
-        schema(user, "alpha", "\$codes", "auxiliary")
-        val live = put(user, "codes.yaml", "字\toriginal\n")
-        apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\textra\n")
-        assertTrue(File(user, "resource_imports/original/codes.yaml").delete())
+    @Test fun manualAuxiliaryPatchIsNeverOverwritten() {
+        val resource = Resource("\$codes", "辅助码", Kind.AUXILIARY)
         assertTrue(runCatching {
-            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "extra.yaml")
+            RimeResourceImports.editPatch("patch:\n  build/\$codes/source: manual.yaml\n", resource,
+                emptySet(), listOf("resource_imports/auxiliary/extra.yaml"))
         }.isFailure)
-        assertTrue(runCatching {
-            apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.IMPORT, "extra.yaml", "字\tother\n")
-        }.isFailure)
-        assertEquals("字\textra\n", live.readText())
-        val catalog = RimeResourceImports.catalog("test", user, shared)
-        assertTrue(catalog.manifest.bindings.single().enabled)
-        assertTrue(catalog.schemes.single().resources.single().warning.isNotBlank())
     }
 
     @Test fun unusedLibraryDeletionRejectsAttachmentsAndManualReferences() {
@@ -411,10 +401,10 @@ class RimeResourceImportsTest {
         assertTrue(File(user, "resource_imports/auxiliary/old.yaml").isFile)
         apply(user, shared, "", "", Kind.AUXILIARY, Action.DELETE_ASSET, "old.yaml")
         assertFalse(File(user, "resource_imports/auxiliary/old.yaml").exists())
-        assertEquals("字\tnew\n", File(user, "codes.yaml").readText())
+        assertEquals("字\toriginal\n", File(user, "codes.yaml").readText())
     }
 
-    @Test fun schemeUpdatePreservesActiveAuxiliaryOverridesAndLibraryFiles() {
+    @Test fun schemeUpdateCanRefreshBaseAuxiliaryWithoutTouchingImports() {
         val user = temp.newFolder()
         val shared = temp.newFolder()
         val payload = temp.newFolder()
@@ -425,11 +415,11 @@ class RimeResourceImportsTest {
         val manifest = put(payload, "resource_imports/manifest.json", "{}")
         val unrelated = put(payload, "alpha.schema.yaml", "schema: {schema_id: alpha}\n")
         RimeResourceImports.protectUpdate(payload, user)
-        assertFalse(incoming.exists())
+        assertTrue(incoming.isFile)
         assertFalse(manifest.exists())
         assertTrue(unrelated.isFile)
-        assertEquals("字\textra\n", live.readText())
-        assertEquals("字\toriginal\n", File(user, "resource_imports/original/codes.yaml").readText())
+        assertEquals("字\toriginal\n", live.readText())
+        assertFalse(File(user, "resource_imports/original/codes.yaml").exists())
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DISABLE, "extra.yaml")
         val next = put(payload, "codes.yaml", "字\tupstream\n")
         RimeResourceImports.protectUpdate(payload, user)

@@ -1,3 +1,7 @@
+#include "wanxiang-scheme-import.h"
+#include "wanxiang-data-pages.h"
+#include <QTextStream>
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
@@ -9,7 +13,14 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QDesktopServices>
+#include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QScrollBar>
+#include <QUrl>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
@@ -28,19 +39,23 @@
 #include <QStyleOptionComboBox>
 #include <QTabBar>
 #include <QSvgRenderer>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <utility>
 
 struct SettingsSchema {
     QString id;
     QString label;
-    bool initial = false;
+    bool enabled = false;
+    bool deployed = false;
+    bool operator==(const SettingsSchema &) const = default;
 };
 
 struct SettingChoice {
@@ -80,7 +95,7 @@ Q_DECLARE_METATYPE(SettingGroup)
 
 QDBusArgument &operator<<(QDBusArgument &arg, const SettingsSchema &schema) {
     arg.beginStructure();
-    arg << schema.id << schema.label << schema.initial;
+    arg << schema.id << schema.label << schema.enabled << schema.deployed;
     arg.endStructure();
     return arg;
 }
@@ -88,7 +103,7 @@ QDBusArgument &operator<<(QDBusArgument &arg, const SettingsSchema &schema) {
 const QDBusArgument &operator>>(const QDBusArgument &arg,
                                 SettingsSchema &schema) {
     arg.beginStructure();
-    arg >> schema.id >> schema.label >> schema.initial;
+    arg >> schema.id >> schema.label >> schema.enabled >> schema.deployed;
     arg.endStructure();
     return arg;
 }
@@ -170,32 +185,6 @@ int displayOrder(const QString &id) {
                          std::find(CommonSettings.begin(), CommonSettings.end(), id));
 }
 
-class SettingCombo final : public QComboBox {
-public:
-    using QComboBox::QComboBox;
-
-protected:
-    void paintEvent(QPaintEvent *event) override {
-        QComboBox::paintEvent(event);
-        QStyleOptionComboBox option;
-        initStyleOption(&option);
-        const auto area = style()->subControlRect(
-            QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxArrow, this);
-        const auto center = QPointF(area.center());
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QPen stroke(palette().color(QPalette::ButtonText), 1.5);
-        stroke.setCapStyle(Qt::RoundCap);
-        stroke.setJoinStyle(Qt::RoundJoin);
-        painter.setPen(stroke);
-        QPainterPath chevron;
-        chevron.moveTo(center + QPointF(-4, -2));
-        chevron.lineTo(center + QPointF(0, 2));
-        chevron.lineTo(center + QPointF(4, -2));
-        painter.drawPath(chevron);
-    }
-};
-
 struct SwitchColors {
     QColor offTrack;
     QColor onTrack;
@@ -251,11 +240,74 @@ bool sameControls(const SettingGroup &left, const SettingGroup &right) {
                       });
 }
 
+// The timer and the two manual entry points launch the same short-lived
+// worker. No network request runs on Fcitx's event loop.
+class SyncWorker final : public QObject {
+    Q_OBJECT
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    QByteArray user;
+    bool automatic, remote = false, merging = false;
+    QString message;
+    QDBusMessage call(const QString &method, const QVariantList &args = {}) {
+        auto m = QDBusMessage::createMethodCall(FcitxService, EnginePath, EngineInterface, method);
+        m.setArguments(args);
+        return bus.call(m);
+    }
+    void finish(const QString &text, bool ok = false) {
+        QTextStream(stdout) << text << Qt::endl;
+        QCoreApplication::exit(ok ? 0 : 1);
+    }
+    void merge() {
+        auto reply =
+            call("ManageUserDictionary", {automatic ? "scheduled-sync" : "sync", QString(), QString()});
+        if (reply.type() == QDBusMessage::ErrorMessage)
+            finish(reply.errorMessage());
+    }
+
+  public:
+    explicit SyncWorker(bool scheduled) : automatic(scheduled) {}
+    void start() {
+        if (!bus.registerService("org.wanxiang.IME.Sync"))
+            return finish(tr("已有同步任务正在运行"));
+        if (!bus.connect(FcitxService, EnginePath, EngineInterface, "MaintenanceFinished", this,
+                         SLOT(done(bool))))
+            return finish(tr("无法连接万象输入法"));
+        QDBusReply<QStringList> paths = call("UserDataPaths");
+        if (!paths.isValid() || paths.value().size() != 3)
+            return finish(tr("请先启用万象输入法"));
+        user = paths.value().first().toUtf8();
+        auto value = davCall(user, "load");
+        if (value.contains("error"))
+            return finish(value["error"].toString());
+        remote = value["enabled"].toBool();
+        if (automatic && (!remote || !value["mode"].toInt()))
+            return finish({}, true);
+        QTimer::singleShot(600000, this, [this] { finish(tr("等待同步完成超时")); });
+        merge();
+    }
+  private slots:
+    void done(bool ok) {
+        if (!ok)
+            return finish(tr("本地同步失败"));
+        if (!remote || merging)
+            return finish(message.isEmpty() ? tr("本地同步完成") : message, true);
+        const auto response = davCall(user, "sync");
+        if (response.contains("error"))
+            return finish(response["error"].toString());
+        const int count = response["downloaded"].toInt();
+        message = tr("同步完成，上传 %1 份，下载 %2 份").arg(response["uploaded"].toInt()).arg(count);
+        if (!count)
+            return finish(message, true);
+        merging = true;
+        merge();
+    }
+};
+
 class SettingsWindow final : public QWidget {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.wanxiang.IME.Settings")
 
-public:
+  public:
     explicit SettingsWindow(const QDBusConnection &bus) : bus_(bus) {
         setWindowTitle(tr("万象设置"));
         setObjectName(QStringLiteral("settingsWindow"));
@@ -291,8 +343,10 @@ public:
         tabs_->setExpanding(false);
         tabs_->setDrawBase(false);
         tabs_->setAccessibleName(tr("设置页面"));
-        tabs_->addTab(tr("方案设置"));
+        tabs_->addTab(tr("输入方案"));
         tabs_->addTab(tr("通用设置"));
+        tabs_->addTab(tr("用户词管理"));
+        tabs_->addTab(tr("词库管理"));
         layout->addWidget(tabs_);
 
         auto *pages = new QStackedWidget;
@@ -303,24 +357,52 @@ public:
         schemaLayout->setSpacing(14);
         pages->addWidget(schemaPage);
 
-        auto *schemaCard = new QFrame;
-        schemaCard->setProperty("settingCard", true);
-        auto *schemeRow = new QHBoxLayout(schemaCard);
-        schemeRow->setContentsMargins(17, 10, 17, 10);
-        auto *schemeLabel = new QLabel(tr("输入方案"));
-        schemeLabel->setProperty("sectionTitle", true);
-        schemeRow->addWidget(schemeLabel, 1);
-        schemas_ = new SettingCombo;
-        schemas_->setObjectName(QStringLiteral("inputSchema"));
-        schemas_->setMinimumWidth(220);
-        schemas_->setToolTip(tr("本页设置按选中的输入方案保存"));
-        schemeLabel->setBuddy(schemas_);
-        schemeRow->addWidget(schemas_);
-        schemaLayout->addWidget(schemaCard);
-
+        auto *tip = new QLabel(tr("勾选方案后点击部署。展开已部署的方案，可即时调整该方案的设置。"));
+        tip->setProperty("secondaryText", true);
+        tip->setWordWrap(true);
+        schemaLayout->addWidget(tip);
         scroll_ = makeScroll(QStringLiteral("settingsScroll"));
         schemaLayout->addWidget(scroll_, 1);
+
+        auto *actions = new QHBoxLayout;
+        openData_ = new QPushButton(tr("打开方案目录"));
+        actions->addWidget(openData_);
+        import_ = new QPushButton(tr("导入方案"));
+        actions->addWidget(import_);
+        connect(import_, &QPushButton::clicked, this, &SettingsWindow::importScheme);
+        actions->addStretch(1);
+        discard_ = new QPushButton(tr("取消修改"));
+        actions->addWidget(discard_);
+        deploy_ = new QPushButton(tr("部署"));
+        deploy_->setObjectName(QStringLiteral("deploySchemas"));
+        deploy_->setProperty("settingsPrimary", true);
+        actions->addWidget(deploy_);
+        schemaLayout->addLayout(actions);
+        connect(openData_, &QPushButton::clicked, this, [this] {
+            receive(engineCall(QStringLiteral("UserDataPaths")), [this](const QDBusPendingCall &call) {
+                QDBusPendingReply<QStringList> paths(call);
+                if (paths.isError() || paths.value().isEmpty() ||
+                    !QDesktopServices::openUrl(QUrl::fromLocalFile(paths.value().first()))) {
+                    notice(tr("无法打开方案目录。"));
+                }
+            });
+        });
+        connect(discard_, &QPushButton::clicked, this, [this] {
+            enabled_ = applied_;
+            notice({});
+            renderCatalog();
+        });
+        connect(deploy_, &QPushButton::clicked, this, [this] {
+            startMaintenance(QStringLiteral("DeploySchemas"), {enabled_}, tr("部署"));
+        });
         pages->addWidget(createGeneralPage());
+        pages->addWidget(createDictionaryPage());
+        auto resources = makeScroll(QStringLiteral("resources"));
+        resources_ = new ResourcePage([this](QJsonObject request) {
+            startMaintenance("ApplyResource", {QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact))}, tr("更新挂载"));
+        });
+        resources->setWidget(resources_);
+        pages->addWidget(resources);
 
         status_ = new QLabel;
         status_->setObjectName(QStringLiteral("settingsStatus"));
@@ -341,20 +423,23 @@ public:
             refreshTimer_.stop();
             refresh();
         });
-        connect(schemas_, &QComboBox::currentIndexChanged, this, [this](int) {
-            notice({});
-            placeholder(tr("正在读取方案设置…"));
-            readCurrentSchema();
-        });
-
         refreshTimer_.setSingleShot(true);
         refreshTimer_.setInterval(70);
         connect(&refreshTimer_, &QTimer::timeout, this,
                 &SettingsWindow::refresh);
         auto *manager = new QDBusServiceWatcher(
             FcitxService, bus_, QDBusServiceWatcher::WatchForOwnerChange, this);
-        connect(manager, &QDBusServiceWatcher::serviceOwnerChanged, this,
-                &SettingsWindow::queueRefresh);
+        connect(manager, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+            if (!operation_.isEmpty()) {
+                operation_.clear();
+                setBusy(false);
+                notice(tr("输入服务已重启，请检查操作结果。"));
+            }
+            queueRefresh();
+        });
+        bus_.connect(FcitxService, EnginePath, EngineInterface,
+                     QStringLiteral("MaintenanceFinished"), this,
+                     SLOT(maintenanceFinished(bool)));
         bus_.connect(FcitxService, EnginePath, EngineInterface,
                      QStringLiteral("RuntimeSettingsChanged"), this,
                      SLOT(onSchemaSettingsChanged()));
@@ -389,13 +474,38 @@ protected:
     }
 
 private slots:
+    void maintenanceFinished(bool success) {
+        if (operation_.isEmpty()) {
+            if (tabs_->currentIndex() != GeneralPage) {
+                queueRefresh();
+            }
+            return;
+        }
+        const auto action = std::exchange(operation_, {});
+        if (!success && action == tr("更新挂载")) {
+            receive(engineCall("LastResourceResult"), [this](const QDBusPendingCall &call) {
+                QDBusPendingReply<QString> reply(call);
+                if (!reply.isError() && !reply.value().isEmpty())
+                    notice(desktopReply(reply.value().toUtf8())["error"].toString());
+            });
+        }
+        notice(success ? tr("%1完成").arg(action) : tr("%1失败，请检查文件与输入法日志。").arg(action));
+        setBusy(false);
+        queueRefresh();
+    }
+
     void onSchemaSettingsChanged() {
-        if (tabs_->currentIndex() == SchemePage) {
-            queueRefresh();
+        // A menu toggle only changes values in the open card. Discovery
+        // scans the schema directories and is reserved for full refreshes.
+        if (tabs_->currentIndex() == SchemePage && !expanded_.isEmpty() &&
+            operation_.isEmpty() && !refreshTimer_.isActive() && !refreshPending_) {
+            refreshOptionsOnly_ = true;
+            refreshTimer_.start();
         }
     }
 
     void queueRefresh() {
+        refreshOptionsOnly_ = false;
         if (busy_) {
             refreshPending_ = true;
         } else {
@@ -404,7 +514,7 @@ private slots:
     }
 
 private:
-    enum Page { SchemePage, GeneralPage };
+    enum Page { SchemePage, GeneralPage, DictionaryPage, ResourcesPage };
 
     struct Control {
         SettingGroup setting;
@@ -427,6 +537,254 @@ private:
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->viewport()->setAutoFillBackground(false);
         return scroll;
+    }
+
+    void importScheme() {
+        const auto folder = QFileDialog::getExistingDirectory(this, tr("选择含 .schema.yaml 的方案目录"));
+        if (folder.isEmpty() ||
+            QMessageBox::question(this, tr("导入方案"), tr("方案可能包含 Lua 脚本，请确认来源可信。只补充缺少的文件，已有文件保持原样。"),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+        setBusy(true);
+        notice(tr("正在导入方案…"));
+        receive(engineCall(QStringLiteral("UserDataPaths")), [this, folder](const QDBusPendingCall &call) {
+            QDBusPendingReply<QStringList> paths(call);
+            if (paths.isError() || paths.value().isEmpty()) {
+                showReadError(paths.error());
+                return;
+            }
+            auto count = std::make_shared<int>(-1);
+            auto *worker = QThread::create([folder, destination = paths.value().first(), count] {
+                *count = wanxiang::importScheme(folder, destination);
+            });
+            connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+            connect(worker, &QThread::finished, this, [this, count] {
+                notice(*count < 0 ? tr("导入未完成，请检查方案目录、文件权限和符号链接。")
+                                  : tr("已补充 %1 个文件，请勾选需要启用的方案。").arg(*count));
+                readSchemas(true);
+            });
+            worker->start();
+        });
+    }
+
+    void startMaintenance(const QString &method, const QVariantList &args, const QString &label) {
+        if (busy_) {
+            return;
+        }
+        operation_ = label;
+        setBusy(true);
+        notice(tr("正在%1…").arg(label));
+        receive(engineCall(method, args), [this, label](const QDBusPendingCall &call) {
+            // The D-Bus method only starts the task. EVO reports its actual
+            // result via MaintenanceFinished, including very fast failures.
+            if (call.isError() && operation_ == label) {
+                operation_.clear();
+                notice(tr("未能启动%1，请检查配置和文件路径。").arg(label), call.error().message());
+                setBusy(false);
+            }
+        });
+    }
+
+    void runSync() {
+        auto process = new QProcess(this);
+        setBusy(true);
+        dav_->report(tr("正在同步…"));
+        auto complete = [this, process] {
+            QString value = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
+            if (value.isEmpty()) value = tr("无法完成同步，请检查输入服务。");
+            dav_->report(value);
+            notice(value);
+            process->deleteLater();
+            setBusy(false);
+            queueRefresh();
+        };
+        connect(process, &QProcess::finished, this, complete);
+        connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error){
+            if (error == QProcess::FailedToStart) complete();
+        });
+        process->start(QCoreApplication::applicationFilePath(), {"--sync"});
+    }
+
+    QWidget *createDictionaryPage() {
+        auto *scroll = makeScroll(QStringLiteral("dictionaryScroll"));
+        auto *pane = new QWidget;
+        pane->setObjectName(QStringLiteral("settingsPane"));
+        auto *stack = new QVBoxLayout(pane);
+        stack->setContentsMargins(0, 0, 2, 0);
+        stack->setSpacing(14);
+        auto *body = addCard(stack, tr("用户词典"));
+        dictionaries_ = new SettingCombo;
+        dictionaries_->setObjectName(QStringLiteral("userDictionary"));
+        dictionaries_->setAccessibleName(tr("用户词典"));
+        dictionaries_->setPlaceholderText(tr("暂无本地用户词典"));
+        body->addWidget(dictionaries_);
+        dictionaryActions_ = new QWidget;
+        auto *actions = new QHBoxLayout(dictionaryActions_);
+        actions->setContentsMargins(0, 12, 0, 10);
+        const auto addAction = [this, actions](const QString &action, const QString &label) {
+            auto *button = new QPushButton(label);
+            button->setObjectName(QStringLiteral("dict_") + action);
+            actions->addWidget(button);
+            connect(button, &QPushButton::clicked, this, [this, action, label] {
+                runDictionaryAction(action, label);
+            });
+        };
+        addAction(QStringLiteral("backup"), tr("备份"));
+        addAction(QStringLiteral("restore"), tr("恢复"));
+        addAction(QStringLiteral("export"), tr("导出"));
+        addAction(QStringLiteral("import"), tr("导入"));
+        body->addWidget(dictionaryActions_);
+        auto *note = new QLabel(tr("备份保存在同步目录的本机文件夹。恢复和导入会合并同名 .userdb.tsv 快照，操作期间输入会短暂停止。"));
+        note->setProperty("secondaryText", true);
+        note->setWordWrap(true);
+        body->addWidget(note);
+
+        auto *sync = addCard(stack, tr("本地同步"));
+        syncActions_ = new QWidget;
+        auto *grid = new QGridLayout(syncActions_);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(10);
+        grid->setColumnStretch(1, 1);
+        syncPath_ = new QLabel;
+        syncId_ = new QLabel;
+        for (auto *value : {syncPath_, syncId_}) {
+            value->setTextFormat(Qt::PlainText);
+            value->setWordWrap(true);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            value->setMinimumWidth(1);
+        }
+        grid->addWidget(new QLabel(tr("同步目录")), 0, 0);
+        grid->addWidget(syncPath_, 0, 1);
+        grid->addWidget(new QLabel(tr("同步 ID")), 1, 0);
+        grid->addWidget(syncId_, 1, 1);
+        auto *changePath = new QPushButton(tr("更改路径"));
+        auto *changeId = new QPushButton(tr("修改 ID"));
+        auto *open = new QPushButton(tr("打开同步目录"));
+        auto *run = new QPushButton(tr("立即同步"));
+        run->setProperty("settingsPrimary", true);
+        grid->addWidget(changePath, 0, 2);
+        grid->addWidget(changeId, 1, 2);
+        auto *bottom = new QHBoxLayout;
+        bottom->addWidget(open);
+        bottom->addStretch();
+        bottom->addWidget(run);
+        grid->addLayout(bottom, 2, 0, 1, 3);
+        sync->addWidget(syncActions_);
+        connect(open, &QPushButton::clicked, this, [this] {
+            const auto path = syncPath_->text();
+            if (path.isEmpty() || !QDir().mkpath(path) ||
+                !QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+                notice(tr("无法打开同步目录。"));
+            }
+        });
+        connect(run, &QPushButton::clicked, this, [this] {
+            runSync();
+        });
+        connect(changePath, &QPushButton::clicked, this, [this] {
+            const auto directory = QFileDialog::getExistingDirectory(this, tr("选择同步目录"), syncPath_->text());
+            if (!directory.isEmpty() && directory != syncPath_->text() &&
+                QMessageBox::question(this, tr("更改同步目录"),
+                    tr("改用 %1 作为同步目录？原有文件保留在原处。").arg(directory)) == QMessageBox::Yes) {
+                changeSyncLocation(directory, syncId_->text());
+            }
+        });
+        connect(changeId, &QPushButton::clicked, this, [this] {
+            bool ok = false;
+            const auto id = QInputDialog::getText(this, tr("修改同步 ID"),
+                tr("同步 ID 对应本机文件夹名。修改时一并重命名该文件夹。"),
+                QLineEdit::Normal, syncId_->text(), &ok).trimmed();
+            if (ok && id != syncId_->text()) {
+                changeSyncLocation(syncPath_->text(), id);
+            }
+        });
+        dav_ = new WebDavForm([this] { engineCall("ReloadSchedule"); }, [this] { runSync(); });
+        addCard(stack, tr("WebDAV"))->addWidget(dav_);
+        stack->addStretch(1);
+        scroll->setWidget(pane);
+        dictionaryPage_ = scroll;
+        return scroll;
+    }
+
+    void readDictionaries(bool mayLoadAddon) {
+        receive(engineCall(QStringLiteral("UserDataPaths")), [this, mayLoadAddon](const QDBusPendingCall &call) {
+            const QDBusPendingReply<QStringList> reply(call);
+            if (mayLoadAddon && reply.isError() && reply.error().type() == QDBusError::UnknownObject) {
+                loadAddon();
+                return;
+            }
+            const auto previous = dictionaries_->currentText();
+            dictionaries_->clear();
+            const bool valid = !reply.isError() && reply.value().size() == 3;
+            syncActions_->setEnabled(valid);
+            dav_->setEnabled(valid);
+            if (valid) {
+                const auto paths = reply.value();
+                dav_->load(paths[0]);
+                syncPath_->setText(paths[1]);
+                syncId_->setText(paths[2]);
+                const QDir user(paths[0]);
+                const auto names = user.entryList({QStringLiteral("*.userdb")},
+                    QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot | QDir::CaseSensitive, QDir::Name);
+                for (const auto &name : names) {
+                    dictionaries_->addItem(name.chopped(7));
+                }
+                const auto selected = dictionaries_->findText(previous);
+                if (dictionaries_->count()) {
+                    dictionaries_->setCurrentIndex(std::max(selected, 0));
+                }
+            } else {
+                syncPath_->clear();
+                syncId_->clear();
+                notice(readError(reply.error()), reply.error().message());
+            }
+            dictionaryActions_->setEnabled(dictionaries_->count() > 0);
+            dictionaries_->setEnabled(dictionaries_->count() > 0);
+            setBusy(false);
+        });
+    }
+
+    void changeSyncLocation(const QString &directory, const QString &id) {
+        setBusy(true);
+        receive(engineCall(QStringLiteral("ChangeSyncLocation"), {directory, id}),
+                [this](const QDBusPendingCall &call) {
+            notice(call.isError() ? tr("修改失败，请检查路径、ID 或同名目录。") : tr("已应用"),
+                   call.error().message());
+            readDictionaries(false);
+        });
+    }
+
+    void runDictionaryAction(const QString &action, const QString &label) {
+        const auto name = dictionaries_->currentText();
+        const auto filename = name + QStringLiteral(".userdb.tsv");
+        QString file;
+        if (action == QStringLiteral("export")) {
+            const auto dir = QFileDialog::getExistingDirectory(this, tr("导出 %1 到文件夹").arg(filename));
+            if (dir.isEmpty()) {
+                return;
+            }
+            file = QDir(dir).filePath(filename);
+            if (QFile::exists(file)) {
+                notice(tr("目标文件已存在，请选择其他文件夹。"));
+                return;
+            }
+        } else if (action != QStringLiteral("backup")) {
+            const bool restore = action == QStringLiteral("restore");
+            file = QFileDialog::getOpenFileName(this, tr("选择 %1").arg(filename),
+                restore ? syncPath_->text() : QString(), tr("用户词快照 (*.userdb.tsv)"));
+            if (file.isEmpty()) {
+                return;
+            }
+            if (QFileInfo(file).fileName() != filename) {
+                notice(tr("请选择与当前词典同名的 %1。").arg(filename));
+                return;
+            }
+            if (QMessageBox::question(this, label, tr("将 %1 合并到用户词典「%2」？").arg(file, name),
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+                return;
+            }
+        }
+        startMaintenance(QStringLiteral("ManageUserDictionary"), {action, name, file}, label);
     }
 
     QWidget *createGeneralPage() {
@@ -575,7 +933,9 @@ private:
         busy_ = busy;
         tabs_->setEnabled(!busy);
         reload_->setEnabled(!busy);
-        schemas_->setEnabled(!busy && schemas_->count() > 0);
+        updateSchemaButtons();
+        dictionaryPage_->setEnabled(!busy);
+        resources_->setEnabled(!busy);
         for (auto *scroll : {scroll_, generalScroll_}) {
             if (auto *pane = scroll->widget()) {
                 pane->setEnabled(!busy);
@@ -607,6 +967,8 @@ private:
 
     void placeholder(const QString &text) {
         overview_ = nullptr;
+        options_ = nullptr;
+        catalog_.clear();
         scroll_->setWidget(centeredMessage(text));
         controls_.clear();
         shownSchema_.clear();
@@ -635,15 +997,29 @@ private:
             return;
         }
         setBusy(true);
-        if (tabs_->currentIndex() == GeneralPage) {
+        const bool optionsOnly = std::exchange(refreshOptionsOnly_, false);
+        if (tabs_->currentIndex() == DictionaryPage) {
+            readDictionaries(true);
+        } else if (tabs_->currentIndex() == ResourcesPage) {
+            receive(engineCall("ResourceCatalog"), [this](const QDBusPendingCall &call) {
+                QDBusPendingReply<QString> reply(call);
+                auto value = reply.isError() ? QJsonObject{} : desktopReply(reply.value().toUtf8());
+                resources_->load(value);
+                if (reply.isError() || value.contains("error"))
+                    notice(reply.isError() ? reply.error().message() : value["error"].toString());
+                setBusy(false);
+            });
+        } else if (tabs_->currentIndex() == GeneralPage) {
             readGeneralSettings();
+        } else if (optionsOnly && options_) {
+            readCurrentSchema();
         } else {
             readSchemas(true);
         }
     }
 
     void readSchemas(bool mayLoadAddon) {
-        receive(engineCall(QStringLiteral("ListSettingsSchemas")),
+        receive(engineCall(QStringLiteral("ListSchemaCatalog")),
                 [this, mayLoadAddon](const QDBusPendingCall &call) {
             const QDBusPendingReply<QList<SettingsSchema>> reply(call);
             if (reply.isError()) {
@@ -656,22 +1032,142 @@ private:
                 }
                 return;
             }
-            const auto selected = schemas_->currentData().toString();
-            {
-                const QSignalBlocker blocker(schemas_);
-                schemas_->clear();
-                int initialIndex = 0;
-                for (const auto &schema : reply.value()) {
-                    if (schema.initial) {
-                        initialIndex = schemas_->count();
-                    }
-                    schemas_->addItem(schema.label, schema.id);
-                }
-                const auto index = schemas_->findData(selected);
-                schemas_->setCurrentIndex(index >= 0 ? index : initialIndex);
+            const auto items = reply.value();
+            if (items.isEmpty()) {
+                placeholder(tr("未发现可用方案。请将方案文件放入方案目录，再刷新列表。"));
+                setBusy(false);
+                return;
             }
-            readCurrentSchema();
+            if (items == catalog_) {
+                readCurrentSchema();
+                return;
+            }
+            const bool dirty = enabled_ != applied_;
+            catalog_ = items;
+            applied_.clear();
+            QStringList available;
+            for (const auto &item : catalog_) {
+                available.append(item.id);
+                if (item.enabled) {
+                    applied_.append(item.id);
+                }
+            }
+            if (dirty) {
+                enabled_.removeIf([&](const QString &id) { return !available.contains(id); });
+            } else {
+                enabled_ = applied_;
+            }
+            renderCatalog();
         });
+    }
+
+    void updateSchemaButtons() {
+        discard_->setEnabled(!busy_ && enabled_ != applied_);
+        deploy_->setEnabled(!busy_ && !catalog_.isEmpty() && !enabled_.isEmpty());
+        openData_->setEnabled(!busy_);
+        import_->setEnabled(!busy_);
+    }
+
+    void renderCatalog() {
+        overview_ = nullptr;
+        options_ = nullptr;
+        controls_.clear();
+        shownSchema_.clear();
+        auto *pane = new QWidget;
+        pane->setObjectName(QStringLiteral("settingsPane"));
+        auto *stack = new QVBoxLayout(pane);
+        stack->setContentsMargins(0, 0, 2, 0);
+        stack->setSpacing(10);
+        auto items = catalog_;
+        std::stable_sort(items.begin(), items.end(), [this](const auto &a, const auto &b) {
+            auto rank = [this](const QString &id) {
+                const auto index = enabled_.indexOf(id);
+                return index < 0 ? enabled_.size() : index;
+            };
+            return rank(a.id) < rank(b.id);
+        });
+        for (const auto &item : items) {
+            const auto id = item.id;
+            auto *card = new QFrame;
+            card->setProperty("settingCard", true);
+            auto *row = new QHBoxLayout(card);
+            row->setContentsMargins(16, 12, 16, 12);
+            auto *info = new QVBoxLayout;
+            auto *check = new QCheckBox(item.label);
+            check->setObjectName(QStringLiteral("enable_") + id);
+            check->setProperty("schemaCheck", true);
+            check->setChecked(enabled_.contains(id));
+            info->addWidget(check);
+            auto *detail = new QLabel(id);
+            detail->setTextFormat(Qt::PlainText);
+            detail->setProperty("secondaryText", true);
+            detail->setWordWrap(true);
+            info->addWidget(detail);
+            row->addLayout(info, 1);
+            connect(check, &QCheckBox::toggled, this, [this, id](bool on) {
+                enabled_.removeAll(id);
+                if (on) {
+                    enabled_.append(id);
+                }
+                notice(enabled_.isEmpty() ? tr("至少启用一个输入方案。") : tr("点击部署使方案列表生效。"));
+                renderCatalog();
+            });
+            stack->addWidget(card);
+            if (!check->isChecked()) {
+                continue;
+            }
+            check->setEnabled(enabled_.size() > 1);
+            if (enabled_.first() == id) {
+                auto *first = new QLabel(tr("首选方案"));
+                first->setProperty("secondaryText", true);
+                row->addWidget(first);
+            } else {
+                auto *first = new QPushButton(tr("设为首选"));
+                first->setObjectName(QStringLiteral("first_") + id);
+                row->addWidget(first);
+                connect(first, &QPushButton::clicked, this, [this, id] {
+                    enabled_.move(enabled_.indexOf(id), 0);
+                    notice(tr("点击部署使排序生效。"));
+                    renderCatalog();
+                });
+            }
+            if (!item.deployed) {
+                row->addWidget(new QLabel(tr("待部署")));
+                continue;
+            }
+            const bool expanded = expanded_ == id;
+            auto *more = new QPushButton(expanded ? tr("收起设置  ▴") : tr("更多设置  ▾"));
+            more->setObjectName(QStringLiteral("expand_") + id);
+            row->addWidget(more);
+            connect(more, &QPushButton::clicked, this, [this, id, expanded] {
+                expanded_ = expanded ? QString() : id;
+                renderCatalog();
+            });
+            if (expanded) {
+                options_ = new QVBoxLayout;
+                stack->addLayout(options_);
+            }
+        }
+        if (!options_) {
+            expanded_.clear();
+        }
+        stack->addStretch(1);
+        const int y = scroll_->verticalScrollBar()->value();
+        if (auto *old = scroll_->takeWidget()) {
+            old->deleteLater();
+        }
+        scroll_->setWidget(pane);
+        scroll_->verticalScrollBar()->setValue(y);
+        readCurrentSchema();
+    }
+
+    void showOptions(QWidget *widget) {
+        if (options_->count() > 0) {
+            auto *item = options_->takeAt(0);
+            delete item->widget();
+            delete item;
+        }
+        options_->addWidget(widget);
     }
 
     void loadAddon() {
@@ -679,15 +1175,18 @@ private:
             if (call.isError()) {
                 showReadError(call.error());
             } else {
-                readSchemas(false);
+                if (tabs_->currentIndex() == DictionaryPage) {
+                    readDictionaries(false);
+                } else {
+                    readSchemas(false);
+                }
             }
         });
     }
 
     void readCurrentSchema() {
-        const auto schema = schemas_->currentData().toString();
-        if (schema.isEmpty()) {
-            placeholder(tr("暂无已部署的输入方案。"));
+        const auto schema = expanded_;
+        if (!options_ || schema.isEmpty()) {
             setBusy(false);
             return;
         }
@@ -696,7 +1195,12 @@ private:
                 [this, schema](const QDBusPendingCall &call) {
             const QDBusPendingReply<QList<SettingGroup>> reply(call);
             if (reply.isError()) {
-                showReadError(reply.error());
+                overview_ = nullptr;
+                controls_.clear();
+                shownSchema_.clear();
+                showOptions(centeredMessage(readError(reply.error())));
+                notice(tr("无法读取该方案的运行时设置。"), reply.error().message());
+                setBusy(false);
                 return;
             }
             auto groups = reply.value();
@@ -899,7 +1403,10 @@ private:
 
     void showGroups(const QString &schema, const QList<SettingGroup> &groups) {
         if (groups.isEmpty()) {
-            placeholder(tr("此方案没有声明运行时设置。"));
+            overview_ = nullptr;
+            controls_.clear();
+            shownSchema_.clear();
+            showOptions(centeredMessage(tr("此方案没有声明运行时设置。")));
             return;
         }
         if (schema == shownSchema_ &&
@@ -966,7 +1473,7 @@ private:
             overview_ = nullptr;
         }
         stack->addStretch(1);
-        scroll_->setWidget(pane);
+        showOptions(pane);
         shownSchema_ = schema;
     }
 
@@ -1137,7 +1644,7 @@ private:
             }
         }
         if (busy_ || control.setting.fixed || shownSchema_.isEmpty() ||
-            shownSchema_ != schemas_->currentData().toString() || previous == values) {
+            shownSchema_ != expanded_ || !enabled_.contains(shownSchema_) || previous == values) {
             return;
         }
 
@@ -1171,7 +1678,24 @@ private:
     QDBusConnection bus_;
     QTimer refreshTimer_;
     QTabBar *tabs_ = nullptr;
-    QComboBox *schemas_ = nullptr;
+    QList<SettingsSchema> catalog_;
+    QStringList applied_;
+    QStringList enabled_;
+    QString expanded_;
+    QVBoxLayout *options_ = nullptr;
+    QPushButton *deploy_ = nullptr;
+    QPushButton *discard_ = nullptr;
+    QPushButton *openData_ = nullptr;
+    QPushButton *import_ = nullptr;
+    QString operation_;
+    QWidget *dictionaryPage_ = nullptr;
+    QComboBox *dictionaries_ = nullptr;
+    ResourcePage *resources_ = nullptr;
+    WebDavForm *dav_ = nullptr;
+    QLabel *syncPath_ = nullptr;
+    QLabel *syncId_ = nullptr;
+    QWidget *dictionaryActions_ = nullptr;
+    QWidget *syncActions_ = nullptr;
     QScrollArea *scroll_ = nullptr;
     QScrollArea *generalScroll_ = nullptr;
     QPushButton *reload_ = nullptr;
@@ -1188,11 +1712,18 @@ private:
     QString shownSchema_;
     bool busy_ = false;
     bool refreshPending_ = false;
+    bool refreshOptionsOnly_ = false;
 };
 
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc == 2 && (QByteArray(argv[1]) == "--sync" || QByteArray(argv[1]) == "--scheduled-sync")) {
+        QCoreApplication app(argc, argv);
+        SyncWorker worker(QByteArray(argv[1]) == "--scheduled-sync");
+        QTimer::singleShot(0, &worker, &SyncWorker::start);
+        return app.exec();
+    }
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("wanxiang-settings"));
     app.setDesktopFileName(QStringLiteral("org.wanxiang.IME.Settings"));
