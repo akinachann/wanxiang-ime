@@ -102,6 +102,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSearchController
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardCategory
+import org.fcitx.fcitx5.android.input.cursor.CharacterCursor
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.voice.js.JsAppDialog
 import org.fcitx.fcitx5.android.input.voice.js.JsAppInputConnection
@@ -127,6 +128,7 @@ import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
 import splitties.resources.styledColor
 import timber.log.Timber
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -1329,10 +1331,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     sendDownUpKeyEvents(keyCode)
                     return
                 }
-                // 有选区时折叠到选区边界，无选区时移动一格
-                val offset = if (start == end) 1 else 0
-                val target =
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) start - offset else end + offset
+                val left = keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                val target = if (start != end) {
+                    // 有选区时折叠到选区边界
+                    if (left) start else end
+                } else {
+                    // 无选区时移动一个完整字符，不拆开表情；读不到文字时退回一个 UTF-16 单位
+                    val offset = if (left) -1 else 1
+                    CharacterCursor.read(ic, start, end, 1)?.move(start, offset) ?: (start + offset)
+                }
                 if (target >= 0) {
                     // predict 让同一次手势内的连续按键立即读到最新预测位置，
                     // 否则 onUpdateSelection 回报前会重复计算同一目标导致丢步
@@ -1567,9 +1574,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             return
         }
         val lastSelection = selection.latest
+        // 编辑器尚未上报光标位置，无法计算目标
+        if (lastSelection.start < 0 || lastSelection.end < 0) return
         currentInputConnection?.also {
-            val start = max(lastSelection.start + offsetStart, 0)
-            val end = max(lastSelection.end + offsetEnd, 0)
+            // 偏移量以完整字符计；读不到文字时退回 UTF-16 单位
+            val text = CharacterCursor.read(it, lastSelection.start, lastSelection.end,
+                max(abs(offsetStart), abs(offsetEnd)))
+            val start = text?.move(lastSelection.start, offsetStart)
+                ?: max(lastSelection.start + offsetStart, 0)
+            val end = text?.move(lastSelection.end, offsetEnd)
+                ?: max(lastSelection.end + offsetEnd, 0)
             if (start > end) return
             invalidateEditorContext()
             selection.predict(start, end)
