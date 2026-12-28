@@ -9,6 +9,9 @@ import shutil
 import sys
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared/tools"))
+from desktop_scheme import desktop_english
+
 
 def stage(project, sdk, scheme, app, version):
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
@@ -46,8 +49,15 @@ def stage(project, sdk, scheme, app, version):
     with zipfile.ZipFile(scheme / "wanxiang.zip") as archive:
         # Use the same shared scheme as Windows, with the mobile keyboards excluded.
         mobile = {f"wanxiang_{n}key.schema.yaml" for n in (9, 14, 17, 18)}
+        desktop = {"wanxiang.schema.yaml", "wanxiang_english.schema.yaml"}
+        if not desktop.issubset(archive.namelist()) or not desktop.issubset(manifest["file_hashes"]):
+            raise ValueError("Desktop input requires both Wanxiang and standalone English")
         archive.extractall(shared, [n for n in archive.namelist() if n not in mobile])
     packaged = {key: value for key, value in manifest["file_hashes"].items() if key not in mobile}
+    english = "wanxiang_english.schema.yaml"
+    data = desktop_english((shared / english).read_text(encoding="utf-8")).encode("utf-8")
+    (shared / english).write_bytes(data)
+    packaged[english] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     manifest["file_hashes"] = packaged
     manifest["files"] = len(packaged)
     manifest["source_zip_sha256"] = manifest.pop("sha256")

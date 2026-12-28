@@ -7,6 +7,7 @@ struct Scheme: Identifiable {
 }
 
 struct RuntimeSetting: Identifiable {
+  let schemaID: String
   struct Choice: Identifiable {
     let id: String
     let label: String
@@ -34,11 +35,20 @@ enum RimePreferences {
     return pointers.withUnsafeMutableBufferPointer { body($0.baseAddress, $0.count) }
   }
 
+  static var userDirectory: URL? {
+    var path = [CChar](repeating: 0, count: 8192)
+    api!.pointee.get_user_data_dir_s(&path, path.count)
+    let directory = String(cString: path)
+    return directory.hasPrefix("/") ? URL(fileURLWithPath: directory, isDirectory: true) : nil
+  }
+
   static func schemas() -> (available: [Scheme], enabled: [String], deployed: Set<String>)? {
-    guard let levers = WanxiangLevers(api)?.pointee,
+    guard !api!.pointee.is_maintenance_mode(),
+          let levers = WanxiangLevers(api)?.pointee,
           let settings = levers.switcher_settings_init() else { return nil }
     defer { levers.custom_settings_destroy(settings) }
-    guard levers.load_settings(settings) || levers.is_first_run(settings) else { return nil }
+    // Levers still discovers sources when default.custom.yaml has never been created.
+    _ = levers.load_settings(settings)
 
     var all = RimeSchemaList()
     var enabled = RimeSchemaList()
@@ -46,8 +56,8 @@ enum RimePreferences {
       levers.schema_list_destroy(&all)
       levers.schema_list_destroy(&enabled)
     }
-    guard levers.get_available_schema_list(settings, &all),
-          levers.get_selected_schema_list(settings, &enabled) else { return nil }
+    _ = levers.get_available_schema_list(settings, &all)
+    _ = levers.get_selected_schema_list(settings, &enabled)
 
     func read(_ list: RimeSchemaList) -> [Scheme] {
       UnsafeBufferPointer(start: list.list, count: list.size).compactMap { item in
@@ -59,16 +69,34 @@ enum RimePreferences {
     var deployed = RimeSchemaList()
     defer { rime.free_schema_list(&deployed) }
     _ = rime.get_schema_list(&deployed)
-    return (read(all), read(enabled).map(\.id), Set(read(deployed).map(\.id)))
+    let available = read(all)
+    let ids = Set(available.map(\.id))
+    var seen = Set<String>()
+    let selected = read(enabled).map(\.id).filter { ids.contains($0) && seen.insert($0).inserted }
+    return (available, selected, Set(read(deployed).map(\.id)).intersection(ids))
   }
 
   static func saveSchemas(_ enabled: [String]) -> Bool {
-    guard !enabled.isEmpty, let levers = WanxiangLevers(api)?.pointee,
+    guard !enabled.isEmpty, Set(enabled).count == enabled.count,
+          let catalog = schemas(), Set(enabled).isSubset(of: Set(catalog.available.map(\.id))),
+          let levers = WanxiangLevers(api)?.pointee,
           let settings = levers.switcher_settings_init() else { return false }
     defer { levers.custom_settings_destroy(settings) }
-    guard levers.load_settings(settings) || levers.is_first_run(settings) else { return false }
-    return withStrings(enabled) { levers.select_schemas(settings, $0, Int32($1)) } &&
-      levers.save_settings(settings)
+    let rime = api!.pointee
+    guard let file = userDirectory?.appendingPathComponent("default.custom.yaml") else { return false }
+    guard levers.load_settings(settings) || !FileManager.default.fileExists(atPath: file.path),
+          withStrings(enabled, { levers.select_schemas(settings, $0, Int32($1)) }),
+          levers.save_settings(settings) else { return false }
+
+    // Levers may report success even when the filesystem rejected the write.
+    var patch = RimeConfig()
+    guard rime.user_config_open("default.custom", &patch) else { return false }
+    defer { _ = rime.config_close(&patch) }
+    guard rime.config_list_size(&patch, "patch/schema_list") == enabled.count else { return false }
+    return enabled.enumerated().allSatisfy { index, id in
+      guard let value = rime.config_get_cstring(&patch, "patch/schema_list/@\(index)/schema") else { return false }
+      return String(cString: value) == id
+    }
   }
 
   static func schemaID(of session: RimeSessionId) -> String? {
@@ -77,14 +105,16 @@ enum RimePreferences {
     return rime.get_current_schema(session, &name, name.count - 1) ? String(cString: name) : nil
   }
 
-  static func settings(schema: String, session: RimeSessionId = 0) -> [RuntimeSetting] {
+  // An empty list is a valid schema. nil indicates that an entire read must be retried.
+  static func settings(schema: String, session: RimeSessionId = 0) -> [RuntimeSetting]? {
     let rime = api!.pointee
-    guard WanxiangHasRuntimeSettings(api) else { return [] }
+    guard !rime.is_maintenance_mode(), WanxiangHasRuntimeSettings(api),
+          session == 0 || schemaID(of: session) == schema else { return nil }
 
     // Keep parsed configs alive for the whole query as the Windows settings page does.
     var config = RimeConfig()
     var user = RimeConfig()
-    guard rime.schema_open(schema, &config) else { return [] }
+    guard rime.schema_open(schema, &config) else { return nil }
     _ = rime.user_config_open("user", &user)
     defer {
       _ = rime.config_close(&config)
@@ -92,13 +122,15 @@ enum RimePreferences {
     }
 
     var groups = RimeStringList()
-    guard rime.get_settings(schema, &groups) else { return [] }
+    guard let actual = rime.config_get_cstring(&config, "schema/schema_id"), String(cString: actual) == schema,
+          rime.get_settings(schema, &groups) else { return nil }
     defer { rime.free_string_list(&groups) }
     let result: [RuntimeSetting] = UnsafeBufferPointer(start: groups.list, count: groups.size)
       .compactMap { key in
         guard let key else { return nil }
         return readSetting(schema: schema, group: String(cString: key), session: session)
       }
+    guard result.count == groups.size else { return nil }
     let priority = ["input_types", "page_size", "aux_types", "fuzzy_types"]
     return result.enumerated().sorted { lhs, rhs in
       let left = priority.firstIndex(of: lhs.element.id) ?? priority.count
@@ -122,7 +154,7 @@ enum RimePreferences {
       guard let key = value.value else { return nil }
       return .init(id: String(cString: key), label: String(cString: value.label ?? key), selected: value.selected)
     }
-    return RuntimeSetting(id: group, label: String(cString: label), fixed: fixed, mode: mode, choices: values)
+    return RuntimeSetting(schemaID: schema, id: group, label: String(cString: label), fixed: fixed, mode: mode, choices: values)
   }
 
   static func select(schema: String, group: String, values: [String], sessions: [RimeSessionId]) -> Bool {
@@ -178,13 +210,10 @@ enum RimePreferences {
     defer { levers.custom_settings_destroy(settings) }
     let capacity = 8192
     var path = [CChar](repeating: 0, count: capacity)
-    rime.get_user_data_dir_s(&path, capacity)
-    let directory = String(cString: path)
-    path = [CChar](repeating: 0, count: capacity)
     rime.get_staging_dir_s(&path, capacity)
     let staged = String(cString: path)
-    guard !directory.isEmpty, !staged.isEmpty else { return false }
-    let file = URL(fileURLWithPath: directory).appendingPathComponent("squirrel.custom.yaml")
+    guard let file = userDirectory?.appendingPathComponent("squirrel.custom.yaml"),
+          !staged.isEmpty else { return false }
     let compiled = URL(fileURLWithPath: staged).appendingPathComponent("squirrel.yaml")
     let manager = FileManager.default
     let exists = manager.fileExists(atPath: file.path)

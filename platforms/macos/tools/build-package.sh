@@ -37,12 +37,23 @@ done
 rsvg-convert -f pdf -w 16 -h 16 "$brand" > "$resources/wanxiang.pdf"
 
 for arch in arm64 x86_64; do
+  native=()
+  for source in "$project"/../../shared/desktop/{resources,schedule,webdav}.cpp "$project"/sources/Credentials.mm; do
+    object="$output/$(basename "$source")-$arch.o"
+    flags=(-DYAML_CPP_STATIC_DEFINE)
+    [[ "$source" != *.mm ]] || flags+=(-fobjc-arc)
+    xcrun --sdk macosx clang++ -std=c++17 -O2 -isysroot "$macos_sdk" -target "$arch-apple-macos$minimum" \
+      -I"$project/../../shared/desktop" -I"$project/../windows/include" -I"$macos_sdk/usr/include/libxml2" \
+      -I"$sdk/include" "${flags[@]}" -c "$source" -o "$object"
+    native+=("$object")
+  done
   xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -enable-bare-slash-regex \
     -O -whole-module-optimization -module-name Wanxiang -sdk "$macos_sdk" -target "$arch-apple-macos$minimum" \
     -import-objc-header "$project/sources/WanxiangRime.h" -I "$sdk/dist/include" -I "$sdk/include" \
     -F "$macos_sdk/System/Library/Frameworks" -L "$frameworks" -lrime.1 \
     -framework AppKit -framework InputMethodKit -framework Carbon -framework SwiftUI -framework UserNotifications \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+    "${native[@]}" "$sdk/lib/libyaml-cpp.a" -lc++ -lcurl -lxml2 -framework Security \
     "$project"/sources/*.swift -o "$output/Wanxiang-$arch"
 done
 lipo -create "$output/Wanxiang-arm64" "$output/Wanxiang-x86_64" -output "$bin/Wanxiang"

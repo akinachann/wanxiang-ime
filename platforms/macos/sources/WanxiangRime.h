@@ -59,3 +59,24 @@ static inline bool WanxiangHasRuntimeSettings(RimeApi_stdbool* api) {
          RIME_API_AVAILABLE(api, free_string_list) &&
          RIME_API_AVAILABLE(api, free_setting_values);
 }
+
+#include "../../../shared/desktop/desktop.h"
+
+static inline bool WanxiangRebuild(const char *file, void *unused) {
+  RimeApi_stdbool *api = rime_get_api_stdbool();
+  return file ? api->deploy_config_file(file, "schema/version") : api->deploy();
+}
+
+static inline char *WanxiangResources(const char *user, const char *request, bool edit) {
+  char shared[8192] = {0};
+  rime_get_api_stdbool()->get_shared_data_dir_s(shared, sizeof(shared));
+  return WXResources(user, shared, request, edit ? WanxiangRebuild : NULL, NULL);
+}
+
+static inline bool WanxiangReloadLocation(const char *unused, void *context) {
+  return rime_get_api_stdbool()->run_task("installation_update");
+}
+
+static inline char *WanxiangChangeLocation(const char *user, const char *folder, const char *id) {
+  return WXChangeLocation(user, folder, id, WanxiangReloadLocation, NULL);
+}

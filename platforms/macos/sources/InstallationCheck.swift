@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import AppKit
+import SwiftUI
 
 /// Runs the installed app's own symbols, dylibs and scheme in a fresh temporary data directory.
+@MainActor
 enum InstallationCheck {
   struct Failure: Error { let message: String }
 
@@ -25,8 +27,16 @@ enum InstallationCheck {
     let manager = RimePreferences.schemas()
     try require(manager?.enabled.first == "wanxiang", "Wanxiang as the default scheme")
     try require(manager?.available.contains { $0.id == "wanxiang_english" } == true, "standalone English in scheme list")
+    let mobile = Set([9, 14, 17, 18].map { "wanxiang_\($0)key" })
+    try require(manager?.available.contains { mobile.contains($0.id) } == false, "no mobile keyboard schemes")
+    try require(!RimePreferences.saveSchemas([]) && !RimePreferences.saveSchemas(["wanxiang", "wanxiang"]) &&
+                !RimePreferences.saveSchemas(["missing"]), "reject invalid scheme lists")
+    try checkImport(in: user)
     try checkBrand()
     try checkSchemes(rime)
+    try checkSettingsWindow(rime)
+    try checkDictionaries(rime, user: user)
+    try checkDesktopData(rime, user: user)
     try checkAppearance()
     print("PASS: bundled EVO, Windows brand palette, scheme-scoped settings, scheme order, candidate behavior and personal themes")
   }
@@ -45,7 +55,7 @@ enum InstallationCheck {
       try expect("你好", for: "nihao", in: id, using: rime)
     }
 
-    let groups = RimePreferences.settings(schema: "wanxiang", session: session)
+    let groups = RimePreferences.settings(schema: "wanxiang", session: session) ?? []
     guard let ways = groups.first(where: { $0.id == "input_types" }),
           let natural = ways.choices.first(where: { $0.label == "自然码" }),
           let correction = groups.first(where: { $0.id == "enable_correction" && $0.mode == kRimeSettingBoolean }),
@@ -62,7 +72,7 @@ enum InstallationCheck {
     try require(RimePreferences.select(schema: "wanxiang", group: fuzzy.id, values: [fuzzyChoice.id], sessions: sessions),
                 "select one item in the fuzzy group")
     for id in sessions + [0] {
-      let selection = RimePreferences.settings(schema: "wanxiang", session: id)
+      let selection = RimePreferences.settings(schema: "wanxiang", session: id) ?? []
       try require(selection.contains { $0.id == ways.id && $0.selected == [natural.id] },
                   "runtime input method in each live session and saved configuration")
       try require(selection.contains { $0.id == correction.id && $0.selected == [alternateCorrection] },
@@ -73,7 +83,7 @@ enum InstallationCheck {
 
     try require(RimePreferences.select(schema: "wanxiang", group: fuzzy.id, values: [], sessions: sessions),
                 "clear the multi-select group")
-    try require(RimePreferences.settings(schema: "wanxiang").contains { $0.id == fuzzy.id && $0.selected.isEmpty },
+    try require(RimePreferences.settings(schema: "wanxiang")?.contains { $0.id == fuzzy.id && $0.selected.isEmpty } == true,
                 "saved multi-select group is empty")
     for id in sessions {
       try expect("你好", for: "nihk", in: id, using: rime)
@@ -86,9 +96,132 @@ enum InstallationCheck {
     let english = rime.create_session()
     try require(english != 0 && rime.select_schema(english, "wanxiang_english"), "enabled English can be selected")
     defer { _ = rime.destroy_session(english) }
+    try expect("hello", for: "hello", in: english, using: rime)
     try require(!RimePreferences.select(schema: "wanxiang", group: correction.id, values: [alternateCorrection],
                                        sessions: [english]), "reject applying a setting to a different active schema")
     print("PASS: full pinyin, Natural Code, two live sessions, persisted single/multiple/boolean settings and separate English schema")
+  }
+
+  private static func checkSettingsWindow(_ rime: RimeApi_stdbool) throws {
+    _ = NSApplication.shared
+    let owner = SquirrelApplicationDelegate()
+    let model = SettingsWindow(owner: owner)
+    let chinese = "wanxiang"
+    let english = "wanxiang_english"
+    let session = rime.create_session()
+    defer { _ = rime.destroy_session(session) }
+    try require(session != 0 && rime.select_schema(session, english), "live English session")
+    owner.trackSession(session)
+    model.reload()
+    try require(model.options.isEmpty, "no settings fetched for collapsed cards")
+    model.expand(chinese, true)
+    model.expand(english, true)
+    let englishKeys = Set((model.options[english] ?? []).map(\.id))
+    guard let englishSize = model.options[english]?.first(where: { $0.id == "page_size" }),
+          let chineseSize = model.options[chinese]?.first(where: { $0.id == "page_size" }),
+          let alternate = englishSize.choices.first(where: { !$0.selected }) else {
+      throw Failure(message: "missing scheme-specific candidate counts")
+    }
+    try require(englishKeys.contains("english_user_dict_mode") && !englishKeys.contains("input_types") &&
+                model.options[chinese]?.contains { $0.id == "input_types" } == true,
+                "English and Pinyin expose their own runtime groups")
+    try require(RimePreferences.settings(schema: chinese, session: session) == nil, "reject foreign session on read")
+    model.apply(englishSize, values: [alternate.id], to: chinese)
+    model.apply(englishSize, values: [alternate.id], to: english)
+    model.reload()
+    try require(model.options[english]?.first { $0.id == "page_size" }?.selected == [alternate.id] &&
+                RimePreferences.settings(schema: english)?.first { $0.id == "page_size" }?.selected == [alternate.id] &&
+                model.options[chinese]?.first { $0.id == "page_size" }?.selected == chineseSize.selected,
+                "same key independently stored for Chinese and English")
+    model.expand(chinese, false)
+    try require(model.options[chinese] == nil && model.options[english] != nil, "collapse releases just its own controls")
+    let host = NSHostingView(rootView: PreferencesView(model: model))
+    for size in [NSSize(width: 710, height: 510), NSSize(width: 920, height: 640)] {
+      host.setFrameSize(size)
+      host.layoutSubtreeIfNeeded()
+      try require(host.bounds.width > 0 && host.bounds.height > 0, "settings layout at \(size)")
+    }
+    model.setEnabled(english, false)
+    model.expand(english, true)
+    model.reload()
+    try require(model.enabled == [chinese] && model.options[english] == nil && !model.expanded.contains(english),
+                "refresh preserves unsaved selection and removes disabled controls")
+    model.discardSchemes()
+    model.makeFirst(chinese)
+    try require(model.enabled.first == chinese && model.schemesDirty, "change preferred scheme")
+    model.discardSchemes()
+    try require(model.enabled.first == english && !model.schemesDirty, "restore original order")
+    print("PASS: settings window expansion, draft selection, ordering and per-scheme runtime values")
+  }
+
+  private static func checkDictionaries(_ rime: RimeApi_stdbool, user: URL) throws {
+    rime.cleanup_all_sessions()
+    rime.release_prewarm()
+    guard let directory = RimePreferences.userDirectory, let sync = UserDictionary.syncDirectory else {
+      throw Failure(message: "missing user or sync directory")
+    }
+    try require(directory.standardizedFileURL.path == user.standardizedFileURL.path &&
+                sync.pathComponents.starts(with: directory.pathComponents), "isolated dictionary paths")
+    try require(UserDictionary.names(in: directory).contains("zc"), "discover the learned Pinyin dictionary")
+    let export = directory.appendingPathComponent("zc.userdb.tsv")
+    try require(UserDictionary.perform(.exportFile, name: "zc", file: export) &&
+                !UserDictionary.perform(.exportFile, name: "zc", file: export), "export never overwrites")
+    try require(UserDictionary.perform(.importFile, name: "zc", file: export) &&
+                !UserDictionary.perform(.restore, name: "zc", file: export), "external files require import")
+    try require(UserDictionary.perform(.backup, name: "zc", file: nil), "create local backup")
+    var device = [CChar](repeating: 0, count: 8192)
+    rime.get_user_data_sync_dir(&device, device.count)
+    let file = URL(fileURLWithPath: String(cString: device)).appendingPathComponent("zc.userdb.tsv")
+    try require(UserDictionary.perform(.restore, name: "zc", file: file), "restore backup from sync directory")
+    let next = rime.create_session()
+    defer { _ = rime.destroy_session(next) }
+    try require(next != 0 && rime.select_schema(next, "wanxiang"), "start typing after dictionary maintenance")
+    try expect("你好", for: "nihk", in: next, using: rime)
+    print("PASS: discover, export, import, backup, restore and resume typing")
+  }
+
+  private static func checkDesktopData(_ rime: RimeApi_stdbool, user: URL) throws {
+    rime.cleanup_all_sessions()
+    rime.release_prewarm()
+    let path = user.path
+    let library = try DesktopData.library(path)
+    for type in ["DICTIONARY", "REWRITE", "AUXILIARY"] {
+      try require(library.targets.contains { $0.scheme == "wanxiang" && $0.kind == type },
+                  "discover resource type " + type)
+    }
+    let settings = try DesktopData.options(path)
+    try require(!settings.enabled && WXNextSync(path, 1) == 0, "no implicit WebDAV or timers")
+    guard let dir = UserDictionary.syncDirectory, let rawID = rime.get_user_id() else {
+      throw Failure(message: "missing device sync location")
+    }
+    let id = String(cString: rawID)
+    try DesktopData.relocate(path, to: dir.path, id: "desktop-check")
+    try require(String(cString: rime.get_user_id()) == "desktop-check", "live sync ID")
+    try DesktopData.relocate(path, to: dir.path, id: id)
+    let other = user.appendingPathComponent("alternate-sync")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    try DesktopData.relocate(path, to: other.path, id: id)
+    try require(UserDictionary.syncDirectory?.path == other.path, "live sync directory")
+    try DesktopData.relocate(path, to: dir.path, id: id)
+    print("PASS: installed resource catalog and sync identity")
+  }
+
+  private static func checkImport(in root: URL) throws {
+    let files = FileManager.default
+    let source = root.appendingPathComponent("test-source")
+    let target = root.appendingPathComponent("test-target")
+    try files.createDirectory(at: source, withIntermediateDirectories: true)
+    try files.createDirectory(at: target, withIntermediateDirectories: true)
+    for name in ["sample.schema.yaml", "user.yaml", "default.custom.yaml", "en.userdb.tsv"] {
+      try Data(name.utf8).write(to: source.appendingPathComponent(name))
+    }
+    try files.createSymbolicLink(at: source.appendingPathComponent("alias.lua"),
+                                 withDestinationURL: source.appendingPathComponent("user.yaml"))
+    let count = try SchemeImport.copy(from: source, to: target)
+    let repeatCount = try SchemeImport.copy(from: source, to: target)
+    let copied = try files.contentsOfDirectory(atPath: target.path)
+    try require(count == 1 && repeatCount == 0 && copied == ["sample.schema.yaml"],
+                "scheme import excludes links, device state and snapshots and preserves existing files")
   }
 
   private static func checkBrand() throws {

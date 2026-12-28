@@ -10,7 +10,8 @@ struct PreferencesView: View {
     case general = "通用设置"
     case schemes = "输入方案"
     case applications = "应用偏好"
-    case data = "数据管理"
+    case resources = "词库管理"
+    case data = "用户词管理"
     case about = "关于"
 
     var icon: String {
@@ -19,7 +20,7 @@ struct PreferencesView: View {
       case .candidate, .general: return "sliders"
       case .schemes: return "keyboard"
       case .applications: return "layers"
-      case .data: return "folder"
+      case .data, .resources: return "folder"
       case .about: return "info"
       }
     }
@@ -28,12 +29,14 @@ struct PreferencesView: View {
   @ObservedObject var model: SettingsWindow
   @Environment(\.colorScheme) private var colorScheme
   @State private var page: Page = .schemes
+  @State private var targetID = ""
+  @State private var assetID = ""
   @State private var themeExpanded = true
-  @State private var expandedSchemes = Set<String>()
   @State private var dark = false
   @State private var themeEditor: CandidateThemeDraft?
   @State private var pendingRemoval: Scheme?
   @State private var chosenApp = ""
+  @State private var chosenDictionary = ""
   @State private var browsingFont: FrontendSettings.FontRole?
 
   private var chrome: WanxiangSettingsColors { WanxiangGetSettingsColors(colorScheme == .dark) }
@@ -55,6 +58,7 @@ struct PreferencesView: View {
             case .general: generalPage
             case .schemes: schemePage
             case .applications: applicationsPage
+            case .resources: resourcePage
             case .data: dataPage
             case .about: aboutPage
             }
@@ -116,6 +120,7 @@ struct PreferencesView: View {
       navigation(.general)
       navigation(.schemes)
       navigation(.applications)
+      navigation(.resources)
       navigation(.data)
       navigation(.about)
       Spacer(minLength: 0)
@@ -164,7 +169,7 @@ struct PreferencesView: View {
         Button("取消修改", action: model.discardSchemes).disabled(model.busy || !model.schemesDirty)
         Button("部署", action: model.saveSchemes)
           .buttonStyle(SettingsPrimaryButton(palette: chrome))
-          .disabled(model.busy || model.enabled.isEmpty || !model.schemesDirty)
+          .disabled(model.busy || model.enabled.isEmpty || model.available.isEmpty)
       } else if page == .colors || page == .candidate || page == .general || page == .applications {
         Button("取消修改", action: model.discardFrontend).disabled(model.busy || !model.appearanceDirty)
         Button("应用", action: model.saveFrontend)
@@ -368,6 +373,14 @@ struct PreferencesView: View {
 
   private var schemePage: some View {
     Group {
+      HStack {
+        Button("打开方案目录", action: model.showData)
+        Button("导入方案", action: model.importScheme).disabled(model.busy)
+        Button("刷新列表", action: model.reload).disabled(model.busy)
+        Spacer()
+      }
+      Text("勾选方案后点击部署。展开已部署的方案，可即时调整该方案的设置。")
+        .font(.callout).foregroundStyle(gray(chrome.muted))
       if model.available.isEmpty {
         Text(model.busy ? "正在部署输入方案…" : "未发现可用方案").foregroundStyle(gray(chrome.muted))
       }
@@ -377,31 +390,33 @@ struct PreferencesView: View {
           HStack {
             Toggle(schema.name, isOn: Binding(
               get: { model.enabled.contains(schema.id) },
-              set: { on in
-                if on { model.enabled.append(schema.id) }
-                else { model.enabled.removeAll { $0 == schema.id } }
-              }
+              set: { model.setEnabled(schema.id, $0) }
             )).toggleStyle(.checkbox).disabled(model.busy || (enabled && model.enabled.count == 1))
             Spacer()
             if model.enabled.first == schema.id {
               Text("首选方案").font(.caption).foregroundStyle(gray(chrome.muted))
             } else if enabled {
-              Button("设为首选") {
-                model.enabled.removeAll { $0 == schema.id }
-                model.enabled.insert(schema.id, at: 0)
-              }.disabled(model.busy)
+              Button("设为首选") { model.makeFirst(schema.id) }.disabled(model.busy)
             }
           }
           Text(schema.id).font(.caption).foregroundStyle(gray(chrome.muted))
           if enabled && model.deployed.contains(schema.id) {
             DisclosureGroup("更多设置", isExpanded: schemeExpansion(schema.id)) {
-              if let settings = model.options[schema.id], settings.isEmpty {
-                Text("此方案没有运行时选项").foregroundStyle(gray(chrome.muted))
-              }
-              ForEach(model.options[schema.id] ?? []) { setting in
-                runtimeRow(setting, schema: schema.id)
+              if let settings = model.options[schema.id] {
+                if settings.isEmpty {
+                  Text("此方案没有运行时选项").foregroundStyle(gray(chrome.muted))
+                }
+                ForEach(settings) { setting in
+                  runtimeRow(setting, schema: schema.id)
+                }
+              } else if model.expanded.contains(schema.id) {
+                HStack {
+                  Text("无法读取此方案的运行时设置").foregroundStyle(gray(chrome.muted))
+                  Button("重试") { model.loadOptions(schema.id) }
+                }
               }
             }
+            .disabled(model.busy)
           } else if enabled {
             Text("部署后可设置此方案的运行时选项").font(.caption).foregroundStyle(gray(chrome.muted))
           }
@@ -416,14 +431,7 @@ struct PreferencesView: View {
   }
 
   private func schemeExpansion(_ id: String) -> Binding<Bool> {
-    Binding(get: { expandedSchemes.contains(id) }, set: { open in
-      if open {
-        expandedSchemes.insert(id)
-        model.loadOptions(id)
-      } else {
-        expandedSchemes.remove(id)
-      }
-    })
+    Binding(get: { model.expanded.contains(id) }, set: { model.expand(id, $0) })
   }
 
   @ViewBuilder private func runtimeRow(_ setting: RuntimeSetting, schema: String) -> some View {
@@ -458,6 +466,10 @@ struct PreferencesView: View {
     }
     .padding(.vertical, 5)
     .disabled(model.busy || setting.fixed)
+    .accessibilityIdentifier("runtime.\(schema).\(setting.id)")
+    if setting.fixed {
+      Text("方案固定").font(.caption).foregroundStyle(gray(chrome.muted))
+    }
   }
 
   private var applicationsPage: some View {
@@ -523,11 +535,91 @@ struct PreferencesView: View {
     }
   }
 
+  private var resourcePage: some View {
+    let catalog = model.resources
+    let target = catalog.targets.first { $0.id == targetID } ?? catalog.targets.first
+    let asset = catalog.assets.first { $0.id == assetID } ?? catalog.assets.first
+    let bindings = catalog.bindings.filter { $0.kind == target?.kind && $0.symbol == target?.symbol }
+    return VStack(alignment: .leading, spacing: 14) {
+      card("方案与挂载位置") {
+        if let target {
+          HStack {
+            Picker("挂载到", selection: Binding(get: { target.id }, set: { targetID = $0 })) {
+              ForEach(catalog.targets) { Text($0.displayName).tag($0.id) }
+            }
+            Button("导入并挂载") { model.resource("import", target: target) }
+          }
+          if !target.warning.isEmpty { Text(target.warning).foregroundStyle(.orange) }
+          Text(target.kind == "AUXILIARY"
+               ? "辅助码每次挂载一份。停用或移除后使用方案原有的辅助码。"
+               : "同名资源由方案共用。取消勾选可暂时停用，移除挂载后仍保留文件。")
+            .font(.callout).foregroundStyle(gray(chrome.muted))
+          ForEach(bindings) { item in
+            HStack {
+              Toggle(item.file, isOn: Binding(get: { item.enabled }, set: { on in
+                model.resource(on ? "enable" : "disable", target: target, file: item.file)
+              })).toggleStyle(.checkbox)
+              Spacer()
+              Button("重新导入") { model.resource("replace", target: target, file: item.file) }
+              Button("移除挂载") { model.resource("remove", target: target, file: item.file) }
+            }
+          }
+        } else { Text("请先启用并部署含词库资源的方案。") }
+      }
+      card("已导入的资源") {
+        if let asset {
+          HStack {
+            Picker("文件", selection: Binding(get: { asset.id }, set: { assetID = $0 })) {
+              ForEach(catalog.assets) { Text($0.file).tag($0.id) }
+            }
+            Button("挂载") { model.resource("attach", target: target, file: asset.file) }
+              .disabled(asset.kind != target?.kind || bindings.contains { $0.file == asset.file })
+            Button("删除文件", role: .destructive) {
+              model.resource("delete", target: nil, file: asset.file, kind: asset.kind)
+            }.disabled(catalog.bindings.contains { $0.kind == asset.kind && $0.file == asset.file })
+          }
+          Text("删除文件前，请先移除所有挂载，包括已停用的挂载。").font(.callout)
+        } else { Text("暂无导入的文件") }
+      }
+    }.disabled(model.busy).onAppear { model.readResources() }
+      .onChange(of: model.busy) { busy in if !busy { model.readResources() } }
+  }
+
   private var dataPage: some View {
-    Group {
+    let name = model.dictionaries.contains(chosenDictionary) ? chosenDictionary : (model.dictionaries.first ?? "")
+    return Group {
+      card("用户词管理") {
+        if name.isEmpty {
+          Text("暂无本地用户词典").foregroundStyle(gray(chrome.muted))
+        } else {
+          Picker("用户词典", selection: Binding(get: { name }, set: { chosenDictionary = $0 })) {
+            ForEach(model.dictionaries, id: \.self) { Text($0).tag($0) }
+          }
+          HStack {
+            ForEach(DictionaryAction.allCases, id: \.self) { action in
+              Button(action.rawValue) { model.manage(action, name: name) }
+            }
+          }
+          Text("备份写入同步目录。恢复和导入会合并同名快照，操作期间输入会短暂停止。")
+            .font(.callout).foregroundStyle(gray(chrome.muted))
+        }
+      }
+      .disabled(model.busy)
+      .onAppear { model.reloadDictionaries() }
       card("用户数据") {
+        if let directory = model.syncDirectory {
+          LabeledContent("同步目录", value: directory.path).textSelection(.enabled)
+        }
         Button("打开用户目录", action: model.showData)
-        Button("同步用户数据", action: model.sync).disabled(model.busy)
+        LabeledContent("同步 ID", value: model.syncID).textSelection(.enabled)
+        HStack {
+          Button("修改同步目录") { model.editSyncLocation(changeID: false) }
+          Button("修改同步 ID") { model.editSyncLocation(changeID: true) }
+          Button("同步用户数据", action: model.sync)
+        }.disabled(model.busy)
+      }
+      card("WebDAV") {
+        WebDavEditor(model: model).disabled(model.busy)
       }
       card("维护") {
         Button("重新部署", action: model.redeploy).disabled(model.busy)
@@ -594,5 +686,59 @@ struct SettingsPrimaryButton: ButtonStyle {
       .padding(.vertical, 7)
       .background(settingsGray(shade), in: RoundedRectangle(cornerRadius: 5))
       .opacity(enabled ? 1 : 0.4)
+  }
+}
+
+private struct WebDavEditor: View {
+  @ObservedObject var model: SettingsWindow
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Toggle("同步时使用 WebDAV", isOn: $model.remote.enabled)
+      HStack {
+        Picker("服务器", selection: $model.remote.scheme) {
+          Text("https").tag("https")
+          Text("http").tag("http")
+        }.fixedSize()
+        TextField("example.com", text: $model.remote.host)
+      }
+      LabeledContent("端口") {
+        TextField("5006", value: $model.remote.port, format: .number.grouping(.never)).frame(width: 96)
+      }
+      LabeledContent("远端相对目录") { TextField("home/rime-sync", text: $model.remote.folder) }
+      LabeledContent("账号") { TextField("用户名", text: $model.remote.account) }
+      LabeledContent("密码") {
+        SecureField("留空沿用已保存的密码", text: Binding(
+          get: { model.remote.password ?? "" }, set: { model.remote.password = $0 }))
+      }
+      HStack {
+        Button("测试连接") { model.saveRemote(test: true) }
+        Button("保存") { model.saveRemote() }
+        Button("立即同步") { model.saveRemote(now: true) }.disabled(!model.remote.enabled)
+      }
+      HStack {
+        Picker("定时同步", selection: Binding(get: { model.remote.mode }, set: {
+          model.remote.mode = $0
+          model.remote.minutes = $0 == 2 ? 540 : $0 == 1 ? 60 : 0
+        })) {
+          Text("关闭").tag(0)
+          Text("按间隔").tag(1)
+          Text("每天").tag(2)
+        }
+        if model.remote.mode == 1 {
+          TextField("分钟", value: $model.remote.minutes, format: .number.grouping(.never)).frame(width: 70)
+          Text("分钟")
+        } else if model.remote.mode == 2 {
+          DatePicker("", selection: Binding(get: {
+            let day = Calendar.current.startOfDay(for: Date())
+            return Calendar.current.date(bySettingHour: model.remote.minutes / 60,
+              minute: model.remote.minutes % 60, second: 0, of: day) ?? day
+          }, set: {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            model.remote.minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+          }), displayedComponents: .hourAndMinute).labelsHidden()
+        }
+      }.disabled(!model.remote.enabled)
+    }
   }
 }

@@ -26,6 +26,13 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
   private var settingsWindow: SettingsWindow?
   private var knownSessions = Set<RimeSessionId>()
   private var initialized = false
+  private let dictionaryJobs = DispatchGroup()
+  private(set) var managingDictionary = false
+  private var syncTimer: Timer?
+  private enum SyncPhase { case idle, exporting, transferring, merging }
+  private var syncPhase: SyncPhase = .idle
+  private var syncMessage = ""
+  var synchronizing: Bool { syncPhase != .idle }
   private(set) var appearanceRevision = 0
 
   func trackSession(_ id: RimeSessionId) {
@@ -80,12 +87,39 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     settingsWindow?.show()
   }
 
+  @MainActor func runtimeDidChange(session: RimeSessionId) {
+    guard initialized, !rimeAPI.is_maintenance_mode() else { return }
+    settingsWindow?.runtimeDidChange(session: session)
+  }
+
   @MainActor func finishMaintenance(success: Bool) {
-    guard initialized else { return }
+    guard initialized, !managingDictionary else { return }
     rimeAPI.join_maintenance_thread()
     _ = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
     loadSettings()
-    settingsWindow?.maintenanceFinished(success: success)
+    if syncPhase == .exporting && success, let user = RimePreferences.userDirectory?.path {
+      syncPhase = .transferring
+      settingsWindow?.message = "正在同步 WebDAV…"
+      DispatchQueue.global(qos: .utility).async {
+        let result = Result { try DesktopData.transfer(user) }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.initialized, self.syncPhase == .transferring else { return }
+          switch result {
+          case .success(let counts):
+            self.syncMessage = "同步完成，上传 \(counts.0) 份，下载 \(counts.1) 份"
+            if counts.1 > 0 {
+              self.syncPhase = .merging
+              self.mergeWhenIdle()
+            } else { self.finishSync(self.syncMessage) }
+          case .failure(let error): self.finishSync(error.localizedDescription)
+          }
+        }
+      }
+    } else if synchronizing {
+      finishSync(success ? syncMessage : "同步失败，请检查输入法日志。")
+    } else {
+      settingsWindow?.maintenanceFinished(success: success)
+    }
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -111,22 +145,111 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  @MainActor func deploy() {
-    guard initialized, !rimeAPI.is_maintenance_mode() else { return }
+  @MainActor private func releaseSessions() {
     panel?.hide()
-    config?.close()
     endFocus(focusedSession)
     knownSessions.removeAll()
     rimeAPI.cleanup_all_sessions()
     rimeAPI.release_prewarm()
+  }
+
+  @MainActor func runDictionaryJob(_ action: DictionaryAction, name: String, file: URL?,
+                                   completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+    guard initialized, !synchronizing, !managingDictionary, !rimeAPI.is_maintenance_mode() else { return false }
+    managingDictionary = true
+    releaseSessions()
+    DispatchQueue.global(qos: .userInitiated).async(group: dictionaryJobs) {
+      let ok = UserDictionary.perform(action, name: name, file: file)
+      DispatchQueue.main.async {
+        self.managingDictionary = false
+        completion(ok)
+      }
+    }
+    return true
+  }
+
+  @MainActor func deploy() {
+    guard initialized, !synchronizing, !managingDictionary, !rimeAPI.is_maintenance_mode() else { return }
+    config?.close()
+    releaseSessions()
     if !rimeAPI.start_maintenance(true) {
       finishMaintenance(success: false)
     }
   }
 
-  @discardableResult func syncUserData() -> Bool {
-    guard initialized, !rimeAPI.is_maintenance_mode() else { return false }
-    return rimeAPI.sync_user_data()
+  @MainActor func runResourceJob(_ request: String, completion: @escaping @MainActor (String) -> Void) -> Bool {
+    guard initialized, !synchronizing, !managingDictionary, !rimeAPI.is_maintenance_mode(),
+          let user = RimePreferences.userDirectory?.path else { return false }
+    managingDictionary = true
+    releaseSessions()
+    DispatchQueue.global(qos: .userInitiated).async(group: dictionaryJobs) {
+      let result = Result { try DesktopData.apply(user, request: request) }
+      DispatchQueue.main.async {
+        self.managingDictionary = false
+        guard self.initialized else { return }
+        switch result {
+        case .success: completion("词库已更新")
+        case .failure(let error): completion(error.localizedDescription)
+        }
+      }
+    }
+    return true
+  }
+
+  private var composing: Bool {
+    guard focusedSession != 0, rimeAPI.find_session(focusedSession),
+          let input = rimeAPI.get_input(focusedSession) else { return false }
+    return input.pointee != 0
+  }
+
+  func reloadSchedule(retry: Bool = false) {
+    syncTimer?.invalidate()
+    syncTimer = nil
+    guard initialized, let user = RimePreferences.userDirectory?.path else { return }
+    let now = Int64(Date().timeIntervalSince1970)
+    let next = WXNextSync(user, now)
+    guard next > now else { return }
+    syncTimer = Timer.scheduledTimer(withTimeInterval: retry ? 60 : TimeInterval(next - now),
+                                    repeats: false) { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.initialized else { return }
+        let deferSync = self.managingDictionary || self.synchronizing ||
+          self.rimeAPI.is_maintenance_mode() || self.composing
+        if !deferSync { _ = self.syncUserData() }
+        self.reloadSchedule(retry: deferSync)
+      }
+    }
+  }
+
+  @MainActor @discardableResult func syncUserData() -> Bool {
+    guard initialized, !synchronizing, !managingDictionary, !rimeAPI.is_maintenance_mode(),
+          let path = RimePreferences.userDirectory?.path else { return false }
+    do {
+      if try DesktopData.options(path).enabled { syncPhase = .exporting }
+    } catch {
+      settingsWindow?.message = error.localizedDescription
+      return false
+    }
+    releaseSessions()
+    guard rimeAPI.sync_user_data() else { syncPhase = .idle; return false }
+    settingsWindow?.reload()
+    return true
+  }
+
+  @MainActor private func mergeWhenIdle() {
+    guard initialized, syncPhase == .merging else { return }
+    if composing || rimeAPI.is_maintenance_mode() {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.mergeWhenIdle() }
+      return
+    }
+    releaseSessions()
+    if !rimeAPI.sync_user_data() { finishSync("已下载快照，请稍后重新同步以合并。") }
+  }
+
+  @MainActor private func finishSync(_ text: String) {
+    syncPhase = .idle
+    settingsWindow?.message = text
+    settingsWindow?.reload()
   }
 
   func openLogFolder() {
@@ -183,6 +306,7 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
   func startRime(fullCheck: Bool) {
     WanxiangInitialize(rime_get_api_stdbool())
     initialized = true
+    reloadSchedule()
     if !rimeAPI.start_maintenance(fullCheck) {
       _ = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
     }
@@ -191,6 +315,10 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
   func shutdownRime() {
     guard initialized else { return }
     initialized = false
+    syncTimer?.invalidate()
+    syncTimer = nil
+    syncPhase = .idle
+    dictionaryJobs.wait()
     config?.close()
     rimeAPI.finalize()
   }
@@ -279,6 +407,10 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
   let messageType = messageTypeC.map { String(cString: $0) }
   let messageValue = messageValueC.map { String(cString: $0) }
 
+  if messageType == "setting" {
+    DispatchQueue.main.async { delegate.runtimeDidChange(session: sessionId) }
+    return
+  }
   if messageType == "deploy" {
     switch messageValue {
     case "start":

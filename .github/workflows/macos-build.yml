@@ -5,6 +5,10 @@ on:
     branches: [dev, 'codex/macos-*']
     paths:
       - 'platforms/macos/**'
+      - 'shared/tools/desktop_scheme.py'
+      - 'shared/desktop/**'
+      - 'platforms/windows/include/WanxiangResourcePatch.h'
+      - 'platforms/windows/include/WanxiangWebDav*.h'
       - 'shared/brand/wanxiang.svg'
       - 'shared/brand/settings-palette.h'
       - 'platforms/windows/resource/settings-icons/*.svg'
@@ -17,6 +21,10 @@ on:
     branches: [dev]
     paths:
       - 'platforms/macos/**'
+      - 'shared/tools/desktop_scheme.py'
+      - 'shared/desktop/**'
+      - 'platforms/windows/include/WanxiangResourcePatch.h'
+      - 'platforms/windows/include/WanxiangWebDav*.h'
       - 'shared/brand/wanxiang.svg'
       - 'shared/brand/settings-palette.h'
       - 'platforms/windows/resource/settings-icons/*.svg'
@@ -56,6 +64,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - run: python3 -m pip install PyYAML==6.0.3
       - name: Resolve matching EVO libraries and scheme
         id: sources
         run: |

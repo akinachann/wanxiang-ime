@@ -7,13 +7,23 @@ final class SettingsWindow: ObservableObject {
   @Published private(set) var available: [Scheme] = []
   @Published private(set) var applied: [String] = []
   @Published private(set) var deployed = Set<String>()
-  @Published var enabled: [String] = []
+  @Published private(set) var enabled: [String] = []
+  @Published private(set) var expanded = Set<String>()
   @Published private(set) var options: [String: [RuntimeSetting]] = [:]
   @Published private(set) var busy = false
   @Published private(set) var themes: [Scheme] = []
+  @Published private(set) var dictionaries: [String] = []
+  @Published private(set) var syncDirectory: URL?
   @Published var message = ""
+  @Published private(set) var syncID = ""
+  @Published private(set) var resources = ResourceCatalog()
+  @Published var remote = RemoteSettings()
+  private var loadedRemote = false
+  private var editingRemote = false
+  private var resourceGeneration = 0
   @Published var frontend = FrontendSettings()
 
+  private var importing = false
   private var savedFrontend = FrontendSettings()
   private var window: NSWindow?
   private unowned let owner: SquirrelApplicationDelegate
@@ -39,17 +49,63 @@ final class SettingsWindow: ObservableObject {
   }
 
   func reload() {
-    busy = owner.rimeAPI.is_maintenance_mode()
+    busy = importing || editingRemote || owner.synchronizing || owner.managingDictionary || owner.rimeAPI.is_maintenance_mode()
     guard !busy else { return }
-    if let schemes = RimePreferences.schemas() {
-      if enabled == applied { enabled = schemes.enabled }
-      applied = schemes.enabled
-      deployed = schemes.deployed
-      available = schemes.available
+    reloadDictionaries()
+    guard let schemes = RimePreferences.schemas() else {
+      available = []
+      deployed = []
+      options = [:]
+      message = "无法读取输入方案，请刷新重试"
+      return
     }
-    options = options.filter { deployed.contains($0.key) }
-    for id in Array(options.keys) { loadOptions(id) }
+    let known = Set(schemes.available.map(\.id))
+    enabled = schemesDirty ? enabled.filter { known.contains($0) } : schemes.enabled
+    applied = schemes.enabled
+    deployed = schemes.deployed
+    available = schemes.available
+    pruneOptions()
+    for id in expanded { loadOptions(id) }
     reloadFrontend()
+  }
+
+  private func pruneOptions() {
+    expanded.formIntersection(deployed.intersection(enabled))
+    options = options.filter { expanded.contains($0.key) }
+  }
+
+  func setEnabled(_ id: String, _ on: Bool) {
+    guard !busy, available.contains(where: { $0.id == id }), enabled.contains(id) != on else { return }
+    if on {
+      enabled.append(id)
+    } else {
+      guard enabled.count > 1 else { return }
+      enabled.removeAll { $0 == id }
+    }
+    pruneOptions()
+  }
+
+  func makeFirst(_ id: String) {
+    guard !busy, let index = enabled.firstIndex(of: id) else { return }
+    enabled.remove(at: index)
+    enabled.insert(id, at: 0)
+  }
+
+  func expand(_ id: String, _ open: Bool) {
+    guard !busy, enabled.contains(id), deployed.contains(id) else { return }
+    if open {
+      expanded.insert(id)
+      loadOptions(id)
+    } else {
+      expanded.remove(id)
+      options[id] = nil
+    }
+  }
+
+  func runtimeDidChange(session: RimeSessionId) {
+    guard !busy, !expanded.isEmpty, let id = RimePreferences.schemaID(of: session),
+          expanded.contains(id) else { return }
+    loadOptions(id)
   }
 
   private func reloadFrontend() {
@@ -64,12 +120,13 @@ final class SettingsWindow: ObservableObject {
   }
 
   func loadOptions(_ id: String) {
-    guard !busy, deployed.contains(id) else { return }
+    guard !busy, expanded.contains(id), enabled.contains(id), deployed.contains(id) else { return }
     options[id] = RimePreferences.settings(schema: id, session: owner.sessions(for: id).first ?? 0)
   }
 
   func apply(_ setting: RuntimeSetting, values: [String], to id: String) {
-    guard !busy, enabled.contains(id), deployed.contains(id), !setting.fixed else { return }
+    guard !busy, setting.schemaID == id, expanded.contains(id), enabled.contains(id),
+          deployed.contains(id), !setting.fixed else { return }
     let sessions = owner.sessions(for: id)
     let changed = RimePreferences.select(schema: id, group: setting.id, values: values, sessions: sessions)
     loadOptions(id)
@@ -78,8 +135,8 @@ final class SettingsWindow: ObservableObject {
   }
 
   func saveSchemes() {
-    guard !busy, !enabled.isEmpty, enabled != applied else { return }
-    guard RimePreferences.saveSchemas(enabled) else {
+    guard !busy, !enabled.isEmpty else { return }
+    guard !schemesDirty || RimePreferences.saveSchemas(enabled) else {
       message = "未能保存输入方案"
       return
     }
@@ -101,13 +158,16 @@ final class SettingsWindow: ObservableObject {
   func sync() {
     guard !busy else { return }
     message = owner.syncUserData() ? "正在同步…" : "无法启动同步"
-    busy = owner.rimeAPI.is_maintenance_mode()
+    busy = owner.synchronizing || owner.rimeAPI.is_maintenance_mode()
   }
 
   var appearanceDirty: Bool { frontend != savedFrontend }
   var schemesDirty: Bool { enabled != applied }
   func discardFrontend() { frontend = savedFrontend }
-  func discardSchemes() { enabled = applied }
+  func discardSchemes() {
+    enabled = applied
+    pruneOptions()
+  }
 
   func saveFrontend() {
     guard !busy, appearanceDirty else { return }
@@ -179,6 +239,193 @@ final class SettingsWindow: ObservableObject {
     owner.refreshCandidateDisplay()
     reloadFrontend()
     message = status
+  }
+
+  func reloadDictionaries() {
+    guard !busy else { return }
+    dictionaries = RimePreferences.userDirectory.map { UserDictionary.names(in: $0) } ?? []
+    syncDirectory = UserDictionary.syncDirectory
+    if let id = owner.rimeAPI.get_user_id() { syncID = String(cString: id) }
+    if !loadedRemote, let path = RimePreferences.userDirectory?.path {
+      do {
+        remote = try DesktopData.options(path)
+        loadedRemote = true
+      } catch { message = error.localizedDescription }
+    }
+  }
+
+  func manage(_ action: DictionaryAction, name: String) {
+    guard !busy, dictionaries.contains(name) else { return }
+    let filename = name + ".userdb.tsv"
+    var file: URL?
+    if action != .backup {
+      let panel = NSOpenPanel()
+      let exporting = action == .exportFile
+      panel.canChooseDirectories = exporting
+      panel.canChooseFiles = !exporting
+      panel.allowsMultipleSelection = false
+      if action == .restore { panel.directoryURL = syncDirectory }
+      panel.message = exporting ? "选择导出 \(filename) 的位置，已有文件不会被覆盖。" :
+        "选择 \(filename)，确认后将合并到本机词典「\(name)」。"
+      panel.prompt = exporting ? "导出" : "确认合并"
+      guard panel.runModal() == .OK, let selection = panel.url, !busy else { return }
+      file = exporting ? selection.appendingPathComponent(filename) : selection
+      guard file?.lastPathComponent == filename else {
+        message = "请选择与当前词典同名的 \(filename)。"
+        return
+      }
+    }
+    guard owner.runDictionaryJob(action, name: name, file: file, completion: { [weak self] ok in
+      self?.message = ok ? "\(action.rawValue)完成" : "\(action.rawValue)失败，请检查文件与日志。"
+      self?.reload()
+    }) else {
+      message = "输入法正在维护，请稍后重试。"
+      return
+    }
+    busy = true
+    message = "正在\(action.rawValue)用户词典…"
+  }
+
+  func importScheme() {
+    guard !busy else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.message = "选择含 .schema.yaml 的可信方案目录。方案可能包含 Lua 脚本，已有文件保持原样。"
+    panel.prompt = "导入方案"
+    guard panel.runModal() == .OK, let folder = panel.url, let target = RimePreferences.userDirectory,
+          !busy, !owner.rimeAPI.is_maintenance_mode() else { return }
+    importing = true
+    busy = true
+    message = "正在导入方案…"
+    Task {
+      defer {
+        importing = false
+        reload()
+      }
+      do {
+        let count = try await Task.detached(priority: .userInitiated) {
+          try SchemeImport.copy(from: folder, to: target)
+        }.value
+        message = "已补充 \(count) 个文件，请勾选需要启用的方案。"
+      } catch {
+        message = "导入未完成，请检查方案目录、文件权限和符号链接。"
+      }
+    }
+  }
+
+  func editSyncLocation(changeID: Bool) {
+    guard !busy, let user = RimePreferences.userDirectory, let syncDirectory else { return }
+    var id = syncID
+    var directory = syncDirectory
+    if changeID {
+      let dialog = NSAlert()
+      dialog.messageText = "修改同步 ID"
+      dialog.informativeText = "同时重命名当前设备的本地快照目录。每台设备应使用不同的 ID。"
+      let input = NSTextField(string: id)
+      input.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+      dialog.accessoryView = input
+      dialog.addButton(withTitle: "确定")
+      dialog.addButton(withTitle: "取消")
+      guard dialog.runModal() == .alertFirstButtonReturn else { return }
+      id = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    } else {
+      let picker = NSOpenPanel()
+      picker.message = "选择本地同步目录，原目录的数据不会移动。"
+      picker.canChooseFiles = false
+      picker.canChooseDirectories = true
+      picker.canCreateDirectories = true
+      picker.directoryURL = directory
+      guard picker.runModal() == .OK, let url = picker.url else { return }
+      directory = url
+    }
+    guard !busy, !owner.synchronizing, !owner.rimeAPI.is_maintenance_mode() else { return }
+    do {
+      try DesktopData.relocate(user.path, to: directory.path, id: id)
+      reloadDictionaries()
+      message = "同步设置已更新"
+    } catch { message = error.localizedDescription }
+  }
+
+  func saveRemote(test: Bool = false, now: Bool = false) {
+    guard !busy, let user = RimePreferences.userDirectory?.path else { return }
+    let settings = remote
+    editingRemote = true
+    busy = true
+    message = test ? "正在测试连接…" : "正在保存…"
+    Task {
+      let result = await Task.detached {
+        Result { try DesktopData.configure(user, settings: settings, test: test) }
+      }.value
+      editingRemote = false
+      reload()
+      switch result {
+      case .success:
+        message = test ? "连接成功" : "WebDAV 设置已保存"
+        if !test {
+          remote.password = nil
+          owner.reloadSchedule()
+          if now { sync() }
+        }
+      case .failure(let error): message = error.localizedDescription
+      }
+    }
+  }
+
+  func readResources() {
+    guard !busy, let path = RimePreferences.userDirectory?.path else { return }
+    resourceGeneration += 1
+    let generation = resourceGeneration
+    Task {
+      let result = await Task.detached { Result { try DesktopData.library(path) } }.value
+      guard !busy, generation == resourceGeneration else { return }
+      switch result {
+      case .success(let value): resources = value
+      case .failure(let error): resources = ResourceCatalog(); message = error.localizedDescription
+      }
+    }
+  }
+
+  func resource(_ op: String, target: ResourceCatalog.Target?, file: String = "", kind: String = "") {
+    guard !busy, target != nil || op == "delete" else { return }
+    var paths = [String]()
+    let type = kind.isEmpty ? (target?.kind ?? "") : kind
+    if op == "import" || op == "replace" {
+      guard let target else { return }
+      let panel = NSOpenPanel()
+      panel.allowsMultipleSelection = op == "import" && type != "AUXILIARY"
+      panel.message = "选择 \(target.suffix) 文件"
+      guard panel.runModal() == .OK, !busy else { return }
+      guard panel.urls.allSatisfy({ $0.lastPathComponent.hasSuffix(target.suffix) }),
+            op != "replace" || panel.url?.lastPathComponent == file else {
+        message = "请选择正确格式的文件，重新导入时文件名需相同。"
+        return
+      }
+      paths = panel.urls.map(\.path)
+      if panel.urls.contains(where: { url in resources.assets.contains { $0.kind == type && $0.file == url.lastPathComponent } }) {
+        let confirm = NSAlert()
+        confirm.messageText = "更新同名文件和引用它的所有挂载？"
+        confirm.addButton(withTitle: "更新")
+        confirm.addButton(withTitle: "取消")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+      }
+    } else if op == "delete" {
+      let confirm = NSAlert()
+      confirm.messageText = "永久删除已导入的 \(file)？"
+      confirm.addButton(withTitle: "删除")
+      confirm.addButton(withTitle: "取消")
+      guard confirm.runModal() == .alertFirstButtonReturn else { return }
+    }
+    let request: [String: Any] = ["action": op, "scheme": target?.scheme ?? "", "symbol": target?.symbol ?? "",
+                                  "kind": type, "file": file, "paths": paths]
+    guard !busy, let data = try? JSONSerialization.data(withJSONObject: request),
+          owner.runResourceJob(String(decoding: data, as: UTF8.self), completion: { [weak self] text in
+            self?.message = text
+            self?.reload()
+          }) else { message = "输入服务繁忙，请稍后重试"; return }
+    busy = true
+    message = "正在更新词库…"
   }
 
   func showData() { owner.openRimeFolder() }

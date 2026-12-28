@@ -286,7 +286,7 @@ final class SquirrelInputController: IMKInputController {
     NSApp.squirrelAppDelegate.deploy()
   }
 
-  @objc func syncUserData() {
+  @MainActor @objc func syncUserData() {
     NSApp.squirrelAppDelegate.syncUserData()
   }
 
@@ -373,6 +373,10 @@ private extension SquirrelInputController {
   }
 
   func createSession() {
+    if NSApp.squirrelAppDelegate.managingDictionary {
+      session = 0
+      return
+    }
     let app = client?.bundleIdentifier() ?? {
       SquirrelInputController.unknownAppCnt &+= 1
       return "UnknownApp\(SquirrelInputController.unknownAppCnt)"

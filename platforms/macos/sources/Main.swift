@@ -37,7 +37,7 @@ struct WanxiangApp {
     WanxiangSetup(rime_get_api_stdbool(), sharedDir.path, user.path, logs.path, version)
   }
 
-  static func main() {
+  @MainActor static func main() {
     switch CommandLine.arguments.dropFirst().first {
     case "--register-input-source":
       exit(TISRegisterInputSource(appDir as CFURL) == noErr ? 0 : 1)
