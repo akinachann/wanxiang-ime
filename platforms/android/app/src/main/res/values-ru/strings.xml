@@ -281,7 +281,6 @@
     <string name="clear_clp_db_confirm">База данных буфера обмена будет полностью очищена, включая закрепленные элементы. Продолжить?</string>
     <string name="expand_keypress_area">Расширить область нажатия клавиш до края</string>
     <string name="update_table">Обновить таблицу</string>
-    <string name="update_storage_permission_denied">Доступ к хранилищу запрещён</string>
     <string name="update_invalid_download_url">Недопустимый URL загрузки.</string>
     <string name="table_dict_replace_message">Словарь кодовой таблицы \"%1$s\" существует. Вы можете импортировать новый словарь и заменить его.</string>
     <string name="_cannot_be_empty">%1$s не может быть пустым</string>
@@ -769,8 +768,6 @@
     <string name="addon_dir_profile_use_external_path">Использовать внешний путь</string>
     <string name="addon_dir_profile_all_files_permission_required">Сначала разрешите доступ ко всем файлам</string>
     <string name="addon_dir_profile_external_dir_invalid">Невозможно использовать выбранный каталог</string>
-    <string name="addon_dir_profile_storage_permission_required">Сначала разрешите доступ к хранилищу</string>
-    <string name="addon_dir_profile_android10_unsupported">Android 10 не поддерживает внешние каталоги Rime. Используйте каталог данных приложения. Эта функция доступна на Android 11 и новее.</string>
     <string name="addon_dir_profile_open_failed">Не удалось открыть текущий каталог Rime. Проверьте путь и разрешение на доступ к хранилищу.</string>
     <string name="rime_restore_profile_title">Восстановить каталог Rime: %1$s</string>
     <string name="rime_restore_original">Восстановить в исходный каталог\n%1$s</string>
@@ -801,4 +798,6 @@
     <string name="icon_theme_letter_keys">Буквенные клавиши</string>
     <string name="icon_theme_numpad_keys">Цифровые клавиши</string>
     <string name="rime_schema_switching">Переключение схемы…</string>
+    <string name="show_voice_input_button">Показывать кнопку голосового ввода</string>
+    <string name="voice_input_finish">Завершить запись</string>
 </resources>

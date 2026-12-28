@@ -14,6 +14,7 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -1252,7 +1253,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
                 ACTION_RENAME_PROFILE -> openRenameLayoutFileDialog()
                 ACTION_DELETE_PROFILE -> confirmDeleteCurrentLayoutFile()
                 ACTION_SHARE_PROFILE -> exportLayoutAsQrLongImage()
-                ACTION_IMPORT_PROFILE -> MaterialAlertDialogBuilder(this@TextKeyboardLayoutEditorActivity)
+                ACTION_IMPORT_PROFILE -> SettingsEditorPageBuilder(this@TextKeyboardLayoutEditorActivity)
                     .setTitle(R.string.text_keyboard_layout_manage_title)
                     .setItems(arrayOf(getString(R.string.text_keyboard_layout_qr_import_scan), getString(R.string.text_keyboard_layout_qr_import_image))) { _, which ->
                         if (which == 0) startCameraScanImport() else pickImageLauncher.launch("image/*")
@@ -1654,7 +1655,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         panel.addView(role)
         val author = field(R.string.keyboard_library_author, layout.author)
         val alias = field(R.string.keyboard_library_alias, layout.alias)
-        MaterialAlertDialogBuilder(this).setTitle(R.string.layout_editor_edit_details)
+        SettingsEditorPageBuilder(this).setTitle(R.string.layout_editor_edit_details)
             .setView(panel).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val title = name.text.toString().trim()
@@ -1703,7 +1704,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
     private fun showLibrarySaveAs() {
         val layout = libraryLayout ?: return
         val input = EditText(this).apply { setSingleLine(); setText(layout.name) }
-        MaterialAlertDialogBuilder(this).setTitle(R.string.keyboard_library_save_as)
+        SettingsEditorPageBuilder(this).setTitle(R.string.keyboard_library_save_as)
             .setView(input).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val name = input.text.toString().trim()
@@ -2935,7 +2936,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             syncBoundaryEnabled()
         }
         // Row operations are explicit, separate from key properties.
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(getString(R.string.layout_editor_row_settings) + " · " + (rowIndex + 1))
             .setView(form)
             .setPositiveButton(R.string.layout_editor_done, null)
@@ -3183,7 +3184,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             }
         }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(if (originalLayoutName == null) R.string.text_keyboard_layout_add_layout else R.string.edit)
             .setView(container)
             .setPositiveButton(android.R.string.ok, null)
@@ -3517,7 +3518,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         }
         container.addView(helper)
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(getString(R.string.text_keyboard_layout_layout_height_override_title, layoutName))
             .setView(container)
             .setPositiveButton(android.R.string.ok, null)
@@ -3679,7 +3680,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
             addView(container, ViewGroup.LayoutParams(matchParent, wrapContent))
         }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(getString(R.string.text_keyboard_layout_aux_bar_title, layoutName))
             .setView(scrollView)
             .setPositiveButton(android.R.string.ok, null)
@@ -4021,7 +4022,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         container.addView(nameLabel)
         container.addView(nameEdit)
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.text_keyboard_layout_file_rename)
             .setView(container)
             .setPositiveButton(android.R.string.ok, null)
@@ -4155,7 +4156,7 @@ class TextKeyboardLayoutEditorActivity : SettingsUiActivity() {
         container.addView(nameEdit)
         container.addView(copySwitch)
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.text_keyboard_layout_file_create)
             .setView(container)
             .setPositiveButton(android.R.string.ok, null)

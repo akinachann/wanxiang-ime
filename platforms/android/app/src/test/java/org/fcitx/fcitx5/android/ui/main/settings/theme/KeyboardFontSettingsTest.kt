@@ -11,7 +11,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "zh-rCN")
+@Config(sdk = [Config.OLDEST_SDK], qualifiers = "zh-rCN")
 class KeyboardFontSettingsTest {
     @Test fun legacyReloadButtonKeepsItsIdButNowRepresentsDeployment() {
         val action = org.fcitx.fcitx5.android.input.action.ButtonAction.fromId("reload_config")

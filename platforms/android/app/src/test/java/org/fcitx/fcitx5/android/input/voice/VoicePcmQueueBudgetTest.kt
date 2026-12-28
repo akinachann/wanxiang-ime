@@ -50,18 +50,18 @@ class VoicePcmQueueBudgetTest {
     }
 
     @Test
-    fun bufferedBytesDerivesTheMemoryUpperBound() {
-        // 31 包 × 3200 B = 99200 B ≈ 97KB（改前 UNLIMITED 会按 32KB/s 线性增长）。
-        assertEquals(31 * 3200, VoicePcmQueueBudget.bufferedBytes(sampleRate, bitsPerSample, channels, 3000L))
+    fun externalProviderRetainsItsThreeSecondBuffer() {
+        val queue = VoicePcmQueue(offline = false)
+        assertEquals(31, queue.capacity)
+        assertEquals(99_200, queue.capacity * packetBytes())
     }
 
     @Test
-    fun feedQueueCapacityFitsTheWholePreRollWindow() {
-        // 预滚窗口与 feed 队列用同一个 3000ms 预算，因此回灌（最多 31 包）必然全部放得下。
-        val preRoll = VoicePcmQueueBudget.capacityPackets(3000L)
-        val feedQueue = VoicePcmQueueBudget.capacityPackets(3000L)
-        assertEquals(31, preRoll)
-        assertTrue(feedQueue >= preRoll)
+    fun offlineQueueCoversTheWholeReadyTimeout() {
+        val queue = VoicePcmQueue(offline = true)
+        assertEquals(30_000L, OfflineVoiceInputBackend.READY_TIMEOUT_MS)
+        assertEquals(301, queue.capacity)
+        assertEquals(963_200, queue.capacity * packetBytes())
     }
 
     @Test
@@ -127,15 +127,17 @@ class VoicePcmQueueBudgetTest {
     }
 
     @Test
-    fun resetClearsThePreviousSession() {
-        val metrics = VoicePcmQueueMetrics()
-        metrics.onEnqueued(0L)
-        metrics.onEnqueued(100L)
-        metrics.onFed(10L)
-        metrics.onSlowFeed()
-        metrics.onOverflow()
+    fun eachRecordingOwnsItsMetrics() {
+        val previous = VoicePcmQueue(offline = true).metrics
+        previous.onEnqueued(0L)
+        previous.onEnqueued(100L)
+        previous.onFed(10L)
+        previous.onSlowFeed()
+        previous.onOverflow()
 
-        metrics.reset()
+        val metrics = VoicePcmQueue(offline = true).metrics
+        assertEquals(1, previous.overloads)
+        assertEquals(0, metrics.pending)
 
         assertEquals(0, metrics.maxDepth)
         assertEquals(0L, metrics.maxHeadAgeMs)

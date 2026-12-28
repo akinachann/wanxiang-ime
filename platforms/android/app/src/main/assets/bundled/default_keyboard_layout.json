@@ -769,8 +769,25 @@
             }
           },
           {
-            "type": "LanguageKey",
-            "weight": 0.15
+            "type": "SymbolKey",
+            "label": "。",
+            "weight": 0.15,
+            "swipeUpLabel": "？",
+            "swipeUp": {
+              "macro": [
+                {
+                  "type": "tap",
+                  "keys": [
+                    {
+                      "fcitx": "question"
+                    }
+                  ]
+                }
+              ]
+            },
+            "backgroundColorMonet": "theme:role.period.altKeyBackgroundColor",
+            "shadowColorMonet": "theme:role.period.keyShadowColor",
+            "textColorMonet": "theme:role.period.altKeyTextColor"
           },
           {
             "type": "ReturnKey",

@@ -29,6 +29,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import org.fcitx.fcitx5.android.R
@@ -263,6 +264,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                         val name = asset?.name ?: binding.file
                         val details = buildList {
                             if (name != binding.file) add(binding.file)
+                            if (asset?.downloaded == true) add(getString(R.string.resource_import_official_extra))
                             if (absent) add(getString(R.string.resource_import_missing))
                         }.joinToString(" · ")
                         add(Row("file/$key/${binding.file}", Level.FILE, name, details,
@@ -411,11 +413,11 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                         menu.add(0, 1, 0, R.string.resource_import_reimport).isEnabled = resource.importable
                         if (binding.enabled && resource.warning.isNotBlank() && resource.importable && !entry.missing)
                             menu.add(0, 3, 1, R.string.resource_import_repair_attachment)
-                        menu.add(0, 2, 2, R.string.resource_import_delete)
+                        menu.add(0, 2, 2, R.string.resource_import_remove_binding)
                         setOnMenuItemClickListener {
                             when (it.itemId) {
                                 1 -> launchFile(selected, binding.file)
-                                2 -> confirmDelete(selected, binding, entry.title)
+                                2 -> confirmRemoveBinding(selected, binding, entry.title)
                                 3 -> model.change(selected, Action.ENABLE, binding.file)
                             }
                             true
@@ -444,7 +446,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                 else getString(R.string.resource_import_library_usage, count)
             "${asset.name}\n${asset.file} · $status"
         }.toTypedArray()
-        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_library)
+        SettingsEditorPageBuilder(this).setTitle(R.string.resource_import_library)
             .setItems(names) { _, index -> showAsset(assets[index]) }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
@@ -482,7 +484,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         val schemes = current.catalog?.schemes.orEmpty().filter { s -> s.resources.any { it.importable } }
         if (schemes.size == 1) { chooseCategory(schemes.first()); return }
         if (schemes.isEmpty()) return
-        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_choose_scheme)
+        SettingsEditorPageBuilder(this).setTitle(R.string.resource_import_choose_scheme)
             .setItems(schemes.map { it.name }.toTypedArray()) { _, index -> chooseCategory(schemes[index]) }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
@@ -491,7 +493,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         if (current.busy) return
         val categories = Kind.entries.filter { kind -> scheme.resources.any { it.kind == kind } }
         if (categories.isEmpty()) return
-        MaterialAlertDialogBuilder(this).setTitle(scheme.name)
+        SettingsEditorPageBuilder(this).setTitle(scheme.name)
             .setItems(categories.map { getString(categoryTitle(it)) }.toTypedArray()) { _, index ->
                 chooseResource(scheme, scheme.resources.filter { it.kind == categories[index] })
             }.setNegativeButton(android.R.string.cancel, null).show()
@@ -499,7 +501,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
 
     private fun chooseResource(scheme: Scheme, resources: List<Resource>) {
         if (resources.size == 1) { showImport(scheme, resources.first()); return }
-        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_choose_resource)
+        SettingsEditorPageBuilder(this).setTitle(R.string.resource_import_choose_resource)
             .setItems(resources.map { if (it.label == it.symbol) it.label else "${it.label}  (${it.symbol})" }.toTypedArray()) {
                 _, index -> showImport(scheme, resources[index])
             }.setNegativeButton(android.R.string.cancel, null).show()
@@ -532,12 +534,12 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         val available = catalog?.manifest?.assets.orEmpty().filter {
             it.kind == resource.kind && it !in catalog?.missingAssets.orEmpty()
         }
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(resource.label)
+        val dialog = SettingsEditorPageBuilder(this).setTitle(resource.label)
             .setMessage(message)
             .setPositiveButton(R.string.resource_import_file) { _, _ -> launchFile(selection) }
             .setNegativeButton(android.R.string.cancel, null)
         if (available.isNotEmpty()) dialog.setNeutralButton(R.string.resource_import_existing) { _, _ ->
-            MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_existing)
+            SettingsEditorPageBuilder(this).setTitle(R.string.resource_import_existing)
                 .setItems(available.map { "${it.name}\n${it.file}" }.toTypedArray()) { _, index ->
                     model.change(selection, Action.ATTACH, available[index].file)
                 }.setNegativeButton(android.R.string.cancel, null).show()
@@ -552,16 +554,18 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         else multiPicker.launch(arrayOf("*/*"))
     }
 
-    private fun confirmDelete(target: Target, binding: Binding, name: String) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_delete)
+    private fun confirmRemoveBinding(target: Target, binding: Binding, name: String) {
+        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_remove_binding)
             .setMessage(buildString {
-                append(getString(R.string.resource_import_delete_confirm, name))
+                append(getString(R.string.resource_import_remove_binding_confirm, name))
                 val count = current.catalog?.schemes.orEmpty().count { scheme ->
                     scheme.resources.any { it.kind == binding.kind && it.symbol == binding.symbol }
                 }
                 if (count > 1) append("\n\n").append(getString(R.string.resource_import_shared, count))
             })
-            .setPositiveButton(R.string.resource_import_delete) { _, _ -> model.change(target, Action.DELETE, binding.file) }
+            .setPositiveButton(R.string.resource_import_remove_binding) { _, _ ->
+                model.change(target, Action.DELETE, binding.file)
+            }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
     private companion object {

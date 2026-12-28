@@ -208,15 +208,19 @@ class KeyboardLayoutCatalogTest {
         assertNull(AuxBarConfig.parse(builtins.layouts.getValue("builtin-zh-18").content))
     }
 
-    @Test fun nineKeyRetypeAndZeroUseTheRightColumnAndTheBottomHasASpaceAndGlobe() {
+    @Test fun nineKeyRetypeAndZeroUseTheRightColumnAndTheBottomHasASpaceAndPeriod() {
         val asset = File("src/main/assets/bundled/default_keyboard_layout.json").readText()
         val builtins = requireNotNull(BuiltinLayoutCatalog.create(Json.parseToJsonElement(asset).jsonObject))
         val rows = builtins.layouts.getValue("builtin-zh-9").content.jsonObject.getValue("default").jsonArray
         assertEquals(listOf(4, 4, 4, 5), rows.map { it.jsonArray.size })
         val bottom = rows.last().jsonArray.map { it.jsonObject }
-        assertEquals(listOf("LayoutSwitchKey", "LayoutSwitchKey", "SpaceKey", "LanguageKey", "ReturnKey"),
+        assertEquals(listOf("LayoutSwitchKey", "LayoutSwitchKey", "SpaceKey", "SymbolKey", "ReturnKey"),
             bottom.map { it.getValue("type").jsonPrimitive.content })
         assertEquals("123", bottom[1].getValue("label").jsonPrimitive.content)
+        val full = builtins.layouts.getValue(BuiltinLayoutCatalog.CHINESE_ID).content.jsonArray
+        val fullPeriod = full.last().jsonArray[4].jsonObject
+        assertEquals(fullPeriod - "weight", bottom[3] - "weight")
+        assertEquals(0.15, bottom[3].getValue("weight").jsonPrimitive.double, 0.0)
         val space = bottom[2].getValue("swipe").jsonObject.getValue("macro").jsonArray.single().jsonObject
         assertEquals("ascii_mode_toggle", space.getValue("id").jsonPrimitive.content)
         val slash = rows[1].jsonArray.last().jsonObject

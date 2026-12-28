@@ -5,7 +5,6 @@
 
 package org.fcitx.fcitx5.android.input
 
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -21,19 +20,17 @@ class InputDeviceManager(
     private var inputView: InputView? = null
     private var candidatesView: CandidatesView? = null
 
-    private fun usePhysicalKeyboardHorizontalCandidateBar(isVirtual: Boolean): Boolean {
-        if (isVirtual) return false
-        return AppPrefs.getInstance().candidates.physicalKeyboardHorizontalCandidateBar.getValue()
-    }
+    private val prefersHorizontalCandidateBar: Boolean
+        get() = AppPrefs.getInstance().candidates.physicalKeyboardHorizontalCandidateBar.getValue()
 
     val isPhysicalCandidateBarMode: Boolean
-        get() = usePhysicalKeyboardHorizontalCandidateBar(isVirtualKeyboard)
+        get() = !isVirtualKeyboard && prefersHorizontalCandidateBar
 
     private fun setupInputViewEvents(isVirtual: Boolean) {
         val iv = inputView ?: return
         val floatingMode = floatingModeProvider()
         val useFloatingAlways = floatingMode == FloatingCandidatesMode.Always
-        val useHorizontalCandidateBar = usePhysicalKeyboardHorizontalCandidateBar(isVirtual)
+        val useHorizontalCandidateBar = !isVirtual && prefersHorizontalCandidateBar
 
         // InputView should always handle Fcitx events to broadcast to components like HorizontalCandidateComponent
         // For "Always" floating mode, CandidatesView also handles events for floating candidate window
@@ -50,7 +47,7 @@ class InputDeviceManager(
         val cv = candidatesView ?: return
         val floatingMode = floatingModeProvider()
         val useFloatingAlways = floatingMode == FloatingCandidatesMode.Always
-        if (usePhysicalKeyboardHorizontalCandidateBar(isVirtual)) {
+        if (!isVirtual && prefersHorizontalCandidateBar) {
             cv.handleEvents = false
             cv.visibility = View.GONE
             return
@@ -127,91 +124,65 @@ class InputDeviceManager(
 
     private var startedInputView = false
     private var isNullInputType = true
+    private var hasEditorInputMode = false
 
-    private var candidatesViewMode by AppPrefs.getInstance().candidates.mode
-
-    fun notifyOnStartInput(attribute: EditorInfo) {
+    fun notifyOnStartInput(attribute: EditorInfo, restarting: Boolean) {
         isNullInputType = attribute.isTypeNull()
+        if (!restarting) hasEditorInputMode = false
     }
 
     /**
      * @return should use virtual keyboard
      */
-    fun evaluateOnStartInputView(info: EditorInfo, service: FcitxInputMethodService): Boolean {
+    fun evaluateOnStartInputView(
+        info: EditorInfo,
+        systemShowsKeyboard: () -> Boolean
+    ): Boolean {
         startedInputView = true
         isNullInputType = info.isTypeNull()
-        val preferHorizontalCandidateBar =
-            AppPrefs.getInstance().candidates.physicalKeyboardHorizontalCandidateBar.getValue()
-        isVirtualKeyboard = when (candidatesViewMode) {
-            FloatingCandidatesMode.SystemDefault -> service.superEvaluateInputViewShown()
-            FloatingCandidatesMode.Always ->
-                if (preferHorizontalCandidateBar) service.superEvaluateInputViewShown() else true
-            FloatingCandidatesMode.InputDevice ->
-                if (preferHorizontalCandidateBar) service.superEvaluateInputViewShown() else isVirtualKeyboard
-            FloatingCandidatesMode.Disabled ->
-                if (preferHorizontalCandidateBar) service.superEvaluateInputViewShown() else true
+        val mode = floatingModeProvider()
+        val useHorizontalBar = prefersHorizontalCandidateBar
+        // Android can ask to show the view again for the same editor, including after a send.
+        // Keep the keyboard mode already chosen for that editor.
+        val keepEditorInputMode = useHorizontalBar && hasEditorInputMode
+        hasEditorInputMode = true
+        isVirtualKeyboard = when {
+            keepEditorInputMode -> isVirtualKeyboard
+            useHorizontalBar || mode == FloatingCandidatesMode.SystemDefault -> systemShowsKeyboard()
+            mode == FloatingCandidatesMode.InputDevice -> isVirtualKeyboard
+            else -> true
         }
-
-        // Force update paging mode and keyboard bounds for "Always" mode
-        if (candidatesViewMode == FloatingCandidatesMode.Always) {
-            service.updateCandidatesViewPagingAndBounds()
-        }
-
         return isVirtualKeyboard
     }
 
     /**
      * @return should force show input views on hardware key down
      */
-    fun evaluateOnKeyDown(e: KeyEvent): Boolean {
-        if (startedInputView) {
-            // filter out back/home/volume buttons and combination keys
-            if (e.unicodeChar != 0) {
-                // evaluate virtual keyboard visibility when pressing physical keyboard while InputView visible
-                evaluateOnKeyDownInner()
-            }
-            // no need to force show InputView since it's already visible
-            return false
-        } else {
-            // force show InputView when focusing on text input (likely inputType is not TYPE_NULL)
-            // and pressing any digit/letter/punctuation key on physical keyboard
-            val showInputView = !isNullInputType && e.unicodeChar != 0
-            if (showInputView) {
-                evaluateOnKeyDownInner()
-            }
-            return showInputView
-        }
+    fun evaluateOnKeyDown(hasCharacter: Boolean): Boolean {
+        if (!hasCharacter || (!startedInputView && isNullInputType)) return false
+        hasEditorInputMode = true
+        isVirtualKeyboard = floatingModeProvider() == FloatingCandidatesMode.Disabled &&
+            !prefersHorizontalCandidateBar
+        return !startedInputView
     }
 
-    private fun evaluateOnKeyDownInner() {
-        val preferHorizontalCandidateBar =
-            AppPrefs.getInstance().candidates.physicalKeyboardHorizontalCandidateBar.getValue()
-        isVirtualKeyboard = when (candidatesViewMode) {
-            FloatingCandidatesMode.SystemDefault -> false
-            FloatingCandidatesMode.Always -> false
-            FloatingCandidatesMode.InputDevice -> false
-            FloatingCandidatesMode.Disabled -> !preferHorizontalCandidateBar
-        }
-    }
-
-    fun evaluateOnViewClicked(service: FcitxInputMethodService) {
+    fun evaluateOnViewClicked(systemShowsKeyboard: () -> Boolean) {
         if (!startedInputView) return
-        isVirtualKeyboard = when (candidatesViewMode) {
-            FloatingCandidatesMode.SystemDefault -> service.superEvaluateInputViewShown()  // Use system default
-            FloatingCandidatesMode.Always -> true  // Keep virtual keyboard visible
+        isVirtualKeyboard = floatingModeProvider() != FloatingCandidatesMode.SystemDefault ||
+            systemShowsKeyboard()
+    }
+
+    fun evaluateOnUpdateEditorToolType(toolType: Int, systemShowsKeyboard: () -> Boolean) {
+        val touchedEditor = toolType == MotionEvent.TOOL_TYPE_FINGER ||
+            toolType == MotionEvent.TOOL_TYPE_STYLUS
+        // Keep the hardware bar through non-touch editor tool updates.
+        if (!startedInputView && !(touchedEditor && prefersHorizontalCandidateBar)) return
+        if (isPhysicalCandidateBarMode && !touchedEditor) return
+        if (touchedEditor) hasEditorInputMode = true
+        isVirtualKeyboard = when (floatingModeProvider()) {
+            FloatingCandidatesMode.SystemDefault -> systemShowsKeyboard()
+            FloatingCandidatesMode.InputDevice -> touchedEditor || isVirtualKeyboard
             else -> true
-        }
-    }
-
-    fun evaluateOnUpdateEditorToolType(toolType: Int, service: FcitxInputMethodService) {
-        if (!startedInputView) return
-        isVirtualKeyboard = when (candidatesViewMode) {
-            FloatingCandidatesMode.SystemDefault -> service.superEvaluateInputViewShown()  // Use system default
-            FloatingCandidatesMode.Always -> true  // Keep virtual keyboard visible
-            FloatingCandidatesMode.InputDevice ->
-                // switch to virtual keyboard on touch screen events, otherwise preserve current mode
-                if (toolType == MotionEvent.TOOL_TYPE_FINGER || toolType == MotionEvent.TOOL_TYPE_STYLUS) true else isVirtualKeyboard
-            FloatingCandidatesMode.Disabled -> true
         }
     }
 

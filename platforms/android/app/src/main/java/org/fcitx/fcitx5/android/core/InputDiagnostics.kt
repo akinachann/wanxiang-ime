@@ -1,6 +1,5 @@
 package org.fcitx.fcitx5.android.core
 
-import android.os.Build
 import android.os.Trace
 import android.util.Log
 import org.fcitx.fcitx5.android.BuildConfig
@@ -19,7 +18,7 @@ object InputDiagnostics {
         fun set(name: String, value: Long)
     }
 
-    private val traceSink = CounterSink(::counter)
+    private val traceSink = CounterSink(Trace::setCounter)
 
     internal class ServiceTracker(
         private val enabled: Boolean,
@@ -92,8 +91,8 @@ object InputDiagnostics {
 
         override fun state(pendingBatches: Int, presentationReplaced: Long) {
             if (!BuildConfig.INPUT_DIAGNOSTICS) return
-            counter("rime.events.pending_batches", pendingBatches.toLong())
-            counter("rime.events.presentation_replaced", presentationReplaced)
+            Trace.setCounter("rime.events.pending_batches", pendingBatches.toLong())
+            Trace.setCounter("rime.events.presentation_replaced", presentationReplaced)
         }
     }
 
@@ -101,10 +100,7 @@ object InputDiagnostics {
         if (!BuildConfig.INPUT_DIAGNOSTICS) return
         event.diagnosticEmittedNanos = System.nanoTime()
         event.diagnosticSequence = sequence.incrementAndGet()
-        counter("rime.events.emitted", event.diagnosticSequence)
-    }
-    private fun counter(name: String, value: Long) {
-        if (Build.VERSION.SDK_INT >= 29) Trace.setCounter(name, value)
+        Trace.setCounter("rime.events.emitted", event.diagnosticSequence)
     }
     class Collector {
         private var last = 0L
@@ -118,14 +114,14 @@ object InputDiagnostics {
             last = seq; received++
             val now = System.nanoTime()
             val flowWait = (now - event.diagnosticEmittedNanos).coerceAtLeast(0)
-            counter("rime.events.received", received)
-            counter("rime.events.sequence_gaps", gaps)
+            Trace.setCounter("rime.events.received", received)
+            Trace.setCounter("rime.events.sequence_gaps", gaps)
             if (event.diagnosticProducedNanos > 0L) {
                 val resultWait = (now - event.diagnosticProducedNanos).coerceAtLeast(0)
                 maxAge = maxOf(maxAge, resultWait)
-                counter("rime.events.result_wait_ns", resultWait)
+                Trace.setCounter("rime.events.result_wait_ns", resultWait)
             }
-            counter("rime.events.flow_wait_ns", flowWait)
+            Trace.setCounter("rime.events.flow_wait_ns", flowWait)
             if (received % 256L == 0L) Logx.i(LogTag.RimeInputMetrics, "received=$received gaps=$gaps max_age_ns=$maxAge")
         }
     }

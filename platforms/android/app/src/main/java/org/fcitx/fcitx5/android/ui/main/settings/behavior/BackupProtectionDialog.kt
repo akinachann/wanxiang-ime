@@ -5,7 +5,7 @@ import android.content.Context
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.fcitx.fcitx5.android.R
 
@@ -31,7 +31,7 @@ internal suspend fun Context.chooseBackupProtection(export: Boolean): BackupProt
             addView(password)
             if (export) addView(confirmation)
         }
-        val builder = MaterialAlertDialogBuilder(this)
+        val builder = SettingsEditorPageBuilder(this)
             .setTitle(if (export) R.string.backup_protected_export else R.string.backup_protected_import)
             .setMessage(if (export) R.string.backup_protection_explanation else R.string.backup_enter_password)
             .setView(fields)

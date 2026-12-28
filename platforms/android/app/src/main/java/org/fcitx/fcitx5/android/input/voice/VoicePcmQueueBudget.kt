@@ -7,15 +7,7 @@ package org.fcitx.fcitx5.android.input.voice
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * 语音 PCM 队列的容量预算换算。
- *
- * 队列容量以"最大可缓存音频时长（毫秒）"表达，而不是任意包数或字节数：过载判定必须与
- * "积压了多少秒音频"成正比。同一个包数常量换个采样率或换个包长，代表的延迟就完全不同，
- * 而积压音频超过几百毫秒后识别结果已经不是用户当前说的那句话了。
- *
- * 这里只做纯换算，不引用任何 Android 类型，便于 JVM 单测（见 VoicePcmQueueBudgetTest）。
- */
+/** 将离线模型的就绪时限或外部服务的缓冲时长换算成 PCM 包数。 */
 internal object VoicePcmQueueBudget {
 
     /**
@@ -36,8 +28,7 @@ internal object VoicePcmQueueBudget {
     /**
      * 时长预算 → 队列容量（包数）。
      *
-     * `+1` 是窗口首尾两个端点包：与预滚窗口的淘汰判定（"年龄 > 预算"）一致，
-     * 预算窗口内最多可以同时保留首尾两个端点包。
+     * 额外留一个包，容纳窗口首尾两个端点同时到达的情况。
      *
      * 结果至少为 1：容量 0 的 Channel 会让 `trySend` 永远失败，
      * 把每一次入队都误判成过载。
@@ -47,10 +38,6 @@ internal object VoicePcmQueueBudget {
         val budget = budgetMs.coerceAtLeast(0L)
         return ((budget + packet - 1) / packet).toInt() + 1
     }
-
-    /** 时长预算对应的最大缓存字节数，用于日志/内存上界的说明。 */
-    fun bufferedBytes(sampleRate: Int, bitsPerSample: Int, channels: Int, budgetMs: Long): Int =
-        capacityPackets(budgetMs) * packetBytes(sampleRate, bitsPerSample, channels)
 }
 
 /**
@@ -79,37 +66,27 @@ internal class VoicePcmQueueMetrics {
 
     @Volatile private var headPtsMs = 0L
 
+    val pending: Int get() = depth.get()
+
     /** 队列深度高水位（包数）。 */
     val maxDepth: Int get() = maxDepthCount.get()
 
     /** 最旧包年龄高水位（ms）。 */
     val maxHeadAgeMs: Long get() = maxHeadAge.get()
 
-    /** 单次 Binder feedAudio 的最长耗时（ms）。 */
+    /** 单次 feedAudio 的最长耗时（ms）。 */
     val maxFeedMs: Long get() = maxFeedDurationMs.get()
 
     /** feedAudio 调用次数。 */
     val calls: Int get() = feedCalls.get()
 
-    /** 单次 Binder feedAudio 超过调用方阈值（VoiceInputProviderManager.FEED_SLOW_WARN_MS）的次数。 */
+    /** 单次 feedAudio 超过调用方阈值（VoiceInputProviderManager.FEED_SLOW_WARN_MS）的次数。 */
     val slowCalls: Int get() = slowFeedCalls.get()
 
     /** 队列满导致的中止次数。 */
     val overloads: Int get() = overloadCount.get()
 
-    /** 新会话开始时清零，避免上一个会话的高水位混进本次统计。 */
-    fun reset() {
-        depth.set(0)
-        feedCalls.set(0)
-        slowFeedCalls.set(0)
-        overloadCount.set(0)
-        maxDepthCount.set(0)
-        maxFeedDurationMs.set(0L)
-        maxHeadAge.set(0L)
-        headPtsMs = 0L
-    }
-
-    /** 生产者在 [kotlinx.coroutines.channels.Channel.trySend] 成功后调用。 */
+    /** 生产者在发布前计数，发送失败时用 [onFedSkipped] 退回，避免消费者先于计数完成。 */
     fun onEnqueued(ptsMs: Long) {
         val current = depth.incrementAndGet()
         if (current == 1) headPtsMs = ptsMs
@@ -125,7 +102,7 @@ internal class VoicePcmQueueMetrics {
         raiseMax(maxFeedDurationMs, durationMs)
     }
 
-    /** 消费者因为 provider 已消失而跳过一个包（未调用 feedAudio）时调用。 */
+    /** 发送失败、滚动丢弃或服务已断开时退回这一包的计数。 */
     fun onFedSkipped() {
         releaseDepth()
     }

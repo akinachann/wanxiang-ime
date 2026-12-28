@@ -169,8 +169,6 @@
     <string name="addon_dir_profile_use_external_path">使用外部路径</string>
     <string name="addon_dir_profile_all_files_permission_required">请先授予“所有文件访问”权限</string>
     <string name="addon_dir_profile_external_dir_invalid">无法使用所选择的目录</string>
-    <string name="addon_dir_profile_storage_permission_required">请先授予存储访问权限</string>
-    <string name="addon_dir_profile_android10_unsupported">Android 10 不支持外部 Rime 目录，请使用应用数据目录。Android 11 及以上可使用此功能。</string>
     <string name="addon_dir_profile_open_failed">无法打开当前 Rime 目录，请检查目录路径和存储访问权限。</string>
     <string name="reset">重置</string>
     <string name="reload_config">重新部署</string>
@@ -400,8 +398,6 @@
     <string name="show_lang_switch_key">显示方案切换键</string>
     <string name="horizontal_candidate_style">横向候选词样式</string>
     <string name="code_choice_settings">编码筛选器</string>
-    <string name="code_choice_second_layer">第二层筛选</string>
-    <string name="code_choice_second_layer_summary">选定编码后，继续显示该编码下可细分的选项。</string>
     <string name="code_choice_display">筛选项显示</string>
     <string name="code_choice_display_original">输入编码</string>
     <string name="code_choice_display_converted">可读标签</string>
@@ -429,7 +425,6 @@
     <string name="edit_theme">编辑主题</string>
     <string name="edit_color">编辑颜色</string>
     <string name="theme_color_editor_argb_label">ARGB</string>
-    <string name="show_voice_input_button">显示语音输入按钮</string>
     <string name="edit_fontset">键盘字体</string>
     <string name="edit_popup_preset">弹出字符设定</string>
     <string name="edit_buttons">编辑按钮</string>
@@ -542,7 +537,6 @@
     <string name="clear_clp_db_confirm">要清空剪贴板数据库吗？置顶条目和收藏夹也会删除。</string>
     <string name="expand_keypress_area">将按键范围扩展至边缘</string>
     <string name="update_table">更新码表</string>
-    <string name="update_storage_permission_denied">存储权限被拒绝</string>
     <string name="update_invalid_download_url">无效的下载链接。</string>
     <string name="table_dict_replace_message">码表词典 \"%1$s\" 已存在。您可以导入新词典并替换它。</string>
     <string name="_cannot_be_empty">%1$s不能为空</string>
@@ -631,19 +625,21 @@
     <string name="tokenized_clipboard_empty_state">没有可用token</string>
     <string name="tokenized_clipboard_loading">处理中...</string>
     <string name="emoji_and_symbols">表情和符号</string>
-    <string name="default_emoji_skin_tone">默认表情肤色</string>
-    <string name="emoji_skin_tone_none">无</string>
-    <string name="emoji_skin_tone_type_1_2">🏻 浅肤色 (Type-1-2)</string>
-    <string name="emoji_skin_tone_type_3">🏼 中等浅肤色 (Type-3)</string>
-    <string name="emoji_skin_tone_type_4">🏽 中等肤色 (Type-4)</string>
-    <string name="emoji_skin_tone_type_5">🏾 中等深肤色 (Type-5)</string>
-    <string name="emoji_skin_tone_type_6">🏿 深肤色 (Type-6)</string>
+    <string name="default_emoji_skin_tone">Emoji 默认肤色</string>
+    <string name="emoji_skin_tone_none">原始肤色</string>
+    <string name="emoji_skin_tone_type_1_2">🏻 浅肤色</string>
+    <string name="emoji_skin_tone_type_3">🏼 较浅肤色</string>
+    <string name="emoji_skin_tone_type_4">🏽 中等肤色</string>
+    <string name="emoji_skin_tone_type_5">🏾 较深肤色</string>
+    <string name="emoji_skin_tone_type_6">🏿 深肤色</string>
+    <string name="emoji_skin_tone_summary">支持肤色的 Emoji 默认使用所选肤色，长按可单次选择。</string>
     <string name="hide_unsupported_emojis">隐藏不支持的表情</string>
-    <string name="symbol_panel_style">符号面板风格</string>
+    <string name="symbol_panel_style">分类栏位置</string>
     <string name="symbol_panel_style_sidebar">左侧</string>
-    <string name="symbol_panel_style_bottom_bar">底栏</string>
-    <string name="symbol_recent_frequency">最近使用的符号调频</string>
-    <string name="symbol_recent_frequency_summary">开启后按使用次数排序，关闭后按最近使用时间排序。</string>
+    <string name="symbol_panel_style_bottom_bar">底部</string>
+    <string name="symbol_panel_style_summary">适用于符号、Emoji 和颜文字。</string>
+    <string name="symbol_recent_frequency">最近使用按频率排序</string>
+    <string name="symbol_recent_frequency_summary">符号、Emoji 和颜文字各自排序。开启按使用次数，关闭按最近使用时间。</string>
     <string name="key_border_stroke">启用按键边框描边</string>
     <string name="special_key_oval_shape">使用 Gboard 风格的操作按键</string>
 
@@ -905,6 +901,11 @@
     <string name="fontset_sample_comment">注释示例</string>
     <string name="picker_category_fullwidth">全角</string>
     <string name="symbol_panel_recent">最近</string>
+    <string name="emoji_picker_keyboard">表情键盘</string>
+    <string name="emoji_picker_tab_emoji">Emoji</string>
+    <string name="emoji_picker_tab_kaomoji">颜文字</string>
+    <string name="picker_lock_panel">锁定面板</string>
+    <string name="picker_unlock_panel">解锁面板</string>
     <string name="symbol_panel_width_full_short">全</string>
     <string name="symbol_panel_width_half_short">半</string>
     <string name="symbol_panel_width_mixed_short">混</string>
@@ -912,9 +913,9 @@
     <string name="symbol_panel_width_half">半角</string>
     <string name="symbol_panel_width_mixed">混合全角和半角</string>
     <string name="symbol_panel_width_key">%1$s，%2$s</string>
-    <string name="symbol_catalog_symbols_title">自定义符号数据</string>
-    <string name="symbol_catalog_emoji_title">自定义表情数据</string>
-    <string name="symbol_catalog_kaomoji_title">自定义颜文字数据</string>
+    <string name="symbol_catalog_symbols_title">符号数据</string>
+    <string name="symbol_catalog_emoji_title">Emoji 数据</string>
+    <string name="symbol_catalog_kaomoji_title">颜文字数据</string>
     <string name="symbol_catalog_builtin">内置数据</string>
     <string name="symbol_catalog_summary_builtin">使用应用内置数据</string>
     <string name="symbol_catalog_summary_custom">自定义：%1$s</string>
@@ -922,7 +923,9 @@
     <string name="symbol_catalog_import">导入</string>
     <string name="symbol_catalog_import_ok">已导入并选用：%1$s</string>
     <string name="symbol_catalog_import_failed">导入失败：不是有效的符号数据文件</string>
-    <string name="symbol_catalog_dir_hint">自定义数据文件存放目录：\n%1$s</string>
+    <string name="symbol_catalog_format_hint">导出内置数据可作模板。编辑 UTF-8 JSON 文件后，在这里重新导入。</string>
+    <string name="symbol_catalog_export_ok">已导出 JSON 文件</string>
+    <string name="symbol_catalog_export_failed">导出 JSON 文件失败</string>
     <string name="text_keyboard_layout_display_text_mode_invalid">请先填写第 %1$d 行的模式名称和显示文本</string>
     <string name="text_keyboard_layout_display_text_mode_duplicate">模式名称 "%1$s" 已被使用</string>
     <string name="cannot_resolve_text_keyboard_layout">无法定位文本键盘布局文件</string>
@@ -1027,7 +1030,6 @@
     <string name="voice_status_opening">启动中…</string>
     <string name="voice_status_loading">加载中…</string>
     <string name="voice_status_floating_ready">就绪</string>
-    <string name="voice_input_finish">结束录音</string>
     <string name="voice_status_recognizing">识别中</string>
     <string name="voice_status_listening">聆听中</string>
     <string name="voice_status_committed">完成</string>
@@ -1116,7 +1118,7 @@
     <string name="settings_group_appearance">外观</string>
     <string name="settings_group_appearance_summary">主题、图标和字体</string>
     <string name="settings_group_convenience">便捷功能</string>
-    <string name="settings_group_convenience_summary">剪贴板、文本编辑、表情符号与插件设置</string>
+    <string name="settings_group_convenience_summary">剪贴板、文本编辑和插件</string>
     <string name="settings_group_data">数据备份</string>
     <string name="settings_group_data_summary">应用数据管理、用户词库同步</string>
     <string name="data_backup_user_data_category">应用数据管理</string>
@@ -1222,14 +1224,14 @@
     <string name="js_voice_undeclared_host">插件要连接的域名未获授权：%1$s</string>
 
     <string name="js_voice_plugins_title">JS 插件设置</string>
-    <string name="js_voice_plugins_summary">管理内置和导入的 JS 工具</string>
+    <string name="js_voice_plugins_summary">管理 JS 工具和语音服务</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">移除插件？</string>
     <string name="js_voice_plugins_delete_message">将移除 %1$s。已保存的设置与密钥会保留。</string>
     <string name="js_voice_plugins_delete_confirm">移除</string>
     <string name="js_voice_plugins_deleted">已移除 %1$s</string>
     <string name="js_voice_import">导入插件…</string>
-    <string name="js_voice_import_summary">选择 JS 工具的 .js 文件</string>
+    <string name="js_voice_import_summary">选择 JS 工具或语音插件的 .js 文件</string>
     <string name="js_voice_import_loading">正在识别插件…</string>
     <string name="js_voice_import_dialog_title">导入插件</string>
     <string name="js_voice_import_dialog_confirm">导入</string>
@@ -1256,6 +1258,9 @@
     <string name="voice_engine_system">系统语音输入</string>
     <string name="voice_engine_javascript">JavaScript 插件</string>
     <string name="voice_engine_plugin">语音服务插件</string>
+    <string name="voice_engine_offline">离线语音</string>
+    <string name="voice_engine_aidl">AIDL 接入</string>
+    <string name="voice_engine_say_something_aidl">说点啥 AIDL</string>
     <string name="voice_engine_asrkb_aidl_label">%1$s（AIDL）</string>
     <string name="voice_engine_asrkb_aidl_source">内置 PCM 语音桥接</string>
     <string name="js_voice_network_title">批准插件网络访问</string>
@@ -1421,4 +1426,7 @@
     <string name="webdav_sync_rime_sync">正在同步 Rime 用户词典…</string>
     <string name="webdav_sync_nothing_unchanged">没有需要同步的内容（%1$d 个文件内容未变）</string>
     <string name="js_plugin_network_hosts_message">%1$s 可以使用已配置的凭据访问以下域名：\n\n%2$s</string>
+    <string name="symbol_catalog_source">数据来源</string>
+    <string name="symbol_catalog_files">文件管理</string>
+    <string name="symbol_catalog_selected">已选用</string>
 </resources>

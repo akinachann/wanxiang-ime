@@ -15,24 +15,19 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
 
   _UpdateLanguageBar(_status);
 
-  bool compositionEnded = false;
-  if (ok && _status.composing) {
-    _pendingUIContext = context;
-    _pendingUIStatus = _status;
-    _hasPendingUI = true;
-  }
   if (ok) {
-    compositionEnded = false;
+    _inlineCandidateAnchor = config.inline_preedit
+                                 ? config.inline_candidate_anchor
+                                 : weasel::InlineCandidateAnchor::Auto;
+    _pendingUIContext = _status.composing ? context : nullptr;
+    _pendingUIStatus = _status;
+    bool compositionEnded = false;
     if (!commit.empty()) {
       _InvalidateEditorContext(false);
-      // For auto-selecting, commit and preedit can both exist.
-      // Commit the old TSF composition. If Rime immediately has a new
-      // preedit (top-word input), _EndComposition() drops the local pointer
-      // synchronously, so the following state check starts a new TSF
-      // composition instead of observing the old one.
+      // An auto-commit can also carry fresh preedit. Commit the old range
+      // before scheduling the replacement composition.
       if (!_IsComposing()) {
-        _StartComposition(_pEditSessionContext,
-                          _fCUASWorkaroundEnabled && !config.inline_preedit);
+        _StartComposition(_pEditSessionContext, false);
       }
       _InsertText(_pEditSessionContext, commit);
       // Keep the candidate UI alive while the replacement composition is
@@ -44,28 +39,22 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     } else {
       _committed = FALSE;
     }
-    if (_status.composing && (compositionEnded || !_IsComposing())) {
-      _StartComposition(_pEditSessionContext,
-                        _fCUASWorkaroundEnabled && !config.inline_preedit);
-    } else if (!_status.composing && _IsComposing()) {
+    if (_status.composing) {
+      if (compositionEnded || !_IsComposing()) {
+        _StartComposition(_pEditSessionContext, true,
+                          config.inline_preedit ? context : nullptr);
+      } else if (config.inline_preedit) {
+        _ShowInlinePreedit(_pEditSessionContext, context);
+      } else {
+        _UpdateCompositionWindow(_pEditSessionContext);
+      }
+    } else if (_IsComposing()) {
       _EndComposition(_pEditSessionContext, true);
     }
-    if (_IsComposing() && config.inline_preedit) {
-      _ShowInlinePreedit(_pEditSessionContext, context);
-    }
   }
 
-  // For a normal update, position the panel before publishing new candidates.
-  // After a commit, the replacement composition's extent session flushes the
-  // pending UI from _SetCompositionPosition().
-  if (ok && _IsComposing() && !compositionEnded)
-    _UpdateCompositionWindow(_pEditSessionContext);
-
-  // Wait for the current composition's real text extent before painting new
-  // candidates. This avoids one frame at the previous caret position.
-  if (!(_status.composing && _IsComposing())) {
+  if (!ok || !_status.composing)
     _UpdateUI(*context, _status);
-  }
 
   return TRUE;
 }

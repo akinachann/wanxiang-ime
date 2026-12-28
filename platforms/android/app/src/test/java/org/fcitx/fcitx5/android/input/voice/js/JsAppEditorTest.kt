@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppEditorTest {
     private fun connection() = BaseInputConnection(View(appContext), true).apply {
         commitText("before selected after", 1)

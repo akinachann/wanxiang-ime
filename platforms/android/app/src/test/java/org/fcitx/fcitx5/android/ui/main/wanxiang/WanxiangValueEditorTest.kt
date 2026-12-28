@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import org.yaml.snakeyaml.nodes.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class WanxiangValueEditorTest {
     private val y = WanxiangYaml()
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)

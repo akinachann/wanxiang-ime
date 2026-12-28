@@ -44,7 +44,7 @@ open class KeyDef(
 
     internal fun applyLayoutMacros(tap: MacroAction?, up: MacroAction?, down: MacroAction?, long: MacroAction?) {
         val macros = LayoutMacros(
-            tap?.takeIf { it.hasExecutableStep() },
+            tap?.takeIf { this !is LanguageKey && it.hasExecutableStep() },
             up?.takeIf { it.hasExecutableStep() },
             down?.takeIf { it.hasExecutableStep() },
             long?.takeIf { this !is SpaceKey && this !is MiniSpaceKey && it.hasExecutableStep() }

@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -108,7 +108,7 @@ class ListFragment : Fragment() {
                                 block: (Key) -> Unit
                             ) {
                                 val ui = KeyPreferenceUi(ctx).apply { setKey(entry ?: Key.None) }
-                                MaterialAlertDialogBuilder(requireContext())
+                                SettingsEditorPageBuilder(requireContext())
                                     .setTitle(title)
                                     .setView(ui.root)
                                     .setPositiveButton(android.R.string.ok) { _, _ ->

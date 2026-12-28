@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -356,7 +357,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
         addPresetActions(content, pending.path, valueEditor)
         content.addView(valueEditor)
         val scroll = ScrollView(this).apply { addView(content); layoutParams = LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.6f).toInt()) }
-        val builder = MaterialAlertDialogBuilder(this).setTitle(title(sourceRow ?: row)).setView(scroll)
+        val builder = SettingsEditorPageBuilder(this).setTitle(title(sourceRow ?: row)).setView(scroll)
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null)
         if (common == null) builder.setNeutralButton(if (model.state.value.direct || model.state.value.forcedDirect)
             R.string.wanxiang_advanced_remove else R.string.wanxiang_advanced_reset, null)
@@ -386,7 +387,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
         fun result() = yaml.sequence(selected.map { name ->
             original.firstOrNull { id(it) == name }?.let(yaml::clone) ?: if (schemas) yaml.mapping().also { yaml.put(it, "schema", yaml.string(name)) } else yaml.string(name)
         })
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(title(row)).setMultiChoiceItems(options.toTypedArray(), options.map { it in selected }.toBooleanArray()) { _, index, checked ->
+        val dialog = SettingsEditorPageBuilder(this).setTitle(title(row)).setMultiChoiceItems(options.toTypedArray(), options.map { it in selected }.toBooleanArray()) { _, index, checked ->
             if (checked) selected += options[index] else selected -= options[index]
             model.pending = model.pending?.copy(value = yaml.dump(result()))
         }.setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null).create()
@@ -420,7 +421,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
             runCatching {
                 val node = value.result() as? MappingNode ?: return@runCatching
                 val selected = presets.selectedExtra(node).toMutableSet()
-                MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_advanced_rules).setMultiChoiceItems(presets.extra.toTypedArray(),
+                SettingsEditorPageBuilder(this).setTitle(R.string.wanxiang_advanced_rules).setMultiChoiceItems(presets.extra.toTypedArray(),
                     presets.extra.map { it in selected }.toBooleanArray()) { _, index, checked ->
                     if (checked) selected += presets.extra[index] else selected -= presets.extra[index]
                 }.setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok) { _, _ -> value.replaceRoot(presets.extras(node, selected)) }.show()
@@ -432,7 +433,7 @@ class WanxiangAdvancedActivity : SettingsUiActivity() {
     private fun addField() {
         val input = TextInputEditText(this)
         val field = TextInputLayout(this).apply { hint = getString(R.string.wanxiang_advanced_path); addView(input); setPadding(dp(20), 0, dp(20), 0) }
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_advanced_add_field).setView(field)
+        val dialog = SettingsEditorPageBuilder(this).setTitle(R.string.wanxiang_advanced_add_field).setView(field)
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null).create()
         dialog.setOnShowListener { dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             runCatching {

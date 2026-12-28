@@ -1517,7 +1517,7 @@ object LayoutJsonUtils {
         if (key.splitRowDisabled == true) keyDef.splitRowDisabled = true
         key.iconSlot?.let { keyDef.iconSlotOverride = it }
         keyDef.applyLayoutMacros(key.tap, key.swipeUp, key.swipeDown, key.longPress)
-        key.composeOverride?.let { override ->
+        key.composeOverride?.takeIf { keyDef !is LanguageKey || it.type == key.type }?.let { override ->
             val overrideDef = createKeyDef(
                 override.copy(composeOverride = null, weight = null, rowHeightPercent = null),
                 subModeLabel,

@@ -15,6 +15,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.BundledWanxiang
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.ui.main.settings.theme.KeyboardFontSettings
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceMode
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.PopupEditorActivity
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
@@ -187,7 +188,6 @@ object SettingsSearchIndex {
 
         /* 键盘 · 语音 */
         R.string.show_voice_input_button to "show_voice_input_button",
-        R.string.preferred_voice_input to "preferred_voice_input",
 
         /* 键盘 · 候选栏样式 */
         R.string.horizontal_candidate_style to "horizontal_candidate_style",
@@ -201,7 +201,6 @@ object SettingsSearchIndex {
 
         /* 输入与候选 · 编码筛选器 */
         R.string.code_choice_display to "code_choice_display",
-        R.string.code_choice_second_layer to "code_choice_second_layer",
 
         /* 键盘形态（原先无入口的两个功能） */
         R.string.floating_keyboard_enabled to "floating_mode_enabled",
@@ -391,26 +390,28 @@ object SettingsSearchIndex {
             route = keyboard(VOICE)
         ),
         SettingsSearchEntry(
+            R.string.show_voice_input_button, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice button", "microphone", "语音按钮", "工具栏语音", "麦克风", "话筒"),
+            route = keyboard(VOICE),
+            preferenceKey = "show_voice_input_button"
+        ),
+        SettingsSearchEntry(
+            R.string.voice_service_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice service", "语音识别", "豆包语音", "腾讯云语音", "千问语音", "tencent", "doubao", "qwen"),
+            route = keyboard(VOICE),
+            preferenceKey = KeyboardGroupFragment.VOICE_SERVICE_KEY
+        ),
+        SettingsSearchEntry(
+            R.string.offline_voice_mode_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("streaming", "non-streaming", "continuous", "流式", "整段", "非流式", "480 ms"),
+            route = keyboard(VOICE),
+            preferenceKey = OfflineVoiceMode.PREFERENCE_KEY
+        ),
+        SettingsSearchEntry(
             R.string.offline_voice_model_title, P_ANDROID + R.string.keyboard_category_voice,
             listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音", "移除语音"),
             route = keyboard(VOICE),
             preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
-        ),
-        SettingsSearchEntry(
-            R.string.show_voice_input_button, P_ANDROID + R.string.keyboard_category_voice,
-            listOf("voice button", "microphone", "语音按钮", "话筒按钮", "麦克风"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.preferred_voice_input, P_ANDROID + R.string.keyboard_category_voice,
-            listOf("preferred voice", "speech provider", "asr provider", "首选语音", "语音提供方", "语音识别"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.js_voice_plugins_title, P_ANDROID + R.string.keyboard_category_voice,
-            listOf("voice tools", "AI 助手", "语音工具", "JS 插件设置"),
-            route = keyboard(VOICE),
-            preferenceKey = "tool_js_voice_plugins"
         ),
         SettingsSearchEntry(
             R.string.settings_group_convenience, P_ANDROID,
@@ -827,11 +828,6 @@ object SettingsSearchIndex {
             route = SettingsRoute.CodeChoices
         ),
         SettingsSearchEntry(
-            R.string.code_choice_second_layer, P_INPUT + R.string.code_choice_settings,
-            listOf("second-level filtering", "编码筛选器", "二次筛选", "二级筛选", "声调筛选"),
-            route = SettingsRoute.CodeChoices
-        ),
-        SettingsSearchEntry(
             R.string.highlight_first_candidate, P_INPUT,
             listOf("highlight", "高亮", "gaoliang", "第一个候选"),
             route = keyboard(CANDIDATE)
@@ -1081,29 +1077,29 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.symbol_panel_style, P_ANDROID,
             listOf(
-                "panel style", "layout", "gboard", "foxy", "sidebar", "bottom bar",
-                "面板风格", "风格", "布局", "左侧分组栏", "底部栏", "底栏"
+                "category position", "panel style", "sidebar", "bottom bar",
+                "分类栏", "面板风格", "左侧", "底部", "底栏"
             ),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_recent_frequency, P_ANDROID,
-            listOf("recent symbols", "frequency", "调频", "最近使用", "点击次数"),
+            listOf("recent symbols", "recent emoji", "frequency", "调频", "最近使用", "最近表情", "使用次数"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_symbols_title, P_ANDROID,
-            listOf("catalog", "数据源", "符号库", "自定义符号"),
+            listOf("catalog", "数据源", "符号库", "自定义符号", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_emoji_title, P_ANDROID,
-            listOf("catalog", "数据源", "表情库", "自定义表情"),
+            listOf("catalog", "数据源", "表情库", "自定义表情", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
         SettingsSearchEntry(
             R.string.symbol_catalog_kaomoji_title, P_ANDROID,
-            listOf("catalog", "数据源", "颜文字库"),
+            listOf("catalog", "数据源", "颜文字库", "导入", "导出", "JSON"),
             route = SettingsRoute.Symbol
         ),
 

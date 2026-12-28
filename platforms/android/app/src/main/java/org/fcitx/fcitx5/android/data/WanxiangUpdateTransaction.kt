@@ -20,6 +20,8 @@ internal object WanxiangUpdateTransaction {
         else if (settings) WanxiangAdvancedFiles.writable(path) else WanxiangPayload.resource(path, overrides)
 
     private fun transaction(root: File) = WanxiangPayload.child(root, DIRECTORY)
+
+    fun hasPending(user: File) = transaction(user.canonicalFile).exists()
     private fun copy(source: File, target: File) {
         check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs())
         FileOutputStream(target).use { out -> source.inputStream().use { it.copyTo(out) }; out.fd.sync() }

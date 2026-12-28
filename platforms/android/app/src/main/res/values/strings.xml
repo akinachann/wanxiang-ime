@@ -176,8 +176,6 @@
     <string name="addon_dir_profile_use_external_path">Use external path</string>
     <string name="addon_dir_profile_all_files_permission_required">Please grant \"All files access\" first</string>
     <string name="addon_dir_profile_external_dir_invalid">Unable to use the selected directory</string>
-    <string name="addon_dir_profile_storage_permission_required">Please grant storage access first</string>
-    <string name="addon_dir_profile_android10_unsupported">Android 10 cannot use external Rime directories. Use the application data directory. Android 11 and newer support this feature.</string>
     <string name="addon_dir_profile_open_failed">Unable to open the current Rime directory. Check its path and storage access.</string>
     <string name="reset">Reset</string>
     <string name="reload_config">Redeploy</string>
@@ -412,8 +410,6 @@
     <string name="show_lang_switch_key">Show schema switch key</string>
     <string name="horizontal_candidate_style">Horizontal candidate style</string>
     <string name="code_choice_settings">Code selector</string>
-    <string name="code_choice_second_layer">Second-level filtering</string>
-    <string name="code_choice_second_layer_summary">Show finer options for a code after selecting it.</string>
     <string name="code_choice_display">Filter label display</string>
     <string name="code_choice_display_original">Input codes</string>
     <string name="code_choice_display_converted">Readable labels</string>
@@ -438,7 +434,6 @@
     <string name="main_program">main program</string>
     <string name="edit_theme">Edit Theme</string>
     <string name="reset_theme_colors">Reset theme colors</string>
-    <string name="show_voice_input_button">Show voice input button</string>
     <string name="edit_fontset">Keyboard fonts</string>
     <string name="edit_popup_preset">Popup Character Settings</string>
     <string name="edit_buttons">Edit Buttons</string>
@@ -644,19 +639,21 @@
     <string name="tokenized_clipboard_empty_state">No tokens available</string>
     <string name="tokenized_clipboard_loading">Processing...</string>
     <string name="emoji_and_symbols">Emoji &amp; Symbols</string>
-    <string name="default_emoji_skin_tone">Default emoji skin tone modifier</string>
-    <string name="emoji_skin_tone_none">No modifier</string>
-    <string name="emoji_skin_tone_type_1_2">🏻 Type-1-2</string>
-    <string name="emoji_skin_tone_type_3">🏼 Type-3</string>
-    <string name="emoji_skin_tone_type_4">🏽 Type-4</string>
-    <string name="emoji_skin_tone_type_5">🏾 Type-5</string>
-    <string name="emoji_skin_tone_type_6">🏿 Type-6</string>
+    <string name="default_emoji_skin_tone">Default Emoji skin tone</string>
+    <string name="emoji_skin_tone_none">Original skin tone</string>
+    <string name="emoji_skin_tone_type_1_2">🏻 Light</string>
+    <string name="emoji_skin_tone_type_3">🏼 Medium-light</string>
+    <string name="emoji_skin_tone_type_4">🏽 Medium</string>
+    <string name="emoji_skin_tone_type_5">🏾 Medium-dark</string>
+    <string name="emoji_skin_tone_type_6">🏿 Dark</string>
+    <string name="emoji_skin_tone_summary">Used for Emoji that support skin tones. Touch and hold to choose a tone for one entry.</string>
     <string name="hide_unsupported_emojis">Hide unsupported Emojis</string>
-    <string name="symbol_panel_style">Symbol panel style</string>
+    <string name="symbol_panel_style">Category bar position</string>
     <string name="symbol_panel_style_sidebar">Left</string>
-    <string name="symbol_panel_style_bottom_bar">Bottom bar</string>
-    <string name="symbol_recent_frequency">Rank recent symbols by use count</string>
-    <string name="symbol_recent_frequency_summary">When off, the most recently used symbols come first.</string>
+    <string name="symbol_panel_style_bottom_bar">Bottom</string>
+    <string name="symbol_panel_style_summary">Applies to symbols, Emoji and kaomoji.</string>
+    <string name="symbol_recent_frequency">Sort recents by frequency</string>
+    <string name="symbol_recent_frequency_summary">Symbols, Emoji and kaomoji are each sorted by use count when on, or by last use when off.</string>
     <string name="key_border_stroke">Enable stroke for key border</string>
     <string name="special_key_oval_shape">Use Gboard-style action keys</string>
     <!-- Text Keyboard Layout Editor -->
@@ -902,6 +899,11 @@
     <string name="fontset_sample_comment">Comment Note</string>
     <string name="picker_category_fullwidth">Fullwidth</string>
     <string name="symbol_panel_recent">Recent</string>
+    <string name="emoji_picker_keyboard">Emoji keyboard</string>
+    <string name="emoji_picker_tab_emoji">Emoji</string>
+    <string name="emoji_picker_tab_kaomoji">Kaomoji</string>
+    <string name="picker_lock_panel">Lock panel</string>
+    <string name="picker_unlock_panel">Unlock panel</string>
     <string name="symbol_panel_width_full_short">Full</string>
     <string name="symbol_panel_width_half_short">Half</string>
     <string name="symbol_panel_width_mixed_short">Mix</string>
@@ -909,9 +911,9 @@
     <string name="symbol_panel_width_half">Half-width</string>
     <string name="symbol_panel_width_mixed">Mixed widths</string>
     <string name="symbol_panel_width_key">%1$s, %2$s</string>
-    <string name="symbol_catalog_symbols_title">Custom symbol data</string>
-    <string name="symbol_catalog_emoji_title">Custom emoji data</string>
-    <string name="symbol_catalog_kaomoji_title">Custom kaomoji data</string>
+    <string name="symbol_catalog_symbols_title">Symbol data</string>
+    <string name="symbol_catalog_emoji_title">Emoji data</string>
+    <string name="symbol_catalog_kaomoji_title">Kaomoji data</string>
     <string name="symbol_catalog_builtin">Built-in</string>
     <string name="symbol_catalog_summary_builtin">Built-in data from the app</string>
     <string name="symbol_catalog_summary_custom">Custom: %1$s</string>
@@ -919,7 +921,9 @@
     <string name="symbol_catalog_import">Import</string>
     <string name="symbol_catalog_import_ok">Imported and selected: %1$s</string>
     <string name="symbol_catalog_import_failed">Import failed: not a valid symbol catalog</string>
-    <string name="symbol_catalog_dir_hint">Custom catalogs are stored in:\n%1$s</string>
+    <string name="symbol_catalog_format_hint">Export the built-in data as a template. Edit the UTF-8 JSON file, then import it here.</string>
+    <string name="symbol_catalog_export_ok">JSON exported</string>
+    <string name="symbol_catalog_export_failed">Could not export the JSON file</string>
     <string name="text_keyboard_layout_display_text_mode_invalid">Please fill in row %1$d before adding a new mode</string>
     <string name="text_keyboard_layout_display_text_mode_duplicate">Mode name "%1$s" is already in use</string>
     <string name="text_keyboard_layout_compose_override_title">Compose-state override</string>
@@ -1072,14 +1076,12 @@
     <string name="keyboard_height_percent_base">Keyboard height percent base</string>
     <string name="display_metrics">Display metrics (Resources.getDisplayMetrics)</string>
     <string name="real_size">Real size (Display.getRealSize)</string>
-    <string name="update_storage_permission_denied">Storage permission denied</string>
 
     <!-- Voice input status bar messages (keep short — limited space) -->
     <string name="voice_status_connecting">Connecting…</string>
     <string name="voice_status_opening">Opening…</string>
     <string name="voice_status_loading">Loading…</string>
     <string name="voice_status_floating_ready">Ready</string>
-    <string name="voice_input_finish">Finish recording</string>
     <string name="voice_status_recognizing">Recognizing</string>
     <string name="voice_status_listening">Listening</string>
     <string name="voice_status_committed">Done</string>
@@ -1120,7 +1122,7 @@
     <string name="settings_group_appearance">Appearance</string>
     <string name="settings_group_appearance_summary">Themes, icons and fonts</string>
     <string name="settings_group_convenience">Convenience</string>
-    <string name="settings_group_convenience_summary">Clipboard, text editing, symbols and plugin settings</string>
+    <string name="settings_group_convenience_summary">Clipboard, text editing and plugins</string>
     <string name="settings_group_data">Data backup</string>
     <string name="settings_group_data_summary">App data management, user dictionary sync</string>
     <string name="data_backup_user_data_category">App data management</string>
@@ -1226,14 +1228,14 @@
     <string name="js_voice_undeclared_host">The plugin connects to hosts that are not allowed: %1$s</string>
 
     <string name="js_voice_plugins_title">JavaScript plugin settings</string>
-    <string name="js_voice_plugins_summary">Manage built-in and imported JavaScript tools</string>
+    <string name="js_voice_plugins_summary">Manage JS tools and voice services</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">Remove plugin?</string>
     <string name="js_voice_plugins_delete_message">%1$s will be removed. Saved settings and keys are kept.</string>
     <string name="js_voice_plugins_delete_confirm">Remove</string>
     <string name="js_voice_plugins_deleted">Removed %1$s</string>
     <string name="js_voice_import">Import plugin…</string>
-    <string name="js_voice_import_summary">Choose a JavaScript tools (.js) file</string>
+    <string name="js_voice_import_summary">Choose a JavaScript tool or voice service (.js)</string>
     <string name="js_voice_import_loading">Checking plugin…</string>
     <string name="js_voice_import_dialog_title">Import plugin</string>
     <string name="js_voice_import_dialog_confirm">Import</string>
@@ -1260,6 +1262,9 @@
     <string name="voice_engine_system">System voice input</string>
     <string name="voice_engine_javascript">JavaScript plugin</string>
     <string name="voice_engine_plugin">Voice service plugin</string>
+    <string name="voice_engine_offline">Offline voice</string>
+    <string name="voice_engine_aidl">AIDL integration</string>
+    <string name="voice_engine_say_something_aidl">说点啥 AIDL</string>
     <string name="voice_engine_asrkb_aidl_label">%1$s (AIDL)</string>
     <string name="voice_engine_asrkb_aidl_source">Built-in PCM speech bridge</string>
     <string name="js_voice_network_title">Approve plugin network access</string>
@@ -1425,4 +1430,7 @@
     <string name="webdav_sync_rime_sync">Syncing Rime user dictionaries…</string>
     <string name="webdav_sync_nothing_unchanged">Nothing to sync (%1$d file(s) unchanged)</string>
     <string name="js_plugin_network_hosts_message">%1$s can connect to these hosts using its configured credentials:\n\n%2$s</string>
+    <string name="symbol_catalog_source">Data source</string>
+    <string name="symbol_catalog_files">Files</string>
+    <string name="symbol_catalog_selected">Selected</string>
 </resources>

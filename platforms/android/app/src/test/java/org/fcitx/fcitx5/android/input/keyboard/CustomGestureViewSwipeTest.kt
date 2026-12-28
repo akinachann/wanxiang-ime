@@ -29,7 +29,7 @@ import java.time.Duration
  * 阈值按 slop 的倍数设定，避免 Robolectric 密度差异让「不到一格」变成「正好一格」。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class CustomGestureViewSwipeTest {
 
     private class Harness(

@@ -6,7 +6,7 @@ package org.fcitx.fcitx5.android.ui.common
 
 import android.content.Context
 import android.os.Looper
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.R
 import androidx.preference.Preference
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
@@ -17,6 +17,7 @@ class ThemeSelectPreference(context: Context, private val defaultTheme: Theme) :
     Preference(context) {
 
     init {
+        widgetLayoutResource = R.layout.preference_settings_navigation
         setDefaultValue(defaultTheme.name)
     }
 
@@ -24,10 +25,7 @@ class ThemeSelectPreference(context: Context, private val defaultTheme: Theme) :
         get() = getPersistedString(defaultTheme.name)
 
     override fun onClick() {
-        val view = ResponsiveThemeListView(context).apply {
-            // force AlertDialog's customPanel to grow
-            minimumHeight = Int.MAX_VALUE
-        }
+        val view = ResponsiveThemeListView(context)
         val allThemes = ThemeManager.getAllThemes()
         val adapter = SimpleThemeListAdapter(allThemes).apply {
             selected = allThemes.indexOfFirst { it.name == currentThemeName }
@@ -41,7 +39,7 @@ class ThemeSelectPreference(context: Context, private val defaultTheme: Theme) :
                 view.post { adapter.setThemes(themes, selectedThemeName) }
             }
         }
-        val dialog = MaterialAlertDialogBuilder(context)
+        val dialog = SettingsEditorPageBuilder(context)
             .setTitle(title)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 adapter.selectedTheme?.let {

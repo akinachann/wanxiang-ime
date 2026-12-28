@@ -17,7 +17,6 @@ internal interface NativeTestDelegate {
     fun key(value: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean): Snapshot = key(value, sym, mask, release)
     fun action(value: Long, previous: Long, action: Int, index: Int, name: String): Snapshot = error("Unexpected native action")
     fun action(value: Long, previous: Long, action: Int, index: Int, name: String, statistics: Boolean): Snapshot = action(value, previous, action, index, name)
-    fun setCodeChoiceSecondLayer(enabled: Boolean): Boolean = false
     fun options(): Array<String> = error("Unexpected native options")
     fun schemaEntries(): Array<String> = error("Unexpected native schemaEntries")
     fun schemaSwitchSelectionAvailable(): Boolean = false
@@ -51,7 +50,6 @@ internal class NativeTestShadow {
     @Implementation fun key(value: Long, sym: Int, mask: Int, release: Boolean, statistics: Boolean) = delegate.key(value, sym, mask, release, statistics)
     @Implementation fun action(value: Long, previous: Long, action: Int, index: Int, name: String, statistics: Boolean) =
         delegate.action(value, previous, action, index, name, statistics)
-    @Implementation fun setCodeChoiceSecondLayer(enabled: Boolean) = delegate.setCodeChoiceSecondLayer(enabled)
     @Implementation fun options() = delegate.options()
     @Implementation fun schemaEntries() = delegate.schemaEntries()
     @Implementation fun schemaSwitchSelectionAvailable() = delegate.schemaSwitchSelectionAvailable()

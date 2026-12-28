@@ -28,14 +28,13 @@ data class ChoiceWidth(val minDp: Int = 160, val maxDp: Int = 280) {
     init { require(minDp > 0 && maxDp >= minDp) }
 
     companion object {
-        val Dialog = ChoiceWidth(300, 380)
         fun fixed(dp: Int) = ChoiceWidth(dp, dp)
     }
 }
 
 private fun Context.choiceDp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
 
-/** The same rows and selected-state treatment are used in anchored and centered choices. */
+/** The same rows and selected-state treatment are used in the IME switcher and setting pages. */
 internal class SettingsChoiceAdapter(
     private val context: Context,
     private val labels: List<CharSequence>,
@@ -134,15 +133,10 @@ internal fun availableChoiceWidth(view: View): Int {
         .minus(view.context.choiceDp(24)).coerceAtLeast(1)
 }
 
-/** Ordinary single-choice dialogs share sizing and initial position, including preview rows. */
-internal class SettingsChoiceDialogBuilder(
-    context: Context,
-    private val width: ChoiceWidth = ChoiceWidth.Dialog,
-    private val revealSelected: Boolean = false,
-) : MaterialAlertDialogBuilder(context) {
+/** The IME scheme switcher stays attached to the keyboard, outside settings navigation. */
+internal class ImeChoiceDialogBuilder(context: Context, private val width: ChoiceWidth) :
+    MaterialAlertDialogBuilder(context) {
     override fun create(): AlertDialog = super.create().also { dialog ->
-        // Resolve the final window bounds before it becomes visible so the animation
-        // always scales around the center of the actual dialog.
         dialog.create()
         val window = dialog.window ?: return@also
         window.setGravity(Gravity.CENTER)
@@ -162,13 +156,19 @@ internal class SettingsChoiceDialogBuilder(
         val titleWidth = title?.let {
             (it.paint.measureText(it.text.toString()) + dialog.context.choiceDp(48)).toInt()
         } ?: 0
-        val buttonsWidth = listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE,
-            DialogInterface.BUTTON_NEUTRAL).mapNotNull { dialog.getButton(it) }
-            .filter { it.visibility == View.VISIBLE }.sumOf {
-                (it.paint.measureText(it.text.toString()) + it.paddingLeft + it.paddingRight).toInt()
-            } + dialog.context.choiceDp(16)
-        window.setLayout((maxOf(contentWidth, titleWidth, buttonsWidth).coerceAtMost(maxContent) + insets)
+        window.setLayout((maxOf(contentWidth, titleWidth).coerceAtMost(maxContent) + insets)
             .coerceAtMost(available), ViewGroup.LayoutParams.WRAP_CONTENT)
+        list.setSelectionFromTop(0, 0)
+    }
+}
+
+internal class SettingsChoiceDialogBuilder(
+    context: Context,
+    private val revealSelected: Boolean = false,
+) : SettingsEditorPageBuilder(context) {
+    override fun create(): AlertDialog = super.create().also { dialog ->
+        val list = dialog.listView ?: return@also
+        val adapter = list.adapter ?: return@also
         list.setSelectionFromTop(0, 0)
         dialog.setOnShowListener {
             val selected = list.checkedItemPosition
@@ -206,21 +206,20 @@ internal fun AlertDialog.Builder.setSettingsChoices(
 internal fun AlertDialog.Builder.setChoiceHint(hint: CharSequence): AlertDialog.Builder =
     setView(TextView(context).apply {
         text = hint
-        textSize = 12f
+        textSize = 14f
         setTextColor(context.settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
         setPadding(context.choiceDp(16), context.choiceDp(8), context.choiceDp(16), context.choiceDp(8))
     })
 
-/** Settings choices are centered. Keyboard-attached menus belong to input popup components. */
+/** Open a setting as a full-size page. Keyboard-attached menus belong to input popup components. */
 internal fun showSettingsChoices(
     context: Context, labels: List<String>, selected: Int,
-    width: ChoiceWidth = ChoiceWidth.Dialog,
     title: CharSequence? = null,
     revealSelected: Boolean = false,
     onSelected: (Int) -> Unit,
 ): AlertDialog? {
     if (labels.isEmpty()) return null
-    return SettingsChoiceDialogBuilder(context, width, revealSelected).apply {
+    return SettingsChoiceDialogBuilder(context, revealSelected).apply {
         if (title != null) setTitle(title)
         setSettingsChoices(labels.toTypedArray(), selected) { dialog, position ->
             dialog.dismiss()

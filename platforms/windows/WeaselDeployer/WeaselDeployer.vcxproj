@@ -199,6 +199,8 @@
     <ClInclude Include="WebDavClient.h" />
     <ClInclude Include="WebDavSync.h" />
     <ClInclude Include="..\include\WanxiangWebDavPlan.h" />
+    <ClInclude Include="FontListDrag.h" />
+    <ClInclude Include="FontOrder.h" />
     <ClInclude Include="InlineFontPreview.h" />
     <ClInclude Include="Resource.h" />
     <ClInclude Include="stdafx.h" />

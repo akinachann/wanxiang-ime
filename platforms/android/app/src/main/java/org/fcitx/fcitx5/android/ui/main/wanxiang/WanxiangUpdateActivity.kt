@@ -13,7 +13,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.material.appbar.MaterialToolbar
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
@@ -189,7 +189,7 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
     private fun editProtection() {
         val (box, input) = inputBox(R.string.wanxiang_protection_rules, form.protectionText())
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(12)); addView(box) }
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_protection)
+        val dialog = SettingsEditorPageBuilder(this).setTitle(R.string.wanxiang_protection)
             .setView(container).setNegativeButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.wanxiang_protection_default) { _, _ -> form.setProtection(org.fcitx.fcitx5.android.data.WanxiangProtection.DEFAULT) }
             .setPositiveButton(android.R.string.ok, null).create()
@@ -206,7 +206,7 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
                 catch (_: Exception) { "" }
             val (box, input) = inputBox(R.string.wanxiang_token, value, secret = true)
             val container = LinearLayout(this@WanxiangUpdateActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(12)); addView(box) }
-            val dialog = MaterialAlertDialogBuilder(this@WanxiangUpdateActivity).setTitle(R.string.wanxiang_token)
+            val dialog = SettingsEditorPageBuilder(this@WanxiangUpdateActivity).setTitle(R.string.wanxiang_token)
                 .setView(container).setNegativeButton(android.R.string.cancel, null)
                 .setNeutralButton(R.string.wanxiang_token_clear) { _, _ ->
                     configure(R.string.wanxiang_token) { withContext(Dispatchers.IO) { WanxiangGithub.save(applicationContext, "") }; form.setTokenConfigured(false) }
@@ -235,7 +235,7 @@ class WanxiangUpdateActivity : SettingsUiActivity() {
                 if (refresh || cached.isEmpty()) WanxiangExtraDictionaries.refresh(applicationContext) else cached
             }
             val selected = (draft ?: form.selection().extraDictionaries.toSet()).toMutableSet()
-            MaterialAlertDialogBuilder(this).setTitle(R.string.wanxiang_extra)
+            SettingsEditorPageBuilder(this).setTitle(R.string.wanxiang_extra)
                 .setMultiChoiceItems(catalog.map { it.name }.toTypedArray(), catalog.map { it.id in selected }.toBooleanArray()) { _, index, checked ->
                     if (checked) selected += catalog[index].id else selected -= catalog[index].id
                 }.setNegativeButton(android.R.string.cancel, null)

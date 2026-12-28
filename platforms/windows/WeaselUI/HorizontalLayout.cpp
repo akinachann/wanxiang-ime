@@ -31,6 +31,9 @@ void HorizontalLayout::DoLayout() {
   std::vector<int> height_of_rows(candidates_count);
   std::vector<int> row_of_candidate(candidates_count);
   std::vector<int> mintop_of_rows(candidates_count);
+  std::vector<CandidateLineMetrics> row_lines;
+  if (!_candidateTextLayouts.empty())
+    row_lines.assign(candidates_count, _candidateLine);
   // only when there are candidates
   if (candidates_count) {
     w = offsetX + real_margin_x;
@@ -59,7 +62,9 @@ void HorizontalLayout::DoLayout() {
       bool cmtFontNotTrans =
           (i == id && (_style.hilited_comment_text_color & 0xff000000)) ||
           (i != id && (_style.comment_text_color & 0xff000000));
-      if (!comments.at(i).str.empty() && cmtFontValid && cmtFontNotTrans) {
+      const bool has_comment =
+          !comments.at(i).str.empty() && cmtFontValid && cmtFontNotTrans;
+      if (has_comment) {
         const auto& commentSize = _candidateCommentSizes[i];
         w += _style.hilite_spacing;
         _candidateCommentRects[i].SetRect(w, height, w + commentSize.cx,
@@ -99,9 +104,20 @@ void HorizontalLayout::DoLayout() {
         max_width_of_rows = MAX(max_width_of_rows, w);
       // calculate height of current row is the max of three rects
       mintop_of_rows[row_cnt] = height;
-      height_of_rows[row_cnt] = MAX(
-          height_of_rows[row_cnt], _candidateLabelRects[i].Height(),
-          _candidateTextRects[i].Height(), _candidateCommentRects[i].Height());
+      if (!row_lines.empty()) {
+        const auto& layouts = _candidateTextLayouts[i];
+        auto& line = row_lines[row_cnt];
+        line.Include(layouts.label.line);
+        line.Include(layouts.text.line);
+        if (has_comment)
+          line.Include(layouts.comment.line);
+        height_of_rows[row_cnt] = line.height();
+      } else {
+        height_of_rows[row_cnt] =
+            MAX(height_of_rows[row_cnt], _candidateLabelRects[i].Height(),
+                _candidateTextRects[i].Height(),
+                _candidateCommentRects[i].Height());
+      }
       // set row info of current candidate
       row_of_candidate[i] = row_cnt;
     }
@@ -116,7 +132,16 @@ void HorizontalLayout::DoLayout() {
           base_left, mintop_of_rows[row_of_candidate[i]],
           _candidateCommentRects[i].right,
           mintop_of_rows[row_of_candidate[i]] + height_of_current_raw);
-      if (_style.align_type != UIStyle::ALIGN_TOP) {
+      if (!row_lines.empty()) {
+        const auto& layouts = _candidateTextLayouts[i];
+        const int baseline = row_lines[row_of_candidate[i]].ascent;
+        _candidateLabelRects[i].OffsetRect(
+            0, baseline - layouts.label.line.ascent);
+        _candidateTextRects[i].OffsetRect(0,
+                                          baseline - layouts.text.line.ascent);
+        _candidateCommentRects[i].OffsetRect(
+            0, baseline - layouts.comment.line.ascent);
+      } else if (_style.align_type != UIStyle::ALIGN_TOP) {
         int ol = 0, ot = 0, oc = 0;
         if (_style.align_type == UIStyle::ALIGN_CENTER) {
           ol = (height_of_current_raw - _candidateLabelRects[i].Height()) / 2;

@@ -26,6 +26,7 @@ import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.picker.SymbolCatalogType
 import org.fcitx.fcitx5.android.input.picker.SymbolPanelStyle
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceMode
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.vibrator
@@ -210,9 +211,19 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.allow_ime_in_password_fields_summary
         )
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
+        val showVoiceInputButton = switch(
+            R.string.show_voice_input_button,
+            "show_voice_input_button",
+            false,
+            R.string.show_voice_input_button_summary
+        )
 
-        val showVoiceInputButton =
-            switch(R.string.show_voice_input_button, "show_voice_input_button", false)
+        internal val offlineVoiceMode = enumList(
+            R.string.offline_voice_mode_title,
+            OfflineVoiceMode.PREFERENCE_KEY,
+            OfflineVoiceMode.STREAMING,
+        )
+
         // Space long-press is reserved for the upstream offline model; the toolbar still
         // uses this independent online/AIDL provider preference.
         val preferredVoiceInput = voiceInputPreference(
@@ -503,12 +514,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
     }
 
     inner class CodeChoices : ManagedPreferenceCategory(R.string.code_choice_settings, sharedPreferences) {
-        val secondLayer = switch(
-            R.string.code_choice_second_layer,
-            "code_choice_second_layer",
-            true,
-            R.string.code_choice_second_layer_summary,
-        )
         val display = enumList(
             R.string.code_choice_display,
             "code_choice_display",
@@ -700,19 +705,14 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             EmojiModifier.SkinTone.Default,
         )
 
-        /**
-         * 符号 / 表情 / 颜文字面板的呈现风格，见 [SymbolPanelStyle]。
-         *
-         * 默认 [SymbolPanelStyle.Sidebar]（左侧分组栏）：沿用既有外观，老用户升级后
-         * 第一眼不变；想换 Gboard 式底栏的用户自己到「便捷功能 → 表情和符号」切。
-         */
+        /** 符号、Emoji 和颜文字面板共用的分类栏位置。 */
         val symbolPanelStyle = enumList(
             R.string.symbol_panel_style,
             "symbol_panel_style",
             SymbolPanelStyle.Sidebar,
         )
 
-        val recentSymbolFrequency = switch(
+        val recentPickerFrequency = switch(
             R.string.symbol_recent_frequency,
             "symbol_recent_frequency",
             true,

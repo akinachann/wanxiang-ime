@@ -11,6 +11,7 @@ import org.robolectric.Shadows.shadowOf
 import android.widget.Button
 import android.widget.CheckedTextView
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "zh-rCN-w360dp-h640dp-mdpi",
+@Config(sdk = [Config.OLDEST_SDK], qualifiers = "zh-rCN-w360dp-h640dp-mdpi",
     application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SettingsChoicesTest {
     class Host : SettingsUiActivity()
@@ -45,8 +46,9 @@ class SettingsChoicesTest {
                     val list = requireNotNull(popup.listView)
                     val adapter = list.adapter
                     assertEquals(labels.size, adapter.count)
-                    assertEquals(android.view.Gravity.CENTER, popup.window!!.attributes.gravity)
-                    assertTrue("Centered choices must have room for their content", popup.window!!.attributes.width >= 280)
+                    assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, popup.window!!.attributes.width)
+                    assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, popup.window!!.attributes.height)
+                    assertNotNull(popup.findViewById<View>(R.id.settings_editor_back))
                     assertEquals(0, list.firstVisiblePosition)
                     labels.forEachIndexed { index, label ->
                         val row = adapter.getView(index, null, list) as CheckedTextView
@@ -120,21 +122,20 @@ class SettingsChoicesTest {
         }
     }
 
-    @Test fun centeredDialogSharesRowsAndStartsAtFirstEvenWhenLastIsChecked() {
+    @Test fun editorPageSharesRowsAndStartsAtFirstEvenWhenLastIsChecked() {
         val controller = Robolectric.buildActivity(Host::class.java).setup().visible()
         val host = controller.get()
         val labels = Array(30) { "方案 $it" }
         var chosen = -1
         var confirmed = -1
-        val dialog = SettingsChoiceDialogBuilder(host, ChoiceWidth(180, 240))
+        val dialog = SettingsChoiceDialogBuilder(host)
             .setTitle("方案")
             .setSettingsChoices(labels, labels.lastIndex) { _, index -> chosen = index }
             .setPositiveButton(android.R.string.ok) { _, _ -> confirmed = chosen }
             .setNegativeButton(android.R.string.cancel, null).create()
         try {
-            assertEquals(android.view.Gravity.CENTER, dialog.window!!.attributes.gravity)
             val initialWidth = dialog.window!!.attributes.width
-            assertTrue(initialWidth > 0)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, initialWidth)
             dialog.show()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(initialWidth, dialog.window!!.attributes.width)
@@ -154,6 +155,65 @@ class SettingsChoicesTest {
             assertEquals(0, confirmed)
         } finally {
             dialog.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun backCancelsMultiSelectWithoutCommittingAndActionsShareOneRow() {
+        val controller = Robolectric.buildActivity(Host::class.java).setup().visible()
+        var saved = false
+        var cancelled = false
+        val page = SettingsEditorPageBuilder(controller.get())
+            .setTitle("方案")
+            .setMultiChoiceItems(arrayOf("中文", "英文"), booleanArrayOf(true, false)) { _, _, _ -> }
+            .setNeutralButton("恢复默认", null)
+            .setNegativeButton("放弃更改", null)
+            .setPositiveButton("保存设置") { _, _ -> saved = true }
+            .setOnCancelListener { cancelled = true }
+            .show()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            val root = requireNotNull(page.findViewById<View>(R.id.settings_editor_page))
+            root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, 320, 600)
+            val actions = listOf(android.content.DialogInterface.BUTTON_NEUTRAL,
+                android.content.DialogInterface.BUTTON_NEGATIVE, android.content.DialogInterface.BUTTON_POSITIVE)
+                .map { page.getButton(it) }
+            assertTrue(actions.all { it.width > 0 && it.top == actions.first().top })
+            assertTrue(actions.zipWithNext().all { (left, right) -> left.right <= right.left })
+            assertTrue(page.listView.isItemChecked(0))
+            requireNotNull(page.findViewById<View>(R.id.settings_editor_back)).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(cancelled)
+            assertFalse(saved)
+            assertFalse(page.isShowing)
+        } finally {
+            page.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun formHasRoomForTheFieldAndTheImeSwitcherStaysCompact() {
+        val controller = Robolectric.buildActivity(Host::class.java).setup().visible()
+        val host = controller.get()
+        val field = android.widget.EditText(host)
+        val editor = SettingsEditorPageBuilder(host).setTitle("编辑").setView(field)
+            .setPositiveButton(android.R.string.ok, null).show()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(field.isAttachedToWindow)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, editor.window!!.attributes.height)
+            editor.dismiss()
+            val switcher = ImeChoiceDialogBuilder(host, ChoiceWidth(220, 340))
+                .setSettingsChoices(arrayOf("中文", "英文"), 1) { _, _ -> }.show()
+            try {
+                assertTrue(switcher.window!!.attributes.width in 1..340)
+                assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, switcher.window!!.attributes.height)
+                assertNull(switcher.findViewById<View>(R.id.settings_editor_page))
+            } finally { switcher.dismiss() }
+        } finally {
+            editor.dismiss()
             controller.pause().stop().destroy()
         }
     }

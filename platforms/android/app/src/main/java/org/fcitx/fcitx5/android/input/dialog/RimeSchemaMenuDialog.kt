@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.input.dialog
 
-import org.fcitx.fcitx5.android.ui.common.SettingsChoiceDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.ImeChoiceDialogBuilder
 import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
 import org.fcitx.fcitx5.android.ui.common.ChoiceWidth
 
@@ -27,7 +27,7 @@ object RimeSchemaMenuDialog {
     ): AlertDialog {
         val inputSession = fcitx.inputSession
         val themed = SettingsUiPreferences.themedContext(context, SettingsUiPreferences.read(context))
-        val builder = SettingsChoiceDialogBuilder(themed, ChoiceWidth(220, 340))
+        val builder = ImeChoiceDialogBuilder(themed, ChoiceWidth(220, 340))
         val entries = fcitx.rimeSchemasCached
         val selectedId = fcitx.inputMethodEntryCached.schemaId
         val enabledIndex = entries.indexOfFirst { it.id == selectedId }

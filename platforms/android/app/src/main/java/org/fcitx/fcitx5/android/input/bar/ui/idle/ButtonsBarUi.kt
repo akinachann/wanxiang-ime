@@ -36,7 +36,8 @@ import splitties.views.dsl.core.view
 class ButtonsBarUi(
     override val ctx: Context,
     private val theme: Theme,
-    private var buttons: List<ConfigurableButton> = ButtonsLayoutConfig.default().kawaiiBarButtons
+    private var buttons: List<ConfigurableButton> = ButtonsLayoutConfig.default().kawaiiBarButtons,
+    private val trailingButton: ToolButton? = null
 ) : Ui {
 
     override val root = view(::KawaiiBarRowLayout) { }
@@ -58,33 +59,29 @@ class ButtonsBarUi(
     private fun buildButtons() {
         root.removeAllViews()
         buttonMap.clear()
-        val scale = KawaiiBarComponent.resolveScale()
-        // 横向足迹固定 44dp，**不随「工具栏大小」变化**：见 ToolbarMetrics 的类注释。
-        // 足迹跟着百分比长大的话，8 个按钮很快就不再满足「平分宽度」，整行退回横向滚动，
-        // 用户只看得见 3 个——那正是这次要修的现象。
-        val footprintDp = ToolbarMetrics.BUTTON_FOOTPRINT_DP
         buttons.forEach { config ->
             val button = ToolButton(ctx, 0, theme)
-            button.layoutParams = MarginLayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ).apply {
-                // Horizontal margin for spacing between buttons
-                marginStart = ctx.dp(2)
-                marginEnd = ctx.dp(2)
-            }
             button.contentDescription = config.label ?: getDefaultLabel(config.id)
             button.tag = config.id
             button.setOnClickListener(clickListeners[config.id])
             button.setOnLongClickListener(longClickListeners[config.id])
             applyIconAndText(button, config)
-            button.applyHorizontalFootprint(footprintDp)
-            button.minimumHeight = KawaiiBarComponent.resolveHeightPx(ctx)
-            button.applyToolbarScale(scale)
             button.setActive(buttonActiveMap[config.id] == true)
             buttonMap[config.id] = button
-            root.addView(button)
+            addButton(button)
         }
+        trailingButton?.let(::addButton)
+        applyToolbarScale()
+    }
+
+    private fun addButton(button: ToolButton) {
+        root.addView(button, MarginLayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply {
+            marginStart = ctx.dp(2)
+            marginEnd = ctx.dp(2)
+        })
     }
 
     fun updateConfig(newButtons: List<ConfigurableButton>) {
@@ -199,7 +196,7 @@ class ButtonsBarUi(
     fun getButton(buttonId: String): ToolButton? = buttonMap[buttonId]
 
     fun clearTransientPressState() {
-        buttonMap.values.forEach { it.clearTransientPressState() }
+        forEachButton { it.clearTransientPressState() }
     }
 
     fun setFloatingState(isFloating: Boolean) {
@@ -233,11 +230,17 @@ class ButtonsBarUi(
     private fun applyToolbarScale() {
         val scale = KawaiiBarComponent.resolveScale()
         val height = KawaiiBarComponent.resolveHeightPx(ctx)
-        buttonMap.values.forEach { button ->
+        // Keep the horizontal footprint independent of the toolbar height.
+        forEachButton { button ->
             button.applyHorizontalFootprint(ToolbarMetrics.BUTTON_FOOTPRINT_DP)
             button.minimumHeight = height
             button.applyToolbarScale(scale)
         }
+    }
+
+    private inline fun forEachButton(action: (ToolButton) -> Unit) {
+        buttonMap.values.forEach(action)
+        trailingButton?.let(action)
     }
 
     /**

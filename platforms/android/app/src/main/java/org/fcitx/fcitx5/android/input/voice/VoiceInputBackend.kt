@@ -8,6 +8,7 @@ import org.fcitx.fcitx5.android.common.ipc.IVoiceInputProvider
 internal interface VoiceInputEvents {
     fun onReady()
     fun onVolumeLevel(rms: Int)
+    fun onRecordingLimit() = Unit
     fun onPartialResult(text: String?)
     fun onSegmentFinal(text: String?)
     fun onSessionEnded()

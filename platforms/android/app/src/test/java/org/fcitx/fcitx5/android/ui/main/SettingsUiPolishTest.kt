@@ -360,7 +360,7 @@ class SettingsUiPolishTest {
     }
 
     @Test
-    @Config(sdk = [28])
+    @Config(sdk = [Config.OLDEST_SDK])
     fun staticMonetFallbackDoesNotAdvertiseDynamicColorMapping() {
         val (_, context) = host()
         val ui = ThemeThumbnailUi(context)

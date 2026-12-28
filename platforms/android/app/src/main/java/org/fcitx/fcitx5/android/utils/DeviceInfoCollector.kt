@@ -82,33 +82,30 @@ object DeviceInfoCollector {
         val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             ?: return configs
 
-        // Android 10+ supports multiple displays
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val displays = displayManager.displays
-            displays.forEach { display ->
-                // Only collect primary display and foldable secondary display
-                if (display.displayId == Display.DEFAULT_DISPLAY ||
-                    display.flags and android.view.Display.FLAG_PRIVATE != 0
-                ) {
-                    val metrics = android.util.DisplayMetrics()
-                    @Suppress("DEPRECATION")
-                    display.getRealMetrics(metrics)
+        val displays = displayManager.displays
+        displays.forEach { display ->
+            // Only collect primary display and foldable secondary display
+            if (display.displayId == Display.DEFAULT_DISPLAY ||
+                display.flags and android.view.Display.FLAG_PRIVATE != 0
+            ) {
+                val metrics = android.util.DisplayMetrics()
+                @Suppress("DEPRECATION")
+                display.getRealMetrics(metrics)
 
-                    val widthDp = (metrics.widthPixels / metrics.density).toInt()
-                    val heightDp = (metrics.heightPixels / metrics.density).toInt()
-                    val smallestWidth = minOf(widthDp, heightDp)
+                val widthDp = (metrics.widthPixels / metrics.density).toInt()
+                val heightDp = (metrics.heightPixels / metrics.density).toInt()
+                val smallestWidth = minOf(widthDp, heightDp)
 
-                    configs.add(
-                        ScreenConfig(
-                            smallestWidthDp = smallestWidth,
-                            screenWidthDp = widthDp,
-                            screenHeightDp = heightDp,
-                            densityDpi = metrics.densityDpi,
-                            orientation = if (widthDp > heightDp) Configuration.ORIENTATION_LANDSCAPE
-                                         else Configuration.ORIENTATION_PORTRAIT
-                        )
+                configs.add(
+                    ScreenConfig(
+                        smallestWidthDp = smallestWidth,
+                        screenWidthDp = widthDp,
+                        screenHeightDp = heightDp,
+                        densityDpi = metrics.densityDpi,
+                        orientation = if (widthDp > heightDp) Configuration.ORIENTATION_LANDSCAPE
+                                     else Configuration.ORIENTATION_PORTRAIT
                     )
-                }
+                )
             }
         }
 

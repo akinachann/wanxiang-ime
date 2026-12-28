@@ -15,7 +15,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK, 35], application = Application::class)
 class InputStatsTest {
     private val wall = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse("2026-11-07 12:00:00")!!.time
     private suspend fun ready(stats: InputStats) { withTimeout(10_000) { while (!stats.settings.value.loaded) delay(5) }; assertNull(stats.settings.value.error) }

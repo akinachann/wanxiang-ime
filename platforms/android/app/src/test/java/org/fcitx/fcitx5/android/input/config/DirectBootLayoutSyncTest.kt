@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = Application::class, shadows = [DirectoryFileObserverShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = Application::class, shadows = [DirectoryFileObserverShadow::class])
 class DirectBootLayoutSyncTest {
     private var sync: DirectBootLayoutSync? = null
     private val context get() = RuntimeEnvironment.getApplication()

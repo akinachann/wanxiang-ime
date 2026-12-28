@@ -13,6 +13,7 @@ internal class SessionBoundVoiceCallback(
     private fun deliver(block: () -> Unit) = dispatch { if (isCurrent()) block() }
     override fun onReady() = deliver { delegate.onReady() }
     override fun onVolumeLevel(rms: Int) = deliver { delegate.onVolumeLevel(rms) }
+    override fun onRecordingLimit() = deliver { delegate.onRecordingLimit() }
     override fun onPartialResult(text: String?) = deliver { delegate.onPartialResult(text) }
     override fun onSegmentFinal(text: String?) = deliver { delegate.onSegmentFinal(text) }
     override fun onSessionEnded() = deliver { delegate.onSessionEnded() }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior.editor
 
+import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
@@ -16,7 +17,9 @@ class EditorApplicationShadow : org.robolectric.shadows.ShadowApplication() {
     @RealObject private lateinit var application: FcitxApplication
     @Implementation fun onCreate() {
         ReflectionHelpers.setStaticField(FcitxApplication::class.java, "instance", application)
-        AppPrefs.init(application.getSharedPreferences("editor-test", 0))
+        // Robolectric can keep the class loaded while creating a new application for a test.
+        ReflectionHelpers.setStaticField(AppPrefs::class.java, "instance", null)
+        AppPrefs.init(PreferenceManager.getDefaultSharedPreferences(application))
         ReflectionHelpers.setStaticField(ThemeManager::class.java, "_activeTheme", ThemePreset.PixelLight)
     }
 }

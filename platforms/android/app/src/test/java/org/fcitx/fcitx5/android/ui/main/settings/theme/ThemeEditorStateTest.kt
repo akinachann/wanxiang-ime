@@ -20,7 +20,7 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ThemeEditorStateTest {
     @Test fun draftAndOriginalIdentitySurviveFreshActivityRestoration() {
         org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager.init(RuntimeEnvironment.getApplication())

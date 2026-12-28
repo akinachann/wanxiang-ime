@@ -13,63 +13,27 @@ bool boundary(std::string_view input, size_t pos) {
         (static_cast<unsigned char>(input[pos]) & 0xc0) != 0x80);
 }
 
-std::vector<Tab> primaryTabs(const RimeCodeChoiceGraph& graph, std::string_view raw,
-                             size_t from, size_t caret) {
-    if (!graph.nodes || (graph.num_relations && !graph.relations)) return {};
-    std::vector<Tab> nodes(graph.num_nodes);
+std::vector<Tab> readTabs(const RimeCodeChoiceGraph& graph, std::string_view raw,
+                          size_t from, size_t caret) {
+    if (!graph.nodes) return {};
+    std::vector<Tab> tabs;
+    tabs.reserve(graph.num_nodes);
     std::u16string decoded;
-    auto alias = [&](const char* value, const std::string& label) {
-        std::string text = value ? value : "";
-        return text != label && utf16(text, decoded) ? text : std::string();
-    };
     for (size_t i = 0; i < graph.num_nodes; ++i) {
-        const auto& detail = graph.nodes[i].detail;
-        const auto& c = detail.choice;
-        if (!c.label || !*c.label || !c.replacement || !*c.replacement ||
-            c.start < from || c.start >= c.end || c.end > caret ||
-            !boundary(raw, c.start) || !boundary(raw, c.end) ||
-            !utf16(c.label, decoded) || !utf16(c.replacement, decoded)) continue;
-        nodes[i] = {c.label, c.replacement, c.start, c.end, alias(detail.display_code, c.label)};
+        const auto& node = graph.nodes[i];
+        const auto& detail = node.detail;
+        const auto& choice = detail.choice;
+        if (!node.primary || !choice.label || !*choice.label ||
+            !choice.replacement || !*choice.replacement ||
+            choice.start < from || choice.start >= choice.end || choice.end > caret ||
+            !boundary(raw, choice.start) || !boundary(raw, choice.end) ||
+            !utf16(choice.label, decoded) || !utf16(choice.replacement, decoded)) continue;
+        std::string alias = detail.display_code ? detail.display_code : "";
+        if (alias == choice.label || !utf16(alias, decoded)) alias.clear();
+        tabs.push_back({choice.label, choice.replacement, choice.start,
+                        choice.end, std::move(alias)});
     }
-    std::vector<Tab> result;
-    if (!graph.num_relations) {
-        for (size_t i = 0; i < nodes.size(); ++i)
-            if (graph.nodes[i].primary && !nodes[i].label.empty()) result.push_back(std::move(nodes[i]));
-        return result;
-    }
-    std::vector<std::vector<const RimeCodeChoiceRelation*>> children(nodes.size());
-    for (size_t i = 0; i < graph.num_relations; ++i) {
-        const auto& edge = graph.relations[i];
-        if (edge.parent >= nodes.size() || edge.child >= nodes.size() || edge.parent == edge.child) continue;
-        const auto& parent = nodes[edge.parent];
-        const auto& child = nodes[edge.child];
-        if (!parent.label.empty() && !child.label.empty() &&
-            parent.start == child.start && parent.end == child.end)
-            children[edge.parent].push_back(&edge);
-    }
-    // The Android picker has two levels. Keep full spellings reachable on the
-    // second tap even if the Prism has additional intermediate abbreviations.
-    std::vector<size_t> visited(nodes.size(), nodes.size()), pending;
-    for (size_t root = 0; root < nodes.size(); ++root) {
-        if (!graph.nodes[root].primary || nodes[root].label.empty()) continue;
-        result.push_back(nodes[root]);
-        if (children[root].empty()) continue;
-        auto& refinements = result.back().refinements;
-        pending.assign(1, root);
-        visited[root] = root;
-        for (size_t k = 0; k < pending.size(); ++k) {
-            for (const auto* edge : children[pending[k]]) {
-                const auto target = edge->child;
-                if (visited[target] == root) continue;
-                visited[target] = root;
-                pending.push_back(target);
-                const auto& child = nodes[target];
-                refinements.push_back({child.label, child.replacement, child.start, child.end,
-                    k == 0 ? alias(edge->display_code, child.label) : child.alias});
-            }
-        }
-    }
-    return result;
+    return tabs;
 }
 }  // namespace
 
@@ -118,7 +82,7 @@ std::vector<Tab> Engine::positionedTabs(ChoiceRefresh refresh) {
         picker_.input.assign(raw);
         picker_.caret = caret;
         picker_.optionsRevision = options;
-        picker_.primary.clear();
+        picker_.tabs.clear();
         // After our own edit at the caret there is no suffix to query. On an
         // engine event also check whether a Chinese candidate confirmed a prefix.
         if (initial || from < caret || refresh == ChoiceRefresh::Context) {
@@ -129,17 +93,10 @@ std::vector<Tab> Engine::positionedTabs(ChoiceRefresh refresh) {
             const auto editable = std::find_if(picker_.selected.begin(), picker_.selected.end(),
                 [&](const PickedCode& step) { return step.start >= graph.editable_start; });
             picker_.selected.erase(picker_.selected.begin(), editable);
-            picker_.primary = primaryTabs(graph, picker_.input, from, caret);
+            picker_.tabs = readTabs(graph, picker_.input, from, caret);
         }
     }
-    auto visible = picker_.primary;
-    if (codeChoiceSecondLayer_) {
-        const auto last = std::find_if(picker_.selected.rbegin(), picker_.selected.rend(),
-            [caret](const PickedCode& step) { return step.end <= caret; });
-        if (last != picker_.selected.rend())
-            visible.insert(visible.end(), last->refinements.begin(), last->refinements.end());
-    }
-    return visible;
+    return picker_.tabs;
 }
 
 bool Engine::applyCodeChoice(const Tab& choice) {
@@ -153,22 +110,13 @@ bool Engine::applyCodeChoice(const Tab& choice) {
     if (finalInput == input) return false;
     const size_t end = choice.start + choice.replacement.size();
     const size_t newCaret = caret - choice.end + end;
-    auto setRange = [](PickedCode& step, size_t start, size_t stop) {
-        step.start = start;
-        step.end = stop;
-        for (auto& child : step.refinements) {
-            child.start = start;
-            child.end = stop;
-        }
-    };
     // A script choice immediately before a typed separator leaves that byte
     // outside its range. If the user deletes it, the old replacements expire.
     const bool usesFollowingByte = choice.end < picker_.input.size() &&
             choice.replacement.size() >= choice.label.size() &&
             choice.replacement.compare(choice.replacement.size() - choice.label.size(),
                                        choice.label.size(), choice.label) == 0;
-    PickedCode step{choice.start, end, usesFollowingByte, choice.refinements};
-    setRange(step, choice.start, end);
+    const PickedCode step{choice.start, end, usesFollowingByte};
     auto& selected = picker_.selected;
     if (selected.size() == selected.capacity()) selected.reserve(2 * selected.size() + 1);
     if (!api_->set_input_with_caret(session_, finalInput.c_str(), newCaret)) return false;
@@ -177,9 +125,11 @@ bool Engine::applyCodeChoice(const Tab& choice) {
     const auto after = std::find_if(first, selected.end(),
         [&](const PickedCode& item) { return item.start >= choice.end; });
     const auto insert = selected.erase(first, after);
-    for (auto it = insert; it != selected.end(); ++it)
-        setRange(*it, it->start - choice.end + end, it->end - choice.end + end);
-    selected.insert(insert, std::move(step));
+    for (auto it = insert; it != selected.end(); ++it) {
+        it->start = it->start - choice.end + end;
+        it->end = it->end - choice.end + end;
+    }
+    selected.insert(insert, step);
     picker_.input = std::move(finalInput);
     picker_.caret = newCaret;
     return true;

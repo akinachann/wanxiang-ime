@@ -21,25 +21,7 @@ import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.mechdancer.dependency.manager.must
 
-/**
- * 符号 / 表情 / 颜文字面板窗口。
- *
- * UI 沿用 Foxy 输入法（`com.fxliang.foxy`）的符号面板模型，**面板独占整个键盘区域**：
- * 分组栏可摆在左侧（Foxy 式）或底部（Gboard 式），由 [SymbolPanelStyle] 决定，
- * 见 `AppPrefs.symbols.symbolPanelStyle`。
- *
- * ### 为什么是 [InputWindow.SimpleInputWindow] 而不是 `ExtendedInputWindow`
- *
- * 本项目里 `ExtendedInputWindow` 会让工具栏（Kawaii Bar）整体切换到「标题栏」形态
- * （`KawaiiBarStateMachine.State.Title`），把主键盘那套按钮整片换掉。这不是想要的效果：
- * 用户要求**工具栏保持主键盘原样**，只把最左侧按钮换成返回箭头。
- *
- * 因此这里用普通窗口：窗口切换时工具栏不做任何形态切换，仍显示 `IdleUi`（主键盘工具栏），
- * 再由 `KawaiiBarComponent` 通过 `IdleUi.setBackToKeyboardMode` 只替换最左图标。
- *
- * 面板自身的键盘级操作（返回键盘 / 退格）只有两枚键，位置随面板风格而定，见 [SymbolPanelUi]；
- * **面板之间的跳转不在这里**，由布局按键或宏配置（见 [Key.layerTargetNames]）。
- */
+/** The picker takes the keyboard and toolbar space and supplies its own controls. */
 class PickerWindow(
     override val key: Key,
     private val catalogType: SymbolCatalogType,
@@ -98,8 +80,9 @@ class PickerWindow(
 
     private lateinit var pickerLayout: PickerLayout
     private var editor: EditorSessionTracker.Token? = null
+    private var awaitingOneShot = false
 
-    internal fun isSymbolPickerForCurrentEditor(): Boolean = key == Key.Symbol && editor?.isCurrent() == true
+    internal fun isForCurrentEditor(): Boolean = editor?.isCurrent() == true
 
     override fun enterAnimation(lastWindow: InputWindow): Transition? = null
 
@@ -129,12 +112,6 @@ class PickerWindow(
                 commonKeyActionListener.listener.onKeyAction(it, source)
             }
 
-            is KeyAction.FcitxKeyAction -> {
-                // we want the behavior of CommitAction (commit the character as-is),
-                // but don't want to include it in recently used list
-                commonKeyActionListener.listener.onKeyAction(KeyAction.CommitAction(it.act), source)
-            }
-
             else -> {
                 commonKeyActionListener.listener.onKeyAction(it, source)
             }
@@ -145,26 +122,58 @@ class PickerWindow(
         PopupActionListener { popup.listener.onPopupAction(it) }
     }
 
+    private fun showExpressionPicker(target: Key) {
+        if (editor?.isCurrent() == true && windowManager.isAttached(this)) {
+            val locked = pickerLayout.symbolPanel.isLocked
+            val next = windowManager.getEssentialWindow(target) as PickerWindow
+            windowManager.attachWindow(next)
+            next.pickerLayout.symbolPanel.isLocked = locked
+        }
+    }
+
+    private fun commitItem(text: String, onAccepted: () -> Unit) {
+        val openedEditor = editor ?: return
+        if (awaitingOneShot) return
+        val closeAfterCommit = !pickerLayout.symbolPanel.isLocked
+        awaitingOneShot = closeAfterCommit
+        commonKeyActionListener.commitPickerText(text, openedEditor) { accepted ->
+            if (accepted) onAccepted()
+            if (editor === openedEditor) {
+                awaitingOneShot = false
+                if (accepted && closeAfterCommit && !pickerLayout.symbolPanel.isLocked &&
+                    windowManager.isAttached(this)
+                ) {
+                    windowManager.attachWindow(KeyboardWindow)
+                }
+            }
+        }
+    }
+
     override fun onCreateView() = PickerLayout(
         context,
         theme,
+        key,
         catalogType,
         columns,
         textSize,
         policy,
         keyActionListener,
-        popupActionListener
+        popupActionListener,
+        onCommitText = ::commitItem,
+        onSwitchExpression = ::showExpressionPicker
     ).apply {
         pickerLayout = this
     }
 
     override fun onAttached() {
         editor = service.editorSession.capture()
+        awaitingOneShot = false
         pickerLayout.symbolPanel.apply {
+            isLocked = false
             // 重建同时会按当前字体配置重新绑定可见项
             attach()
             refresh()
-            scrollToTop()
+            scrollToSelectedGroup()
         }
     }
 

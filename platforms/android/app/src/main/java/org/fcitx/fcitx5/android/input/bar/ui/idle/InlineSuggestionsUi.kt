@@ -5,13 +5,11 @@
 package org.fcitx.fcitx5.android.input.bar.ui.idle
 
 import android.content.Context
-import android.os.Build
 import android.view.SurfaceControl
 import android.view.SurfaceView
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.inline.InlineContentView
-import androidx.annotation.RequiresApi
 import androidx.core.view.updateLayoutParams
 import com.google.android.flexbox.FlexWrap
 import com.google.android.flexbox.FlexboxLayout
@@ -66,7 +64,6 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         })
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     private fun clearScrollView() {
         scrollView.scrollTo(0, 0)
         scrollView.removeAllViews()
@@ -78,19 +75,16 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         scrollableContentViews.clear()
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     private fun clearPinnedView() {
         pinnedView.removeAllViews()
         pinnedContentView = null
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     fun clear() {
         clearScrollView()
         clearPinnedView()
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     fun setPinnedView(view: InlineContentView?) {
         pinnedView.removeAllViews()
         pinnedContentView = view?.also {
@@ -101,7 +95,6 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     fun setScrollableViews(views: List<InlineContentView?>) {
         val flexbox = view(::FlexboxLayout) {
             flexWrap = FlexWrap.NOWRAP

@@ -114,7 +114,6 @@
     <string name="about_server_oneclip_summary">点击打开 OneClip 主页</string>
     <string name="about_server_clipcascade_summary">点击打开 ClipCascade GitHub 项目</string>
     <string name="about_server_syncclipboard_summary">点击打开 SyncClipboard GitHub 项目</string>
-    <string name="about_current_version_new_available">%1$s  新版本：%2$s</string>
     <string name="update_page_title">检查更新</string>
     <string name="update_checking">正在检查最新版本…</string>
     <string name="update_latest_version_line">最新版本：%1$s %2$s</string>

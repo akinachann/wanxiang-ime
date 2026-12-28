@@ -290,8 +290,10 @@ class JsVoicePluginsFragment : PaddingPreferenceFragment() {
             getString(R.string.js_voice_import_failed_load, failure.detail)
         JsVoiceImportResult.Failure.Reason.NO_PLUGIN ->
             getString(R.string.js_voice_import_failed_no_plugin)
-        JsVoiceImportResult.Failure.Reason.NO_APP_FEATURE ->
+        JsVoiceImportResult.Failure.Reason.NO_VOICE_FEATURE ->
             getString(R.string.js_plugin_import_requires_app)
+        JsVoiceImportResult.Failure.Reason.NO_HOSTS ->
+            getString(R.string.js_voice_import_failed_no_hosts)
         JsVoiceImportResult.Failure.Reason.INVALID_ID ->
             getString(R.string.js_voice_import_failed_invalid_id, failure.detail)
         JsVoiceImportResult.Failure.Reason.RESERVED_ID ->

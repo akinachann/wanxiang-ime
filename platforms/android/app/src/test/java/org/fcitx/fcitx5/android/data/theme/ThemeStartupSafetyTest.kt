@@ -15,7 +15,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ThemeStartupSafetyTest {
     @Test fun savedCustomThemesArePublishedWhileRandomGenerationIsWaiting() {
         val theme = ThemePreset.PixelLight.deriveCustomNoBackground("startup-saved")

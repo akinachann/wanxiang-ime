@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.Manifest
 import android.content.Intent
@@ -275,7 +276,7 @@ class PopupEditorActivity : SettingsUiActivity() {
                     setSelection(text?.length ?: 0)
                     hint = getString(R.string.popup_editor_key_input_hint)
                 }
-                MaterialAlertDialogBuilder(this@PopupEditorActivity)
+                SettingsEditorPageBuilder(this@PopupEditorActivity)
                     .setTitle(R.string.popup_editor_key)
                     .setView(edit)
                     .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -338,7 +339,7 @@ class PopupEditorActivity : SettingsUiActivity() {
                             setText(value)
                             setSelection(text?.length ?: 0)
                         }.let { edit ->
-                            MaterialAlertDialogBuilder(this@PopupEditorActivity)
+                            SettingsEditorPageBuilder(this@PopupEditorActivity)
                                 .setTitle(R.string.edit)
                                 .setView(edit)
                                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -395,7 +396,7 @@ class PopupEditorActivity : SettingsUiActivity() {
                     TextInputEditText(this@PopupEditorActivity).apply {
                         hint = getString(R.string.popup_editor_candidate_input_hint)
                     }.let { edit ->
-                        MaterialAlertDialogBuilder(this@PopupEditorActivity)
+                        SettingsEditorPageBuilder(this@PopupEditorActivity)
                             .setTitle(R.string.popup_editor_add_candidate)
                             .setView(edit)
                             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -451,7 +452,7 @@ class PopupEditorActivity : SettingsUiActivity() {
             }
         }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(if (originalKey == null) R.string.add else R.string.edit)
             .setView(container)
             .setPositiveButton(android.R.string.ok, null)

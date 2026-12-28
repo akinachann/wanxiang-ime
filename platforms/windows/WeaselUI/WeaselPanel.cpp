@@ -3,10 +3,13 @@
 #include "HorizontalLayout.h"
 #include "VHorizontalLayout.h"
 #include "VerticalLayout.h"
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <resource.h>
 #include <InputModeIcon.h>
+#include <WeaselDpi.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
@@ -23,32 +26,6 @@ using namespace weasel;
 
 namespace {
 constexpr UINT WM_WEASEL_REFRESH = WM_APP + 1;
-
-class ThreadDpiAwarenessScope {
- public:
-  ThreadDpiAwarenessScope() {
-    using SetThreadDpiAwarenessContextFunc =
-        DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
-    const auto pSetThreadDpiAwarenessContext =
-        reinterpret_cast<SetThreadDpiAwarenessContextFunc>(GetProcAddress(
-            GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
-    if (pSetThreadDpiAwarenessContext) {
-      old_context_ = pSetThreadDpiAwarenessContext(
-          DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-      setter_ = pSetThreadDpiAwarenessContext;
-    }
-  }
-
-  ~ThreadDpiAwarenessScope() {
-    if (setter_) {
-      setter_(old_context_);
-    }
-  }
-
- private:
-  DPI_AWARENESS_CONTEXT old_context_ = nullptr;
-  DPI_AWARENESS_CONTEXT(WINAPI* setter_)(DPI_AWARENESS_CONTEXT) = nullptr;
-};
 
 wstring FormatCandidateLabel(const wstring& label, const wchar_t* format) {
   wchar_t buffer[128];
@@ -177,6 +154,7 @@ bool WeaselPanel::IsCountingDown() const {
 void WeaselPanel::ShowWindow(int nCmdShow) {
   if (IsLoaderLockHeld())
     return;
+  ThreadDpiAwarenessScope dpi_scope;
   ::ShowWindow(m_hWnd, nCmdShow);
   if (m_pD2D) {
     if (nCmdShow != SW_HIDE) {
@@ -223,43 +201,46 @@ void WeaselPanel::ReleaseAllResources() {
 }
 
 void WeaselPanel::MoveTo(RECT rc) {
-  if (!m_hWnd || !m_layout || !m_pD2D || IsLoaderLockHeld())
+  if (!m_hWnd || IsLoaderLockHeld())
     return;
-  m_redraw_by_monitor_change = false;
-  bool should_reset_sticky =
-      (m_ctx.empty() || (abs(rc.left - m_inputPos.left) > 50) ||
-       (abs(rc.top - m_inputPos.top) > 50));
-  if (should_reset_sticky && m_sticky) {
+  ThreadDpiAwarenessScope dpi_scope;
+
+  const bool show_icon = m_layout && m_layout->ShouldDisplayStatusIcon();
+  if (EqualRect(&rc, &m_inputPos) && !show_icon)
+    return;
+  if (m_ctx.empty() || std::abs(rc.left - m_inputPos.left) > 50 ||
+      std::abs(rc.top - m_inputPos.top) > 50)
     m_sticky = false;
-    m_inputPos = rc;
-    m_inputPos.bottom += 6;
-    _Reposition(true);
-    RedrawWindow();
-    return;
+
+  // An edit session can return the caret before the first candidate layout.
+  // Always keep the anchor so that the first Refresh can position the panel.
+  m_inputPos = rc;
+  const auto monitor = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
+  if (monitor &&
+      monitor != MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST)) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfo(monitor, &info)) {
+      // Enter the target monitor before measuring the candidates. Preserve
+      // the raw caret rectangle across WM_DPICHANGED and the resize.
+      m_movingToMonitor = true;
+      const BOOL moved = SetWindowPos(
+          m_hWnd, nullptr, info.rcWork.left, info.rcWork.top, 0, 0,
+          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+      m_movingToMonitor = false;
+      if (moved) {
+        if (m_layout)
+          Refresh();
+        return;
+      }
+    }
   }
-  if (m_style.ascii_tip_follow_cursor && m_ctx.empty() &&
-      (!m_status.composing) && m_layout->ShouldDisplayStatusIcon()) {
-    POINT p;
-    ::GetCursorPos(&p);
-    RECT irc{p.x - STATUS_ICON_SIZE, p.y - STATUS_ICON_SIZE, p.x, p.y};
-    m_inputPos = irc;
-    _Reposition(true);
-    RedrawWindow();
-  } else if (!(rc.left == m_inputPos.left && rc.bottom != m_inputPos.bottom &&
-               abs(rc.bottom - m_inputPos.bottom) < 6) ||
-             m_layout->ShouldDisplayStatusIcon()) {
-    m_inputPos = rc;
-    m_inputPos.bottom += 6;
-    bool m_istorepos_buf = m_istorepos;
-    _Reposition(true);
-    if (m_redraw_by_monitor_change) {
-      Refresh();
-      return;
-    }
-    if (m_istorepos != m_istorepos_buf || !m_ctx.aux.empty() ||
-        m_layout->ShouldDisplayStatusIcon()) {
+
+  if (m_layout && m_pD2D) {
+    const bool was_reversed = m_istorepos;
+    _Reposition();
+    if (was_reversed != m_istorepos || !m_ctx.aux.empty() || show_icon)
       RedrawWindow();
-    }
   }
 }
 
@@ -360,6 +341,7 @@ void WeaselPanel::_UpdateHideCandidates() {
 void WeaselPanel::Refresh() {
   if (!m_hWnd || IsLoaderLockHeld())
     return;
+  ThreadDpiAwarenessScope dpi_scope;
   if (!m_pD2D)
     m_pD2D = std::make_shared<D2D>(m_style);
   m_pD2D->AttachWindow(m_hWnd);
@@ -394,6 +376,7 @@ void WeaselPanel::RepositionPreview() {
   if (!m_hWnd || !m_preview_mode || m_preview_detached || !m_parent ||
       !m_layout)
     return;
+  ThreadDpiAwarenessScope dpi_scope;
   RECT parent_rect{};
   if (!GetWindowRect(m_parent, &parent_rect))
     return;
@@ -435,12 +418,16 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
     return FALSE;
   }
   ThreadDpiAwarenessScope dpi_scope;
+  RECT owner{};
+  if (parent)
+    GetWindowRect(parent, &owner);
+  m_inputPos = {owner.left, owner.top, owner.left, owner.top};
   const DWORD ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                          (m_preview_mode ? 0 : WS_EX_TOPMOST) |
                          WS_EX_NOREDIRECTIONBITMAP;
-  m_hWnd = CreateWindowEx(
-      ex_style, L"WanxiangPanel", L"WanxiangPanel", WS_POPUP | WS_CLIPSIBLINGS,
-      CW_USEDEFAULT, CW_USEDEFAULT, 10, 10, parent, nullptr, hInstance, this);
+  m_hWnd = CreateWindowEx(ex_style, L"WanxiangPanel", L"WanxiangPanel",
+                          WS_POPUP | WS_CLIPSIBLINGS, owner.left, owner.top, 10,
+                          10, parent, nullptr, hInstance, this);
   if (m_hWnd) {
     if (!m_pD2D) {
       DEBUG << "m_style.font_face: " << m_style.font_face;
@@ -753,6 +740,22 @@ bool WeaselPanel::_DrawCandidates() {
     int border_color = hilited ? m_style.hilited_candidate_border_color
                                : m_style.candidate_border_color;
     hilitefunc(i, back_color, 0, border_color, m_style.border);
+    if (const auto* layouts = m_layout->GetCandidateTextLayouts(i)) {
+      const auto draw_layout = [&](const CandidateTextLayout& text,
+                                   const CRect& rect, uint32_t color) {
+        if (text.layout && COLORNOTTRANSPARENT(color) && rect.Width() > 0)
+          m_pD2D->DrawTextLayout(text.layout, rect.left + text.left_inset,
+                                 rect.top + text.top_inset, color);
+      };
+      draw_layout(layouts->label, m_layout->GetCandidateLabelRect(i),
+                  label_text_color);
+      draw_layout(layouts->text, m_layout->GetCandidateTextRect(i),
+                  candidate_text_color);
+      draw_layout(layouts->comment, m_layout->GetCandidateCommentRect(i),
+                  comment_text_color);
+      drawn = true;
+      continue;
+    }
     if (i >= 0 && i < (int)labels.size()) {
       auto rc = m_layout->GetCandidateLabelRect(i);
       auto label = FormatCandidateLabel(labels[i].str,
@@ -895,73 +898,62 @@ void WeaselPanel::_HighlightRect(const RECT& rect,
   }
 }
 
-void WeaselPanel::_Reposition(bool adj) {
+void WeaselPanel::_Reposition() {
   if (!m_layout || !m_hWnd || !m_pD2D || IsLoaderLockHeld())
     return;
-  RECT rcWorkArea;
-  memset(&rcWorkArea, 0, sizeof(rcWorkArea));
-  HMONITOR hMonitor = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST);
-  if (hMonitor) {
-    MONITORINFO info;
-    info.cbSize = sizeof(MONITORINFO);
-    if (GetMonitorInfo(hMonitor, &info)) {
-      rcWorkArea = info.rcWork;
-    }
-    if (hMonitor != m_hMonitor) {
-      m_hMonitor = hMonitor;
-      m_redraw_by_monitor_change = true;
-    }
+
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  RECT anchor = m_inputPos;
+  if (m_style.ascii_tip_follow_cursor && m_ctx.empty() && !m_status.composing &&
+      m_layout->ShouldDisplayStatusIcon()) {
+    POINT mouse{};
+    if (GetCursorPos(&mouse))
+      anchor = {mouse.x - STATUS_ICON_SIZE, mouse.y - STATUS_ICON_SIZE, mouse.x,
+                mouse.y};
   }
-  CRect rcWindow;
-  GetWindowRect(m_hWnd, &rcWindow);
-  int width = rcWindow.Width();
-  int height = rcWindow.Height();
-  rcWorkArea.right -= width;
-  rcWorkArea.bottom -= height;
-  int x = m_inputPos.left;
-  int y = m_inputPos.bottom;
+  const auto monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+  if (!monitor || !GetMonitorInfo(monitor, &info))
+    return;
+
+  CRect window;
+  if (!GetWindowRect(m_hWnd, &window))
+    return;
+  const auto& work = info.rcWork;
+  const LONG max_x = (std::max)(work.left, work.right - window.Width());
+  const LONG max_y = (std::max)(work.top, work.bottom - window.Height());
+  const int gap = (std::max)(1, DPI_SCALE(6));
+  LONG x = anchor.left;
+  LONG below = anchor.bottom + gap;
+  LONG above = anchor.top - window.Height() - gap;
   if (DPI_SCALE(m_style.shadow_radius)) {
-    x -= (DPI_SCALE(m_style.shadow_offset_x) >= 0 ||
-          COLORTRANSPARENT(m_style.shadow_color))
-             ? m_layout->offsetX
-             : (m_layout->offsetX / 2);
-    if (adj)
-      y -= (DPI_SCALE(m_style.shadow_offset_y) > 0 ||
-            COLORTRANSPARENT(m_style.shadow_color))
-               ? m_layout->offsetY
-               : (m_layout->offsetY / 2);
+    x -=
+        (m_style.shadow_offset_x >= 0 || COLORTRANSPARENT(m_style.shadow_color))
+            ? m_layout->offsetX
+            : m_layout->offsetX / 2;
+    below -=
+        (m_style.shadow_offset_y > 0 || COLORTRANSPARENT(m_style.shadow_color))
+            ? m_layout->offsetY
+            : m_layout->offsetY / 2;
+    if (m_style.shadow_offset_y > 0)
+      above -= DPI_SCALE(m_style.shadow_offset_y);
+    above +=
+        (m_style.shadow_offset_y < 0 || COLORTRANSPARENT(m_style.shadow_color))
+            ? m_layout->offsetY
+            : m_layout->offsetY / 2;
   }
   if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT &&
       !m_style.vertical_text_left_to_right) {
-    x += m_layout->offsetX - width;
-    if (DPI_SCALE(m_style.shadow_offset_x) < 0)
+    x += m_layout->offsetX - window.Width();
+    if (m_style.shadow_offset_x < 0)
       x += m_layout->offsetX;
   }
-  if (adj)
-    m_istorepos = false;
-  if (x > rcWorkArea.right)
-    x = rcWorkArea.right;
-  if (x < rcWorkArea.left)
-    x = rcWorkArea.left;
-  if (y > rcWorkArea.bottom || m_sticky) {
-    if (!m_sticky)
-      m_sticky = true;
-    y = m_inputPos.top - height - 6;
-    if (DPI_SCALE(m_style.shadow_radius) &&
-        DPI_SCALE(m_style.shadow_offset_y) > 0)
-      y -= DPI_SCALE(m_style.shadow_offset_y);
-    m_istorepos = (m_style.vertical_auto_reverse &&
-                   m_style.layout_type == UIStyle::LAYOUT_VERTICAL);
-    if (DPI_SCALE(m_style.shadow_radius) > 0)
-      y += (DPI_SCALE(m_style.shadow_offset_y) < 0 ||
-            COLORTRANSPARENT(m_style.shadow_color))
-               ? m_layout->offsetY
-               : (m_layout->offsetY / 2);
-  }
-  if (y < rcWorkArea.top)
-    y = rcWorkArea.top;
-  m_inputPos.bottom = y;
-  SetWindowPos(m_hWnd, HWND_TOPMOST, x, y, 0, 0,
+  m_sticky = m_sticky || below > max_y;
+  m_istorepos = m_sticky && m_style.vertical_auto_reverse &&
+                m_style.layout_type == UIStyle::LAYOUT_VERTICAL;
+  const LONG y = m_sticky ? above : below;
+  SetWindowPos(m_hWnd, HWND_TOPMOST, std::clamp(x, work.left, max_x),
+               std::clamp(y, work.top, max_y), 0, 0,
                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
 }
 
@@ -1288,7 +1280,7 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
     case WM_LBUTTONDOWN:
       return OnLeftClickDown(uMsg, wParam, lParam);
     case WM_DPICHANGED:
-      if (IsLoaderLockHeld())
+      if (m_movingToMonitor || IsLoaderLockHeld())
         return 0;
       if (lParam) {
         const auto* rc = reinterpret_cast<const RECT*>(lParam);

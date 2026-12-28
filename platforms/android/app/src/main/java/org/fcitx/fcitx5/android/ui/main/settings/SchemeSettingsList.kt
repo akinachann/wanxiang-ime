@@ -13,7 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import org.fcitx.fcitx5.android.ui.common.ChoiceWidth
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import org.fcitx.fcitx5.android.ui.common.settingsRowRipple
 import org.fcitx.fcitx5.android.ui.common.settingsSectionShape
 import org.fcitx.fcitx5.android.ui.common.showSettingsChoices
@@ -25,14 +25,13 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.RimeRuntimeSetting
 import org.fcitx.fcitx5.android.core.RimeRuntimeSettingMode
-import org.fcitx.fcitx5.android.core.RimeRuntimeSettingValue
 import org.fcitx.fcitx5.android.utils.settingsColor
 
 private fun RimeRuntimeSetting.summary(): String? =
     values.filter { it.selected }.joinToString("、") { it.label }.ifEmpty { null }
 
-internal fun RimeRuntimeSetting.withChecked(value: String, checked: Boolean): List<String> =
-    values.filter { if (it.value == value) checked else it.selected }.map { it.value }
+internal fun RimeRuntimeSetting.selectedValues(checked: BooleanArray): List<String> =
+    values.filterIndexed { index, _ -> checked[index] }.map { it.value }
 
 // Keep the engine-defined values and schema ownership. Only prioritize the
 // familiar settings in the same order as desktop; do not synthesize defaults.
@@ -83,7 +82,6 @@ internal class SchemeSettingsList(
     items: List<MultiItem>,
     private val minimum: Int,
     restoredSchemes: Set<String>?,
-    restoredGroups: Set<String>?,
     private val onSelectionChanged: () -> Unit,
     private val onMinimumReached: () -> Unit,
     private val onSettingChanged: (RimeRuntimeSetting, List<String>) -> Unit,
@@ -95,8 +93,6 @@ internal class SchemeSettingsList(
     val entries get() = models.values.toList()
     private val expansion = SchemeExpansionState(items, restoredSchemes)
     val expandedSchemes get() = expansion.expanded.toSet()
-    private val openGroups = (restoredGroups ?: emptySet()).toMutableSet()
-    val expandedGroups get() = openGroups.toSet()
     private val pending = mutableSetOf<Pair<String, String>>()
     private val rows = mutableMapOf<Pair<String, String>, SettingRow>()
     private val schemeRows = mutableListOf<SchemeRow>()
@@ -184,8 +180,8 @@ internal class SchemeSettingsList(
         isFocusable = true
         setOnClickListener { action() }
     }
-    private fun expandIcon() = ImageView(context).apply {
-        setImageResource(R.drawable.ic_baseline_expand_more_24)
+    private fun rowIcon(expandable: Boolean = false) = ImageView(context).apply {
+        setImageResource(if (expandable) R.drawable.ic_baseline_expand_more_24 else R.drawable.ic_settings_chevron)
         imageTintList = ColorStateList.valueOf(secondary)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
@@ -200,7 +196,7 @@ internal class SchemeSettingsList(
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(bindingSummary.apply { gravity = Gravity.END; maxLines = 2 },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(expandIcon(), LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(rowIcon(), LinearLayout.LayoutParams(dp(24), dp(24)))
             clickSurface {
                 val item = models.getValue(this@SchemeRow.id)
                 if (!deploying && item.selected && !item.failed)
@@ -212,7 +208,7 @@ internal class SchemeSettingsList(
             gravity = Gravity.CENTER_VERTICAL
             clickSurface { loadSettings(this@SchemeRow.id) }
         }
-        private val arrow = expandIcon()
+        private val arrow = rowIcon(expandable = true)
         private val loading = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
             isVisible = false
             isIndeterminate = true
@@ -326,7 +322,6 @@ internal class SchemeSettingsList(
     private inner class SettingRow(private val schema: String, initial: RimeRuntimeSetting) {
         private var setting = initial
         private val key = schema to initial.group
-        private val expansionKey = "$schema/${initial.group}"
         private val header = line().apply { minimumHeight = dp(52) }
         private val textColumn = column()
         private val name = label(initial.label, 15f)
@@ -335,14 +330,12 @@ internal class SchemeSettingsList(
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        private val arrow = expandIcon()
+        private val arrow = rowIcon()
         private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
             isVisible = false
             isIndeterminate = true
         }
-        private val options = column()
         val root = column()
-        private val checks = mutableListOf<Pair<RimeRuntimeSettingValue, MaterialCheckBox>>()
 
         init {
             val stacked = context.resources.configuration.fontScale > 1.2f ||
@@ -362,23 +355,35 @@ internal class SchemeSettingsList(
             header.addView(arrow, LinearLayout.LayoutParams(dp(24), dp(24)))
             header.addView(progress, LinearLayout.LayoutParams(dp(20), dp(20)))
             root.addView(header)
-            root.addView(options)
             header.clickSurface {
-                if (!setting.fixed && key !in pending) {
-                    if (setting.mode == RimeRuntimeSettingMode.Multiple) {
-                        if (!openGroups.remove(expansionKey)) openGroups.add(expansionKey)
-                        refresh()
-                    } else showChoices()
-                }
+                if (!setting.fixed && key !in pending) showChoices()
             }
             refresh()
         }
 
         private fun showChoices() {
+            val original = setting
+            if (original.mode == RimeRuntimeSettingMode.Multiple) {
+                // Keep the draft on the page. Commit once, in schema order, against the
+                // same runtime settings that supplied the labels (including an empty set).
+                val checked = BooleanArray(original.values.size) { original.values[it].selected }
+                SettingsEditorPageBuilder(context)
+                    .setTitle(original.label)
+                    .setMultiChoiceItems(original.values.map { it.label }.toTypedArray(), checked) { _, i, on ->
+                        checked[i] = on
+                    }
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        if (header.isAttachedToWindow && setting == original) submit(original.selectedValues(checked))
+                    }
+                    .show()
+                return
+            }
             showSettingsChoices(context, setting.values.map { it.label },
                 setting.values.indexOfFirst { it.selected },
-                width = ChoiceWidth.fixed(320), title = setting.label, revealSelected = true) { index ->
-                setting.values.getOrNull(index)?.let { submit(listOf(it.value)) }
+                title = setting.label, revealSelected = true) { index ->
+                if (header.isAttachedToWindow && setting == original) {
+                    original.values.getOrNull(index)?.let { submit(listOf(it.value)) }
+                }
             }
         }
 
@@ -408,42 +413,6 @@ internal class SchemeSettingsList(
             header.isFocusable = editable
             arrow.isVisible = editable
             progress.isVisible = busy
-            val expanded = setting.mode == RimeRuntimeSettingMode.Multiple && !setting.fixed && expansionKey in openGroups
-            arrow.rotation = if (expanded) 180f else 0f
-            if (setting.mode == RimeRuntimeSettingMode.Multiple && !setting.fixed) {
-                ViewCompat.setStateDescription(header, context.getString(
-                    if (expanded) R.string.rime_settings_expanded else R.string.rime_settings_collapsed
-                ))
-            }
-            options.isVisible = expanded
-            if (!expanded) return
-            if (checks.map { it.first.value to it.first.label } != setting.values.map { it.value to it.label }) {
-                options.removeAllViews()
-                checks.clear()
-                val columns = if (context.resources.configuration.screenWidthDp >= 400 &&
-                    context.resources.configuration.fontScale <= 1.15f) 2 else 1
-                setting.values.chunked(columns).forEach { values ->
-                    val row = line()
-                    values.forEach { value ->
-                        val check = MaterialCheckBox(context).apply {
-                            text = value.label
-                            textSize = 15f
-                            minimumHeight = dp(52)
-                            setOnClickListener {
-                                submit(setting.withChecked(value.value, isChecked))
-                            }
-                        }
-                        checks.add(value to check)
-                        row.addView(check, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                    }
-                    repeat(columns - values.size) { row.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f)) }
-                    options.addView(row)
-                }
-            }
-            checks.forEach { (value, check) ->
-                check.isChecked = value.value in setting.selected
-                check.isEnabled = editable
-            }
         }
     }
 

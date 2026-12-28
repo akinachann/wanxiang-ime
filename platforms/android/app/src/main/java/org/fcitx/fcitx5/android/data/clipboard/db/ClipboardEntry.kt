@@ -77,7 +77,11 @@ data class ClipboardEntry(
                 originalText = "",
                 originalRootUri = originalRootUri,
                 timestamp = clipData.timestamp(),
-                type = desc.getMimeType(0),
+                type = if (desc.mimeTypeCount > 0) {
+                    desc.getMimeType(0)
+                } else {
+                    ClipDescription.MIMETYPE_TEXT_PLAIN
+                },
                 source = source,
                 sensitive = sensitive
             )

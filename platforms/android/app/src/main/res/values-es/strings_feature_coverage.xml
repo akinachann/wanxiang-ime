@@ -137,7 +137,7 @@
     <string name="open_link">Abrir</string>
     <string name="dial">Marcar</string>
     <string name="upload">Subir</string>
-    <string name="symbol_panel_style">Estilo del panel de símbolos</string>
+    <string name="symbol_panel_style">Posición de la barra de categorías</string>
     <string name="symbol_panel_style_sidebar">Izquierda</string>
     <string name="symbol_panel_style_bottom_bar">Barra inferior</string>
     <string name="web_editor_bridge_pairing_code">Código de emparejamiento: %1$s\nAbre la dirección del editor en el PC e introduce este código de seis dígitos.</string>
@@ -216,7 +216,6 @@
     <string name="symbol_catalog_import">Importar</string>
     <string name="symbol_catalog_import_ok">Importado y seleccionado: %1$s</string>
     <string name="symbol_catalog_import_failed">Error de importación: catálogo de símbolos no válido</string>
-    <string name="symbol_catalog_dir_hint">Los catálogos personalizados se guardan en:\n%1$s</string>
     <string name="text_keyboard_layout_add_child_layout">Añadir subdiseño</string>
     <string name="text_keyboard_layout_child_layout_name_hint">Nombre del subdiseño</string>
     <string name="text_keyboard_layout_child_layout_name_empty">El nombre del subdiseño no puede estar vacío</string>
@@ -289,7 +288,7 @@
     <string name="settings_group_appearance">Apariencia</string>
     <string name="settings_group_appearance_summary">Temas, iconos y fuentes</string>
     <string name="settings_group_convenience">Utilidades</string>
-    <string name="settings_group_convenience_summary">Portapapeles, edición de texto, emojis y símbolos</string>
+    <string name="settings_group_convenience_summary">Portapapeles, edición de texto y complementos</string>
     <string name="settings_group_data">Datos y copias de seguridad</string>
     <string name="settings_group_data_summary">Importación, exportación y directorio de datos del usuario</string>
     <string name="settings_group_advanced">Avanzado</string>

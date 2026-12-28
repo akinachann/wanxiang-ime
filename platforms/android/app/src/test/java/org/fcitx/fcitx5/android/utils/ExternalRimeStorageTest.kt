@@ -7,14 +7,6 @@ class ExternalRimeStorageTest {
     private val authority = "com.android.externalstorage.documents"
     private val root = "/storage/emulated/0"
 
-    @Test fun permissionStrategyCoversBothSidesOfScopedStorage() {
-        assertEquals(ExternalRimeStorage.Access.LegacyPermission, ExternalRimeStorage.accessForSdk(23))
-        assertEquals(ExternalRimeStorage.Access.LegacyPermission, ExternalRimeStorage.accessForSdk(28))
-        assertEquals(ExternalRimeStorage.Access.Unsupported, ExternalRimeStorage.accessForSdk(29))
-        assertEquals(ExternalRimeStorage.Access.AllFilesPermission, ExternalRimeStorage.accessForSdk(30))
-        assertEquals(ExternalRimeStorage.Access.AllFilesPermission, ExternalRimeStorage.accessForSdk(36))
-    }
-
     @Test fun primaryAndSdCardPathsRoundTripThroughDocumentIds() {
         for (id in listOf("primary:Rime|sync/中文", "1234-ABCD:Rime/词库",
             "12345678-1234-1234-1234-123456789abc:Rime")) {

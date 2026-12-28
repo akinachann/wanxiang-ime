@@ -21,7 +21,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MinimumAndroidSdkTest {
     @Test fun zipNamesSupportUtf8AndGbkAtTheMinimumSdk() {
         for (charset in listOf(Charsets.UTF_8, Charset.forName("GBK"))) {

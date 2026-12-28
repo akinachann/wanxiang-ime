@@ -2,6 +2,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <WeaselInlineCandidateAnchor.h>
 
 namespace weasel::behavior {
 // Global mode is a server-lifetime value, not a borrowed RimeStatus or a
@@ -30,8 +31,10 @@ inline constexpr const char* kBooleanKeys[] = {
     "vertical_auto_reverse", "vertical_text_left_to_right",
     "vertical_text_with_wrap", "vertical_right_to_left"};
 inline constexpr const char* kOtherKeys[] = {
-    "preedit_type", "hover_type", "candidate_abbreviate_length",
-    "layout_type", "layout_align_type", "antialias_mode", "label_format"};
+    "preedit_type",   "inline_candidate_anchor",
+    "hover_type",     "candidate_abbreviate_length",
+    "layout_type",    "layout_align_type",
+    "antialias_mode", "label_format"};
 
 inline bool IsBoolean(const std::string& key) {
   for (auto name : kBooleanKeys) if (key == name) return true;
@@ -75,6 +78,8 @@ inline bool Valid(const std::string& key, const std::string& value) {
   if (IsBoolean(key)) return value == "true" || value == "false";
   if (key == "preedit_type")
     return value == "composition" || value == "preview" || value == "preview_all";
+  if (key == "inline_candidate_anchor")
+    return ParseInlineCandidateAnchor(value).has_value();
   if (key == "hover_type")
     return value == "none" || value == "semi_hilite" || value == "hilite";
   if (key == "layout_type")
@@ -134,6 +139,11 @@ inline void Apply(const Values& values, Style& style, Decode decode) {
     style.preedit_type = preedit->second == "preview" ? Style::PREVIEW :
                          preedit->second == "preview_all" ? Style::PREVIEW_ALL :
                          Style::COMPOSITION;
+  const auto anchor = values.find("inline_candidate_anchor");
+  if (anchor != values.end()) {
+    if (const auto parsed = ParseInlineCandidateAnchor(anchor->second))
+      style.inline_candidate_anchor = *parsed;
+  }
   const auto hover = values.find("hover_type");
   if (hover != values.end() && Valid(hover->first, hover->second))
     style.hover_type = hover->second == "hilite" ? Style::HILITE :
@@ -161,6 +171,8 @@ inline std::string Get(const Style& style, const std::string& key, Encode encode
   if (key == "label_format") return encode(style.label_text_format);
   if (key == "preedit_type") return style.preedit_type == Style::PREVIEW ? "preview" :
       style.preedit_type == Style::PREVIEW_ALL ? "preview_all" : "composition";
+  if (key == "inline_candidate_anchor")
+    return InlineCandidateAnchorName(style.inline_candidate_anchor);
   if (key == "hover_type") return style.hover_type == Style::HILITE ? "hilite" :
       style.hover_type == Style::SEMI_HILITE ? "semi_hilite" : "none";
   if (key == "layout_align_type") return style.align_type == Style::ALIGN_TOP ? "top" :

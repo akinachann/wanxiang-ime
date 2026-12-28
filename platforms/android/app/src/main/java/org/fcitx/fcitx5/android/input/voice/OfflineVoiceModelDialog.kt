@@ -23,20 +23,21 @@ import org.fcitx.fcitx5.android.ui.main.update.DownloadSpaceException
 import timber.log.Timber
 
 internal object OfflineVoiceModelDialog {
-    fun summary(context: Context): String = when {
-        !OfflineVoiceModel.isUnlocked(context) -> context.getString(R.string.offline_voice_unlock_required)
-        OfflineVoiceModel.installed(context) != null -> context.getString(
-            R.string.offline_voice_model_installed, Formatter.formatFileSize(context, OfflineVoiceModel.installedBytes),
-        )
-        else -> context.getString(
-            R.string.offline_voice_model_available, Formatter.formatFileSize(context, OfflineVoiceModel.downloadBytes),
+    fun summary(context: Context): String {
+        if (!OfflineVoiceModel.isUnlocked(context)) return context.getString(R.string.offline_voice_unlock_required)
+        val mode = OfflineVoiceModel.selected()
+        return if (OfflineVoiceModel.installed(context, mode) != null) context.getString(
+            R.string.offline_voice_model_installed, Formatter.formatFileSize(context, mode.installedBytes),
+        ) else context.getString(
+            R.string.offline_voice_model_available, Formatter.formatFileSize(context, mode.asset.sizeBytes),
         )
     }
 
-    fun show(service: FcitxInputMethodService) {
+    fun show(service: FcitxInputMethodService, mode: OfflineVoiceMode) {
         showDownload(
             context = service,
             scope = service.lifecycleScope,
+            mode = mode,
             onInstalled = { onModelInstalled(service) },
             show = service::showDialog,
         )
@@ -44,8 +45,9 @@ internal object OfflineVoiceModelDialog {
 
     fun showFromSettings(context: Context, owner: LifecycleOwner) {
         if (!OfflineVoiceModel.isUnlocked(context)) return
-        if (OfflineVoiceModel.installed(context) == null) {
-            showDownload(context, owner.lifecycleScope, onInstalled = { onModelInstalled(context) }) { dialog, cancel ->
+        val mode = OfflineVoiceModel.selected()
+        if (OfflineVoiceModel.installed(context, mode) == null) {
+            showDownload(context, owner.lifecycleScope, mode, onInstalled = { onModelInstalled(context) }) { dialog, cancel ->
                 showSettingsDialog(owner, dialog, cancel)
             }
             return
@@ -55,14 +57,14 @@ internal object OfflineVoiceModelDialog {
             .setTitle(R.string.offline_voice_model_remove_title)
             .setMessage(context.getString(
                 R.string.offline_voice_model_remove_message,
-                Formatter.formatFileSize(context, OfflineVoiceModel.installedBytes),
+                Formatter.formatFileSize(context, mode.installedBytes),
             ))
             .setPositiveButton(R.string.offline_voice_model_remove, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
         val cancel = dialog.runOnConfirm(owner.lifecycleScope) {
             try {
-                if (OfflineVoiceInputBackend.removeModel(context.applicationContext)) {
+                if (OfflineVoiceInputBackend.removeModel(context.applicationContext, mode)) {
                     true
                 } else {
                     dialog.setMessage(context.getString(R.string.offline_voice_model_in_use))
@@ -81,20 +83,23 @@ internal object OfflineVoiceModelDialog {
 
     private fun onModelInstalled(context: Context) {
         Toast.makeText(context, R.string.offline_voice_download_done, Toast.LENGTH_SHORT).show()
-        VoiceInputPermissionActivity.requestIfNeeded(context)
+        if (!VoiceInputPermissionActivity.requestIfNeeded(context) && context is FcitxInputMethodService) {
+            context.prepareVoiceInput()
+        }
     }
 
     private fun showDownload(
         context: Context,
         scope: CoroutineScope,
+        mode: OfflineVoiceMode,
         onInstalled: () -> Unit,
         show: (AlertDialog, () -> Unit) -> Unit,
     ) {
         val dialog = builder(context)
-            .setTitle(R.string.offline_voice_name)
+            .setTitle(mode.stringRes)
             .setMessage(context.getString(
                 R.string.offline_voice_download_message,
-                Formatter.formatFileSize(context, OfflineVoiceModel.downloadBytes),
+                Formatter.formatFileSize(context, mode.asset.sizeBytes),
             ))
             .setPositiveButton(R.string.offline_voice_download, null)
             .setNegativeButton(android.R.string.cancel, null)
@@ -103,7 +108,7 @@ internal object OfflineVoiceModelDialog {
         val cancel = dialog.runOnConfirm(scope) {
             dialog.setMessage(context.getString(R.string.offline_voice_download_progress, 0))
             try {
-                OfflineVoiceModel.install(context.applicationContext) { percent ->
+                OfflineVoiceModel.install(context.applicationContext, mode) { percent ->
                     main.execute {
                         if (dialog.isShowing) {
                             val message = if (percent == 100) context.getString(R.string.offline_voice_unpacking)

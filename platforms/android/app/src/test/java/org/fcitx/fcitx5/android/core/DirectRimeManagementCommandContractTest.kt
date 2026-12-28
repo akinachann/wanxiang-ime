@@ -29,7 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** Exercise the existing dispatcher, maintenance and repository guards with no native engine. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class DirectRimeManagementCommandContractTest {
     @get:Rule val temporary = TemporaryFolder()

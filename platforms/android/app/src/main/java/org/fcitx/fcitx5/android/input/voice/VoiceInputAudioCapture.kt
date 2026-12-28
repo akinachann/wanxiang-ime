@@ -10,8 +10,9 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.util.Log
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.utils.LogTag
 import org.fcitx.fcitx5.android.utils.Logx
 import timber.log.Timber
@@ -51,16 +52,18 @@ class VoiceInputAudioCapture(
 
     fun start(): Boolean {
         if (!hasPermission(context)) {
-            onError(context.getString(org.fcitx.fcitx5.android.R.string.voice_error_no_permission))
+            onError(context.getString(R.string.voice_error_no_permission))
             return false
         }
+        val startedAt = SystemClock.elapsedRealtime()
+        val chunkBytes = VoicePcmQueueBudget.packetBytes(config.sampleRate, config.bitsPerSample, config.channels)
         val minBuf = AudioRecord.getMinBufferSize(
             config.sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuf <= 0) {
-            onError(context.getString(org.fcitx.fcitx5.android.R.string.voice_error_audio_minbuf, minBuf))
+            onError(context.getString(R.string.voice_error_audio_minbuf, minBuf))
             return false
         }
         val rec = try {
@@ -69,52 +72,52 @@ class VoiceInputAudioCapture(
                 config.sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
+                maxOf(minBuf, chunkBytes) * 2,
             )
-        } catch (e: SecurityException) {
-            onError(context.getString(org.fcitx.fcitx5.android.R.string.voice_error_audio_construct, e.message))
+        } catch (e: RuntimeException) {
+            onError(context.getString(R.string.voice_error_audio_construct, e.message))
             return false
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             rec.release()
-            onError(context.getString(org.fcitx.fcitx5.android.R.string.voice_error_audio_not_init))
+            onError(context.getString(R.string.voice_error_audio_not_init))
             return false
         }
         recorder = rec
         running = true
         try {
             rec.startRecording()
-        } catch (e: IllegalStateException) {
+            check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        } catch (e: RuntimeException) {
             rec.release(); recorder = null; running = false
-            onError(context.getString(org.fcitx.fcitx5.android.R.string.voice_error_audio_start_failed, e.message))
+            onError(context.getString(R.string.voice_error_audio_start_failed, e.message))
             return false
         }
 
         // 100 ms chunks ⇒ low latency for partials, modest binder pressure.
-        val chunkSamples = config.sampleRate / 10
-        val chunkBytes = chunkSamples * config.bitsPerSample / 8 * config.channels
         val buf = ByteArray(chunkBytes)
-        val startedAt = System.currentTimeMillis()
+        val recordingAt = SystemClock.elapsedRealtime()
 
         worker = thread(name = "voice-input-capture", isDaemon = true) {
             var lastLevelLogAt = 0L
+            var firstPacket = true
             try {
-                while (running && recorder != null) {
-                    val read = recorder?.read(buf, 0, chunkBytes) ?: break
-                    if (read <= 0) {
-                        if (read == AudioRecord.ERROR_INVALID_OPERATION ||
-                            read == AudioRecord.ERROR_BAD_VALUE
-                        ) {
-                            Timber.w("AudioRecord.read error=$read")
-                            break
-                        }
-                        continue
-                    }
-                    // read() blocks, so running may have been cleared while we waited.
-                    // Re-check before delivering, otherwise audio from a stopped session
-                    // leaks into the next session's pre-roll buffer.
+                while (running) {
+                    val read = rec.read(buf, 0, chunkBytes)
+                    // stop() may interrupt a blocking read. A real read failure must end the session.
                     if (!running) break
-                    val pts = System.currentTimeMillis() - startedAt
+                    if (read < 0) {
+                        Timber.w("AudioRecord.read failed code=%d first=%b", read, firstPacket)
+                        onError(context.getString(R.string.voice_error_failed))
+                        break
+                    }
+                    if (read == 0) continue
+                    val now = SystemClock.elapsedRealtime()
+                    if (firstPacket) {
+                        firstPacket = false
+                        Logx.i(LogTag.Voice, "first microphone packet after ${now - startedAt}ms")
+                    }
+                    val pts = now - recordingAt
                     onPcm(buf, 0, read, pts)
                     val rms = rmsOf(buf, read)
                     if (pts - lastLevelLogAt >= 1000L) {
@@ -123,8 +126,11 @@ class VoiceInputAudioCapture(
                     }
                     onLevel?.invoke(rms)
                 }
-            } catch (e: Throwable) {
-                Timber.w(e, "capture thread crashed")
+            } catch (e: Exception) {
+                if (running) {
+                    Timber.w(e, "Voice capture failed")
+                    onError(context.getString(R.string.voice_error_failed))
+                }
             }
         }
         Timber.i("VoiceInputAudioCapture started: config=$config minBuf=$minBuf chunkBytes=$chunkBytes")
@@ -146,9 +152,7 @@ class VoiceInputAudioCapture(
                 Thread.currentThread().interrupt()
             }
             if (thread.isAlive) {
-                // Keep the reference so a subsequent stop() can join it again; dropping it
-                // here would let a still-running worker keep pushing PCM into the next
-                // session's pre-roll buffer.
+                // A late read is still bound to this capture's queue and cannot enter a new recording.
                 Timber.w("Capture thread still alive after ${WORKER_JOIN_TIMEOUT_MS}ms join")
             } else {
                 worker = null

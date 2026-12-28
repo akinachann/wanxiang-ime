@@ -5,6 +5,7 @@
 #include <wincodec.h>
 #include <winternl.h>
 #include <algorithm>
+#include <cmath>
 #include <regex>
 
 #pragma comment(lib, "dxguid.lib")
@@ -732,6 +733,86 @@ void D2D::ParseFontFace(const std::wstring& fontFaceStr,
       (it3 != _mapStretch.end()) ? it3->second : DWRITE_FONT_STRETCH_NORMAL;
   if (fontStretch == DWRITE_FONT_STRETCH_UNDEFINED)
     fontStretch = DWRITE_FONT_STRETCH_NORMAL;
+}
+
+void CandidateLineMetrics::Include(const CandidateLineMetrics& other) {
+  ascent = (std::max)(ascent, other.ascent);
+  descent = (std::max)(descent, other.descent);
+}
+
+CandidateLineMetrics D2D::GetCandidateLineMetrics(const PtTextFormat& format) {
+  if (!format)
+    return {};
+  // Keep ordinary single-line rows independent of the particular glyphs
+  // and fallback fonts encountered. The font size already includes DPI.
+  const int height = static_cast<int>(std::ceil(format->GetFontSize() * 1.2f));
+  const int baseline = static_cast<int>(std::lround(height * 0.8f));
+  return {baseline, height - baseline};
+}
+
+CandidateTextLayout D2D::LayoutCandidateText(const wstring& text,
+                                             const PtTextFormat& format,
+                                             int max_width) {
+  CandidateTextLayout result;
+  if (text.empty() || !format || !m_pWriteFactory)
+    return result;
+
+  ComPtr<IDWriteTextLayout> layout;
+  if (FAILED(m_pWriteFactory->CreateTextLayout(
+          text.c_str(), static_cast<UINT32>(text.size()), format.Get(),
+          static_cast<float>((std::max)(0, max_width)), 0.0f, &layout)))
+    return result;
+
+  DWRITE_TEXT_METRICS metrics{};
+  if (FAILED(layout->GetMetrics(&metrics)) || metrics.lineCount == 0)
+    return result;
+  const auto nominal = GetCandidateLineMetrics(format);
+  int height = nominal.height();
+  int baseline = nominal.ascent;
+  // Wrapped candidates keep DirectWrite's natural line spacing so tall
+  // fallback glyphs in adjacent lines have room.
+  if (metrics.lineCount != 1 ||
+      FAILED(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                                    static_cast<float>(height),
+                                    static_cast<float>(baseline)))) {
+    std::vector<DWRITE_LINE_METRICS> lines(metrics.lineCount);
+    UINT32 count = 0;
+    if (FAILED(
+            layout->GetLineMetrics(lines.data(), metrics.lineCount, &count)) ||
+        count == 0)
+      return result;
+    height = static_cast<int>(std::ceil(metrics.height));
+    baseline = static_cast<int>(std::lround(lines.front().baseline));
+  }
+
+  const int width =
+      static_cast<int>(std::ceil(metrics.widthIncludingTrailingWhitespace));
+  // Keep the measured line breaks when drawing the same layout. The layout
+  // origin is the measured baseline, plus any ink that extends past its top.
+  if (metrics.lineCount == 1)
+    layout->SetMaxWidth(static_cast<float>(width));
+  layout->SetMaxHeight(static_cast<float>(height));
+  layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+
+  const auto inset = [](float overhang) {
+    return static_cast<int>(std::ceil((std::max)(0.0f, overhang)));
+  };
+  DWRITE_OVERHANG_METRICS ink{};
+  result.width = width;
+  if (SUCCEEDED(layout->GetOverhangMetrics(&ink))) {
+    result.left_inset = inset(ink.left);
+    result.top_inset = inset(ink.top);
+    // DirectWrite measures overhang relative to the layout width, which
+    // can be wider than the longest visible line of a wrapped candidate.
+    const float ink_right = layout->GetMaxWidth() + ink.right;
+    result.width += result.left_inset + inset(ink_right - width);
+  } else {
+    ink = {};
+  }
+  result.line = {baseline + result.top_inset,
+                 height - baseline + inset(ink.bottom)};
+  result.layout = std::move(layout);
+  return result;
 }
 
 void D2D::GetTextSize(const wstring& text,

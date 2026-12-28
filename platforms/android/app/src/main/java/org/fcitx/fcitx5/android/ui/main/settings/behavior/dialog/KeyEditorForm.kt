@@ -8,7 +8,7 @@ import org.fcitx.fcitx5.android.ui.common.SettingsChoiceDialogBuilder
 import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
 
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputLayout
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 
@@ -151,6 +151,10 @@ class KeyEditorForm(
     private lateinit var fieldsContainer: LinearLayout
     private var selectedType: String = "AlphabetKey"
     private val storageType get() = if (selectedType == SHARED_KEY_TYPE) "MacroKey" else selectedType
+    private val isLanguageKey get() = storageType == "LanguageKey"
+    private val compatibleComposeOverride get() = composeOverrideData
+        ?.takeIf { !isLanguageKey || (it["type"] ?: storageType) == storageType }
+        ?.let { if (isLanguageKey && SLOT_TAP in it) it - SLOT_TAP else it }
     private var splitAfterCheckBox: android.widget.CheckBox? = null
     private var sharedLettersEdit: EditText? = null
 
@@ -828,7 +832,7 @@ class KeyEditorForm(
     }
 
     private fun buildComposeOverrideStatusPreview(): String {
-        return if (composeOverrideData == null) {
+        return if (compatibleComposeOverride == null) {
             getString(R.string.text_keyboard_layout_compose_override_not_configured)
         } else {
             getString(R.string.text_keyboard_layout_compose_override_configured)
@@ -915,8 +919,9 @@ class KeyEditorForm(
 
     private fun openComposeOverrideEditor() {
         persistCurrentDraft()
-        val hasOverride = composeOverrideData != null
-        val editorData = (composeOverrideData ?: keyData).toMutableMap()
+        val override = compatibleComposeOverride
+        val hasOverride = override != null
+        val editorData = (override ?: keyData).toMutableMap()
         if (!hasOverride) {
             listOf("composeOverride", "splitAfter", "splitRowDisabled", "rowHeightPercent", "weight", "iconSlot")
                 .forEach(editorData::remove)
@@ -933,6 +938,10 @@ class KeyEditorForm(
             putExtra(EXTRA_ROW_INDEX, -1)
             putExtra(EXTRA_DISABLE_WEIGHT_EDITING, true)
             putExtra(EXTRA_COMPOSE_OVERRIDE_EDITOR_MODE, true)
+            if (isLanguageKey) {
+                putExtra(EXTRA_FIXED_TYPE, storageType)
+                putExtra(EXTRA_LOCK_TYPE_SELECTION, true)
+            }
             putExtra(EXTRA_HAS_INITIAL_COMPOSE_OVERRIDE, hasOverride)
             putExtra(EXTRA_TITLE_OVERRIDE, getString(R.string.text_keyboard_layout_compose_override_editor_title))
         }
@@ -1196,7 +1205,7 @@ class KeyEditorForm(
             options += getString(R.string.text_keyboard_layout_key_color_mode_monet_pick)
             actions += { openMonetColorPicker(field) }
         }
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(field.labelRes)
             .setItems(options.toTypedArray()) { _, which ->
                 actions.getOrNull(which)?.invoke()
@@ -1534,7 +1543,7 @@ class KeyEditorForm(
             keyData["rowHeightPercent"]?.let { draft["rowHeightPercent"] = it }
             if (splitAfterCheckBox?.isChecked == true) draft["splitAfter"] = true
         }
-        composeOverrideData?.let { draft["composeOverride"] = toSerializableMap(it) }
+        compatibleComposeOverride?.let { draft["composeOverride"] = toSerializableMap(it) }
         if (composeOverrideEditorMode) {
             draft["independentColor"] = independentColor
         }
@@ -1605,7 +1614,7 @@ class KeyEditorForm(
         val tapTitle = if (selectedType == SHARED_KEY_TYPE) R.string.layout_editor_shared_key_send
             else R.string.text_keyboard_layout_macro_tap_event
         val actions = buildList {
-            add(SLOT_TAP to tapTitle)
+            if (allowsMacroSlot(SLOT_TAP)) add(SLOT_TAP to tapTitle)
             add(SLOT_SWIPE_UP to R.string.text_keyboard_layout_macro_swipe_up_event)
             add(SLOT_SWIPE_DOWN to R.string.text_keyboard_layout_macro_swipe_down_event)
             add(SLOT_LONG_PRESS to R.string.text_keyboard_layout_macro_longpress_event)
@@ -1626,8 +1635,13 @@ class KeyEditorForm(
         if (main != main.lowercase() || keyData["literalMain"] == true) key["literalMain"] = true
     }
 
+    private fun allowsMacroSlot(slot: String): Boolean =
+        slot in MACRO_SLOTS && (slot != SLOT_TAP || !isLanguageKey)
+
     private fun appendMacroActions(key: MutableMap<String, Any?>) {
-        for (slot in MACRO_SLOTS) keyData[slot]?.let { key[slot] = it }
+        for (slot in MACRO_SLOTS) {
+            if (allowsMacroSlot(slot)) keyData[slot]?.let { key[slot] = it }
+        }
         appendDirectionalSwipeLabels(key)
         preserveOrdinarySwipeLabel(key)
     }
@@ -1656,7 +1670,7 @@ class KeyEditorForm(
     }
 
     private fun applyMacroStepsToSlot(slot: String, steps: List<Any>) {
-        if (slot !in MACRO_SLOTS) return
+        if (!allowsMacroSlot(slot)) return
         val draft = buildDraftKeyData()
         if (steps.isEmpty()) draft.remove(slot)
         else draft[slot] = mapOf("macro" to steps)
@@ -2032,7 +2046,7 @@ class KeyEditorForm(
             keyData["rowHeightPercent"]?.let { newKey["rowHeightPercent"] = it }
             if (splitAfterCheckBox?.isChecked == true) newKey["splitAfter"] = true
         }
-        composeOverrideData?.let { newKey["composeOverride"] = toSerializableMap(it) }
+        compatibleComposeOverride?.let { newKey["composeOverride"] = toSerializableMap(it) }
         if (composeOverrideEditorMode) {
             newKey["independentColor"] = independentColor
         }

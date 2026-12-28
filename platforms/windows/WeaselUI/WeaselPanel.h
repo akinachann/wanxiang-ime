@@ -44,7 +44,7 @@ class WeaselPanel {
   bool _DrawPreedit(const Text& text, bool isPreedit);
   bool _DrawCandidates();
   bool _ResizeWindow();
-  void _Reposition(bool adj = false);
+  void _Reposition();
   void _TextOut(CRect& rc,
                 const wstring& text,
                 size_t cch,
@@ -101,8 +101,7 @@ class WeaselPanel {
   bool m_istorepos = false;
   bool m_sticky = false;
   float m_bar_scale = 1.0f;
-  HMONITOR m_hMonitor = NULL;
-  bool m_redraw_by_monitor_change = false;
+  bool m_movingToMonitor = false;
   // ------------------------------------------------------------
   an<D2D> m_pD2D;
   the<Layout> m_layout;

@@ -8,7 +8,7 @@ android {
     ndkVersion = providers.gradleProperty("ndkVersion").getOrElse("28.0.13004108")
     defaultConfig {
         applicationId = "wanxiang.pinyin.ime.lab"
-        minSdk = 28
+        minSdk = Versions.minSdk
         targetSdk = 36
         versionCode = 1
         versionName = "0.1-experimental"

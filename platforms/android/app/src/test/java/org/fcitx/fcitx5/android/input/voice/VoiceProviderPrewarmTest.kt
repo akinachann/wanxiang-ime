@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class VoiceProviderPrewarmTest {
     private class Provider : IVoiceInputProvider.Stub() {
         val availableCalled = CountDownLatch(1)
@@ -116,7 +116,6 @@ class VoiceProviderPrewarmTest {
         shadowApplication.setBindServiceCallsOnServiceConnectedDirectly(true)
 
         manager.ensureProviderAvailable(service, OfflineVoiceInputBackend.ID)
-        manager.ensureProviderAvailable(service, AsrkbVoiceInputProvider.ID)
         assertTrue(shadowApplication.boundServiceConnections.isEmpty())
 
         val id = VoiceInputProviderManager.ID_PREFIX + component.flattenToShortString()

@@ -9,13 +9,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class SessionBoundVoiceCallbackTest {
     private val pending = ArrayDeque<() -> Unit>()
     private val received = mutableListOf<String>()
     private val delegate = object : VoiceInputEvents {
         override fun onReady() { received += "ready" }
         override fun onVolumeLevel(rms: Int) { received += "volume:$rms" }
+        override fun onRecordingLimit() { received += "limit" }
         override fun onPartialResult(text: String?) { received += "partial:$text" }
         override fun onSegmentFinal(text: String?) { received += "final:$text" }
         override fun onSessionEnded() { received += "ended" }
@@ -24,13 +25,14 @@ class SessionBoundVoiceCallbackTest {
     private fun drain() { while (pending.isNotEmpty()) pending.removeFirst().invoke() }
     private fun sendAll(callback: VoiceInputEvents) {
         callback.onReady(); callback.onVolumeLevel(7); callback.onPartialResult("partial")
+        callback.onRecordingLimit()
         callback.onSegmentFinal("final"); callback.onSessionEnded(); callback.onError(3, "error")
     }
     @Test fun everyEventIsDeliveredInOrderOnTheDispatcher() {
         sendAll(SessionBoundVoiceCallback({ pending.addLast(it) }, { true }, delegate))
         assertTrue(received.isEmpty())
         drain()
-        assertEquals(listOf("ready", "volume:7", "partial:partial", "final:final", "ended", "error:3"), received)
+        assertEquals(listOf("ready", "volume:7", "partial:partial", "limit", "final:final", "ended", "error:3"), received)
     }
     @Test fun connectionAndSessionGuardsShareOneDispatch() {
         val base = SessionBoundVoiceCallback({ pending.addLast(it) }, { true }, delegate)

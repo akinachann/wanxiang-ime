@@ -30,7 +30,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
  * 跟着换。没有自定义标签的空格键则要回到按方案名算出的文案，不能停在空格上。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class SpaceKeyLabelTest {
     private val schemeName = "万象九键"

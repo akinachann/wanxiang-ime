@@ -230,3 +230,29 @@ class UnifiedReleaseTest(unittest.TestCase):
             self.assertEqual(json.loads((output / "release-manifest.json").read_text()), manifest)
             self.assertEqual(set(manifest["packages"]), names)
             release.verify_checksums(output, [output / name for name in names])
+
+    def test_linux_assets_keep_identical_deb_names_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for distro, (separator, arch, extension) in release.LINUX_PACKAGE_FORMATS.items():
+                artifact = root / f"fcitx5-wanxiang-{distro}-x86_64"
+                artifact.mkdir()
+                package = artifact / f"fcitx5-wanxiang{separator}0.1.24-11{arch}{extension}"
+                package.write_text(distro)
+            linux = release.linux_packages(root, "0.1.24")
+            self.assertEqual(len({name for _, name in linux.values()}), 5)
+            installer = root / "wanxiang-ime-windows-0.1.24-installer.exe"
+            installer.write_bytes(b"installer")
+            output = root / "dist"
+            manifest = {"schema_version": 1, "version": "0.1.24"}
+            release.stage_public_assets(output, [], installer, manifest, linux)
+            self.assertEqual(set(manifest["linux"]["packages"]), set(release.LINUX_PACKAGE_FORMATS))
+            for distro, (_, name) in linux.items():
+                self.assertEqual((output / name).read_text(), distro)
+            release.verify_checksums(output, [output / name for name in manifest["packages"]])
+
+            with self.assertRaisesRegex(ValueError, "Invalid .* Linux package"):
+                release.linux_packages(root, "0.1.25")
+            linux["Ubuntu-26.04"][0].unlink()
+            with self.assertRaisesRegex(ValueError, "Expected one Linux package for Ubuntu"):
+                release.linux_packages(root, "0.1.24")

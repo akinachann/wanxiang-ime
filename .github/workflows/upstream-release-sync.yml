@@ -1,9 +1,8 @@
 name: "上游 Release 同步｜构建并发布 Android"
 
 on:
-  schedule:
-    # Poll between the hour marks; GitHub schedules remain best-effort.
-    - cron: '7,22,37,52 * * * *'
+  # Manual only: upstream releases change often and may conflict with
+  # Fork-owned files. Run this workflow by hand after choosing a release.
   workflow_dispatch:
     inputs:
       release_tag:

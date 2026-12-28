@@ -24,7 +24,7 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class BundledPresetsUpgradeTest {
     @get:Rule val temp = TemporaryFolder()
     private val asset = "bundled/icon_themes/谷歌.json"
@@ -166,12 +166,8 @@ class BundledPresetsUpgradeTest {
                 else -> preset.jsonArray
             }
             val presetBottom = presetRows.last().jsonArray.map { it.jsonObject }
-            val languageKeyIndices = presetBottom.indices.filter {
-                presetBottom[it]["type"]?.jsonPrimitive?.content == "LanguageKey"
-            }
-            assertEquals("$layoutId language key positions",
-                if (layoutId == "wanxiang_t9") listOf(presetBottom.lastIndex - 1) else emptyList<Int>(),
-                languageKeyIndices)
+            assertTrue("$layoutId uses space to switch languages",
+                presetBottom.none { it["type"]?.jsonPrimitive?.content == "LanguageKey" })
             val symbol = presetBottom.single {
                 it["type"]?.jsonPrimitive?.content == "LayoutSwitchKey" &&
                     it["label"]?.jsonPrimitive?.content == "符号"

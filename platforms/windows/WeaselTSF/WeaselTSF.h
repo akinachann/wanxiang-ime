@@ -112,12 +112,13 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* Composition */
   void _StartComposition(com_ptr<ITfContext> pContext,
-                         BOOL fCUASWorkaroundEnabled);
+                         bool update_position,
+                         std::shared_ptr<const weasel::Context> preedit = {});
   void _EndComposition(com_ptr<ITfContext> pContext,
                        BOOL clear,
                        BOOL endUI = TRUE);
-  BOOL _ShowInlinePreedit(com_ptr<ITfContext> pContext,
-                          const std::shared_ptr<weasel::Context> context);
+  void _ShowInlinePreedit(com_ptr<ITfContext> pContext,
+                          const std::shared_ptr<weasel::Context>& context);
   void _UpdateComposition(com_ptr<ITfContext> pContext);
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
@@ -234,7 +235,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   LONG _cRef;  // COM ref count
 
   /* CUAS Candidate Window Position Workaround */
-  BOOL _fCUASWorkaroundTested, _fCUASWorkaroundEnabled;
 
   /* Weasel Related */
   weasel::Client m_client;
@@ -248,7 +248,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _async_edit = false;
   BOOL _committed = false;
   BOOL _isToOpenClose = false;
+  weasel::InlineCandidateAnchor _inlineCandidateAnchor =
+      weasel::InlineCandidateAnchor::Auto;
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
-  bool _hasPendingUI = false;
 };

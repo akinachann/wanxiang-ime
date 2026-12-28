@@ -6,8 +6,6 @@ import android.os.Looper
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.core.view.descendants
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
@@ -16,11 +14,9 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.IconTheme
 import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
-import org.fcitx.fcitx5.android.input.keyboard.ImageKeyView
+import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
-import org.fcitx.fcitx5.android.input.keyboard.KeyView
-import org.fcitx.fcitx5.android.input.keyboard.TextKeyView
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
@@ -32,12 +28,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SymbolPanelIconThemeTest {
     private val icons = IconTheme(
         name = "Symbol panel test",
         icons = mapOf(
-            "toolbar.virtual_keyboard" to """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0z"/><path fill="#0000ff" d="M12 0h12v24H12z"/></svg>""",
+            "system.back" to """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0z"/><path fill="#0000ff" d="M12 0h12v24H12z"/></svg>""",
             "keys.backspace" to """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" d="M0 0h24v24H0z"/></svg>"""
         )
     )
@@ -58,9 +54,10 @@ class SymbolPanelIconThemeTest {
             val current = SymbolPanelUi(
                 controller.get(), ThemeManager.DefaultTheme, SymbolCatalogType.Symbols, 6, 14f,
                 DefaultPickerPolicy(), KeyActionListener { action, source -> actions.add(action to source) },
-                PopupActionListener {}
+                PopupActionListener {}, onCommitText = { _, _ -> }
             )
             panel = current
+            layoutPicker(current)
             block(current, actions)
         } finally {
             panel?.detach()
@@ -70,30 +67,27 @@ class SymbolPanelIconThemeTest {
         }
     }
 
-    private fun key(panel: SymbolPanelUi, description: Int): KeyView =
-        (panel.root as ViewGroup).descendants.filterIsInstance<KeyView>()
-            .single { it.contentDescription == it.context.getString(description) }
-
-    private fun grid(panel: SymbolPanelUi): RecyclerView =
-        (panel.root as ViewGroup).descendants.filterIsInstance<RecyclerView>()
-            .single { it.layoutManager is GridLayoutManager }
+    private fun key(panel: SymbolPanelUi, description: Int): ToolButton =
+        (panel.root as ViewGroup).descendants.filterIsInstance<ToolButton>()
+            .first { it.contentDescription == it.context.getString(description) }
 
     private fun fallback(panel: SymbolPanelUi, description: Int, drawable: Int) {
-        val key = key(panel, description) as ImageKeyView
-        assertEquals(drawable, shadowOf(key.img.drawable).createdFromResId)
-        assertEquals(ThemeManager.DefaultTheme.altKeyTextColor, key.img.imageTintList!!.defaultColor)
+        val key = key(panel, description)
+        assertEquals(drawable, shadowOf(key.image.drawable).createdFromResId)
+        assertEquals(ThemeManager.DefaultTheme.altKeyTextColor, key.image.imageTintList!!.defaultColor)
     }
 
     @Test fun themedUtilityIconsKeepTheirActionsAndColorRulesInBothStyles() {
         for (style in SymbolPanelStyle.entries) withPanel(style) { panel, actions ->
             IconThemeManager.activeTheme = icons
             panel.attach()
-            val keyboard = key(panel, R.string.back_to_keyboard) as ImageKeyView
-            val backspace = key(panel, R.string.backspace) as ImageKeyView
-            assertTrue(keyboard.img.drawable is BitmapDrawable)
-            assertTrue(backspace.img.drawable is BitmapDrawable)
-            assertNull("Multicolor icons keep their original colors", keyboard.img.imageTintList)
-            assertEquals(ThemeManager.DefaultTheme.altKeyTextColor, backspace.img.imageTintList!!.defaultColor)
+            val keyboard = key(panel, R.string.back_to_keyboard)
+            val backspace = key(panel, R.string.backspace)
+            assertTrue(keyboard.image.drawable is BitmapDrawable)
+            assertTrue(backspace.image.drawable is BitmapDrawable)
+            assertNull("Multicolor icons keep their original colors", keyboard.image.imageTintList)
+            assertTrue(requireNotNull(IconThemeManager.resolveIconDrawableInfo("keys.backspace")).tintWithTheme)
+            assertNull(backspace.image.imageTintList)
 
             keyboard.performClick()
             backspace.performClick()
@@ -110,28 +104,26 @@ class SymbolPanelIconThemeTest {
         for (style in SymbolPanelStyle.entries) withPanel(style) { panel, _ ->
             panel.attach()
             panel.attach()
-            val originalGrid = grid(panel)
+            val originalGrid = panel.gridRecycler
             val itemCount = originalGrid.adapter!!.itemCount
             IconThemeManager.activeTheme = icons
             shadowOf(Looper.getMainLooper()).idle()
-            val keyboard = key(panel, R.string.back_to_keyboard) as ImageKeyView
-            assertNull(keyboard.img.imageTintList)
-            assertSame(originalGrid, grid(panel))
-            assertEquals(itemCount, grid(panel).adapter!!.itemCount)
+            val keyboard = key(panel, R.string.back_to_keyboard)
+            assertNull(keyboard.image.imageTintList)
+            assertSame(originalGrid, panel.gridRecycler)
+            assertEquals(itemCount, panel.gridRecycler.adapter!!.itemCount)
 
             panel.detach()
-            IconThemeManager.activeTheme = IconTheme(name = "Text icon", icons = mapOf("toolbar.virtual_keyboard" to "Aa"))
+            IconThemeManager.activeTheme = IconTheme(name = "Text icon", icons = mapOf("system.back" to "Aa"))
             shadowOf(Looper.getMainLooper()).idle()
-            assertSame("Hidden panels stop observing theme changes", keyboard, key(panel, R.string.back_to_keyboard))
+            assertTrue("Hidden panels stop observing theme changes", keyboard.image.drawable is BitmapDrawable)
             panel.attach()
-            assertEquals("Aa", (key(panel, R.string.back_to_keyboard) as TextKeyView).mainText.text.toString())
-            fallback(panel, R.string.backspace, R.drawable.ic_baseline_backspace_24)
-
+            assertEquals("Aa", keyboard.textView.text.toString())
             IconThemeManager.activeTheme = IconTheme.default()
             shadowOf(Looper.getMainLooper()).idle()
-            fallback(panel, R.string.back_to_keyboard, R.drawable.ic_baseline_keyboard_24)
+            fallback(panel, R.string.back_to_keyboard, R.drawable.ic_baseline_arrow_back_24)
             fallback(panel, R.string.backspace, R.drawable.ic_baseline_backspace_24)
-            assertSame(originalGrid, grid(panel))
+            assertSame(originalGrid, panel.gridRecycler)
         }
     }
 }

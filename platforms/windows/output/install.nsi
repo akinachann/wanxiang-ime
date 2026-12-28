@@ -52,6 +52,11 @@ Page custom UserFolderPage UserFolderLeave
 !define MUI_FINISHPAGE_RUN "$INSTDIR\WanxiangDeployer.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开万象拼音设置引导"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings
+; MUI's second native checkbox is checked by default. Its custom callback
+; never opens a document. Launch only one desktop process for both options.
+!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\WanxiangDeployer.exe"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "下载语法模型"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION LaunchModelOnly
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -373,7 +378,7 @@ Function DirectoryPageLeave
   Abort
 FunctionEnd
 
-; The optional finish-page checkbox only controls settings, not the service.
+; The finish-page choices are independent from the input service.
 ; This callback also runs for a successful silent install. Never compile
 ; while the elevated installer is still replacing program files.
 Function .onInstSuccess
@@ -388,16 +393,33 @@ launch_service_failed:
 launch_service_done:
 FunctionEnd
 
+Function LaunchModelOnly
+  ${NSD_GetState} $mui.FinishPage.Run $0
+  ${If} $0 != ${BST_CHECKED}
+    Call LaunchSettings
+  ${EndIf}
+FunctionEnd
+
 Function LaunchSettings
-  ; The installation is already complete. Ask the interactive Explorer
-  ; desktop to open /install; do not start the deployer as the elevated
-  ; installer account or wait for the wizard/deployment to finish.
+  ; Dispatch exactly once, via Explorer under the interactive user's account.
+  ${NSD_GetState} $mui.FinishPage.Run $0
+  ${NSD_GetState} $mui.FinishPage.ShowReadme $1
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $2 "/launch-settings"
+    ${If} $1 == ${BST_CHECKED}
+      StrCpy $2 "/launch-settings-model"
+    ${EndIf}
+  ${ElseIf} $1 == ${BST_CHECKED}
+    StrCpy $2 "/launch-model"
+  ${Else}
+    Return
+  ${EndIf}
   ClearErrors
-  ExecWait '"$INSTDIR\WanxiangSetup.exe" /launch-settings' $0
+  ExecWait '"$INSTDIR\WanxiangSetup.exe" $2' $0
   IfErrors launch_settings_failed
   StrCmp $0 "0" launch_settings_done
 launch_settings_failed:
-  MessageBox MB_OK|MB_ICONINFORMATION "安装已完成。未能自动打开设置引导，请从开始菜单打开「输入法设置」继续。"
+  MessageBox MB_OK|MB_ICONINFORMATION "安装已完成。请从开始菜单打开「输入法设置」继续设置或下载语法模型。"
 launch_settings_done:
 FunctionEnd
 

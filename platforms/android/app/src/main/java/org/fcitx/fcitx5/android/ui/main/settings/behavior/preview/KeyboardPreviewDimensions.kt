@@ -4,8 +4,6 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.preview
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Point
-import android.os.Build
-import android.view.WindowManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
 
@@ -24,9 +22,7 @@ internal data class KeyboardPreviewDimensions(
             val heightBase = when (prefs.advanced.keyboardHeightPercentBase.getValue()) {
                 KeyboardHeightPercentBase.DisplayMetrics -> metrics.heightPixels
                 KeyboardHeightPercentBase.RealSize -> {
-                    val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                    val display = if (Build.VERSION.SDK_INT >= 30) context.display else manager.defaultDisplay
-                    Point().also(display::getRealSize).y
+                    Point().also(context.display::getRealSize).y
                 }
             }
             val keyboard = prefs.keyboard

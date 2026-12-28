@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardModesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolCatalogFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.TextEditingSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupFragment
@@ -118,6 +119,7 @@ private fun Fragment.settingsPageTitle(): String {
         is CandidatesSettingsFragment -> R.string.candidates_window
         is CodeChoiceSettingsFragment -> R.string.code_choice_settings
         is ClipboardSettingsFragment -> R.string.clipboard
+        is SymbolCatalogFragment -> pageTitle
         is SymbolSettingsFragment -> R.string.emoji_and_symbols
         is TextEditingSettingsFragment -> R.string.text_editing
         is KeyboardModesFragment -> R.string.keyboard_modes_title

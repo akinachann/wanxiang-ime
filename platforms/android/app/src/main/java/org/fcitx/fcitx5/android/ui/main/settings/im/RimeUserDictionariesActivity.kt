@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.io.File
@@ -285,7 +286,7 @@ class RimeUserDictionariesActivity : SettingsUiActivity() {
             setPadding(dp(24), dp(8), dp(24), 0)
             addView(editor, LinearLayout.LayoutParams(-1, -2))
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.user_dictionaries_change_id)
             .setView(body)
             .setPositiveButton(android.R.string.ok, null)
@@ -331,7 +332,7 @@ class RimeUserDictionariesActivity : SettingsUiActivity() {
                 status.show(getString(R.string.user_dictionaries_no_snapshots), "", OperationStatusView.State.ERROR)
                 return@launch
             }
-            MaterialAlertDialogBuilder(this@RimeUserDictionariesActivity)
+            SettingsEditorPageBuilder(this@RimeUserDictionariesActivity)
                 .setTitle(R.string.user_dictionaries_restore)
                 .setItems(snapshots.map { it.parentFile?.name.orEmpty() + "/" + it.name }.toTypedArray()) { _, index ->
                     val snapshot = snapshots[index]

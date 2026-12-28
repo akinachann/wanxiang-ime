@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
  * 设置整份抹掉；这里走真实的 updateKeyboardFontSetting 并断言 fontset.json 一个字节都没变。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ThemeKitFontFailureTest {
     private val broken = "{ this is not valid fontset json"
     private val fontName = "kit-font-failure-test.otf"

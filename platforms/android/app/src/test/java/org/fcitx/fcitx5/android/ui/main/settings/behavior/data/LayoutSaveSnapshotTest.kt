@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LayoutSaveSnapshotTest {
     @get:Rule val temp = TemporaryFolder()
     private fun manager() = LayoutDataManager(appContext).apply {

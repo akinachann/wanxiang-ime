@@ -45,7 +45,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [28],
+    sdk = [Config.OLDEST_SDK],
     application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FcitxDaemonTestShadow::class]
 )

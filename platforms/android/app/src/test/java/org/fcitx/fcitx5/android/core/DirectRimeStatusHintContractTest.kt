@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 
 /** Existing Backend queues and publication code with only the shared JNI shadow substituted. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class DirectRimeStatusHintContractTest {
     private lateinit var backend: DirectRimeBackend

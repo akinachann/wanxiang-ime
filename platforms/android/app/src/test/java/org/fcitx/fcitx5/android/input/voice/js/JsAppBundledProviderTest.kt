@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppBundledProviderTest {
     private val assistantId = "js:llm-assistant"
     private val customScript = """
@@ -132,9 +132,10 @@ class JsAppBundledProviderTest {
         } finally { JsVoicePluginStore.delete("llm-assistant"); JsVoiceProviders.reload() }
     }
 
-    @Test fun bundledCatalogueContainsNoCloudSpeechProvider() {
-        val retired = setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr")
-        assertTrue(JsVoiceProviders.builtInIds().intersect(retired).isEmpty())
-        assertTrue(JsVoiceProviders.all().all { it.apps.isNotEmpty() })
+    @Test fun bundledVoiceServicesAreSeparateFromTextTools() {
+        val voice = JsVoiceProviders.all().filter { it.hasVoice }
+        assertEquals(setOf("js:qwen-asr", "js:doubao-asr", "js:tencent-asr"), voice.map { it.id }.toSet())
+        assertTrue(voice.all { it.apps.isEmpty() && it.hosts.isNotEmpty() && it.sampleRate == 16000 })
+        assertTrue(JsAppSelection.available().none { it.first.hasVoice })
     }
 }

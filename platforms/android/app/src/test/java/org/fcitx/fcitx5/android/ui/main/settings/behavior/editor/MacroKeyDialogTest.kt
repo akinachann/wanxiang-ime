@@ -23,7 +23,7 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class MacroKeyDialogTest {
     private class Page(val activity: MacroEditorTestActivity, val editor: MacroEditorDialogFragment) {
         val step: MacroEditorDialogFragment.MacroStepData =

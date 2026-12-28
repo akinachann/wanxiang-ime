@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="offline_voice_settings_summary">按住空白鍵說話，管理離線語音模型</string>
+    <string name="show_voice_input_button">顯示語音輸入鍵</string>
+    <string name="voice_input_finish">結束錄音</string>
+    <string name="show_voice_input_button_summary">在工具列點按開始和結束錄音。</string>
+    <string name="offline_voice_settings_summary">長按空格說話</string>
     <string name="offline_voice_name">萬象離線語音</string>
     <string name="offline_voice_source">本機辨識</string>
     <string name="offline_voice_download_message">下載中英雙語模型，約 %1$s。語音在本機辨識。</string>
+    <string name="offline_voice_mode_title">離線辨識方式</string>
+    <string name="offline_voice_streaming">串流（480 ms）</string>
+    <string name="offline_voice_utterance">整段辨識（最長 30 秒）</string>
     <string name="offline_voice_model_title">離線語音模型</string>
     <string name="offline_voice_model_available">下載 · 約 %1$s</string>
     <string name="offline_voice_model_installed">已安裝 · 約 %1$s</string>
@@ -15,10 +21,22 @@
     <string name="offline_voice_download">下載模型</string>
     <string name="offline_voice_download_progress">正在下載模型… %1$d%%</string>
     <string name="offline_voice_unpacking">正在驗證並安裝模型…</string>
-    <string name="offline_voice_download_done">模型已就緒，按住空白鍵說話。</string>
+    <string name="offline_voice_download_done">模型已就緒，可以開始語音輸入。</string>
     <string name="offline_voice_download_failed">語音模型下載失敗，請重試。</string>
     <string name="offline_voice_storage">儲存空間不足，清理空間後再試。</string>
-    <string name="offline_voice_unlock_required">請先解鎖裝置再使用離線語音。</string>
+    <string name="offline_voice_unlock_required">請先解鎖裝置再使用語音輸入。</string>
     <string name="offline_voice_recognition_failed">離線語音辨識失敗。</string>
-    <string name="js_plugin_import_requires_app">這個指令碼未宣告 JS 工具。</string>
+    <string name="js_plugin_import_requires_app">腳本未宣告 JS 工具或語音辨識服務。</string>
+    <string name="js_voice_import_failed_no_hosts">腳本沒有宣告任何合法網域</string>
+    <string name="js_voice_network_message">%1$s 可以向以下主機傳送音訊和已儲存的憑證：\n\n%2$s\n\n只批准你信任的主機。</string>
+    <string name="js_voice_provider_doubao_asr">豆包語音</string>
+    <string name="js_voice_provider_tencent_asr">騰訊雲語音</string>
+    <string name="js_voice_provider_qwen_asr">通義千問語音</string>
+    <string name="voice_service_title">語音服務</string>
+    <string name="voice_invalid_field">請檢查「%1$s」是否已正確填寫。</string>
+    <string name="voice_save">儲存並授權</string>
+    <string name="voice_save_hint">修改後請在這裡確認接收音訊的網域並儲存。未儲存的修改不會生效。</string>
+    <string name="voice_saved">已儲存，可在「語音輸入 → 語音服務」中選擇。</string>
+    <string name="voice_save_failed">儲存失敗，請檢查外掛設定後重試。</string>
+    <string name="voice_secret_pending">已輸入，待儲存</string>
 </resources>

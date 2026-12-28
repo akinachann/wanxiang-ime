@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [Config.OLDEST_SDK])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KeyFaceEdgeTest {
     private fun render(drawable: Drawable, scale: Int = 1): Bitmap =

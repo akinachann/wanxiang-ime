@@ -15,7 +15,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LegacyThemeFilenameTest {
     private val root: File get() = ReflectionHelpers.callInstanceMethod(ThemeFilesManager, "themeDir")
     private fun write(name: String, theme: Theme.Custom) = File(root, name).apply {

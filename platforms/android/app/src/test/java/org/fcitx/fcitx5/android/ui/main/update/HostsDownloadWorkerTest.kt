@@ -24,7 +24,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class HostsDownloadWorkerTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var media: DownloadMediaFixture

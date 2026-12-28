@@ -11,7 +11,8 @@ import android.os.Build
 import android.os.Parcelable
 import android.os.Environment
 import android.provider.DocumentsContract
-import androidx.annotation.RequiresApi
+import android.provider.Settings
+import androidx.activity.result.ActivityResultLauncher
 import org.fcitx.fcitx5.android.BuildConfig
 import java.io.Serializable
 import java.io.File
@@ -45,7 +46,16 @@ inline fun <reified T : Serializable> Intent.serializable(key: String): T? {
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.Q)
+/** Some devices expose only the list of apps with all-files access. */
+internal fun ActivityResultLauncher<Intent>.launchAllFilesAccess() {
+    val app = Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
+    try {
+        launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, app))
+    } catch (_: Exception) {
+        launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+    }
+}
+
 fun buildPrimaryStorageIntent(path: String = ""): Intent {
     val initialUri = appContext.storageManager.primaryStorageVolume.createOpenDocumentTreeIntent()
         .parcelable<Uri>(DocumentsContract.EXTRA_INITIAL_URI)!!

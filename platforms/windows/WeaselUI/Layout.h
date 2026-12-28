@@ -33,6 +33,9 @@ class Layout {
   virtual CRect& GetCandidateTextRect(int id) = 0;
   virtual CRect& GetCandidateCommentRect(int id) = 0;
   virtual CRect& GetCandidateRect(int id) = 0;
+  virtual const CandidateTextLayouts* GetCandidateTextLayouts(int) const {
+    return nullptr;
+  }
   virtual CRect& GetStatusIconRect() = 0;
   virtual CRect& GetContentRect() = 0;
   virtual CRect& GetPrepageRect() = 0;

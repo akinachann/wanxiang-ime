@@ -689,7 +689,6 @@
     <string name="allow_ime_in_password_fields_summary">Usar Rime también en los campos de contraseña. Al escribir en un campo de contraseña, el aprendizaje de palabras, las estadísticas de entrada y la entrada por voz permanecen desactivados.</string>
     <string name="unimplemented_type">⛔ Tipo no implementado</string>
     <string name="update_table">Actualizar tabla</string>
-    <string name="update_storage_permission_denied">Permiso de almacenamiento denegado</string>
     <string name="update_invalid_download_url">URL de descarga no válida.</string>
     <string name="user_data_imported">Los datos de usuario de %1$s se importaron, reiniciando…</string>
     <string name="vivo_keypress_workaround">Solucion alternativa para pulsaciones en vivo Origin OS</string>
@@ -770,8 +769,6 @@
     <string name="addon_dir_profile_use_external_path">Usar ruta externa</string>
     <string name="addon_dir_profile_all_files_permission_required">Concede primero el acceso a todos los archivos</string>
     <string name="addon_dir_profile_external_dir_invalid">No se puede usar el directorio seleccionado</string>
-    <string name="addon_dir_profile_storage_permission_required">Concede primero el acceso al almacenamiento</string>
-    <string name="addon_dir_profile_android10_unsupported">Android 10 no admite directorios externos de Rime. Usa el directorio de datos de la aplicación. Esta función está disponible en Android 11 y posteriores.</string>
     <string name="addon_dir_profile_open_failed">No se puede abrir el directorio actual de Rime. Comprueba la ruta y el permiso de acceso al almacenamiento.</string>
     <string name="rime_restore_profile_title">Restaurar directorio Rime: %1$s</string>
     <string name="rime_restore_original">Restaurar en el directorio original\n%1$s</string>
@@ -802,4 +799,6 @@
     <string name="icon_theme_letter_keys">Teclas de letras</string>
     <string name="icon_theme_numpad_keys">Teclas numericas</string>
     <string name="rime_schema_switching">Cambiando de esquema…</string>
+    <string name="show_voice_input_button">Mostrar botón de entrada por voz</string>
+    <string name="voice_input_finish">Finalizar grabación</string>
 </resources>

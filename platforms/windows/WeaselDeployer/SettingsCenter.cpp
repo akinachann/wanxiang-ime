@@ -8,6 +8,7 @@
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
 #include "InlineFontPreview.h"
+#include "FontListDrag.h"
 #include "WebDavClient.h"
 #include <RimeWithWeasel.h>
 #include <WeaselConstants.h>
@@ -818,13 +819,13 @@ class SettingsCenter {
     if (surface_brush_) DeleteObject(surface_brush_);
   }
 
-  int Run() {
+  int Run(bool download_model) {
     if (!Levers())
       return 1;
     ready_ = !WanxiangDeploymentPending() && WorkspaceReady();
     install_generation_ = InstallGeneration();
     deployment_pending_ = !ready_ || WanxiangDeploymentPending();
-    // Only the installer's /install entry may enter the wizard.
+    // Only installer entries that request the guide may enter the wizard.
     wizard_ = installing_;
     LoadSchemas();
     if (ready_) {
@@ -836,7 +837,8 @@ class SettingsCenter {
                      L"SettingsDictionaryExpanded", RRF_RT_REG_DWORD, nullptr,
                      &expanded, &expanded_size) == ERROR_SUCCESS)
       dictionary_expanded_ = expanded != 0;
-    page_ = wizard_ ? Page::Prepare : NormalEntryPage(dictionary_page_);
+    page_ = wizard_ ? Page::Prepare :
+        download_model ? Page::WanxiangUpdate : NormalEntryPage(dictionary_page_);
     if (page_ == Page::Dictionaries) {
       SetDictionaryExpanded(true);
       dictionary_view_ = DictionaryView::UserWords;
@@ -876,6 +878,7 @@ class SettingsCenter {
       return 1;
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
+    if (download_model) StartModelDownload(false);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
       HWND previous_focus = GetFocus();
@@ -1588,7 +1591,8 @@ class SettingsCenter {
     app_option_controls_.clear();
     runtime_summary_buttons_.clear();
     font_preview_hwnd_ = nullptr;
-    font_expression_edits_ = {};
+    font_summary_ = {};
+    font_available_ = font_ordered_ = font_repair_ = nullptr;
     combo_controls_.clear();
     for (const auto& child : children_) {
       RemoveTip(child.window);
@@ -1741,7 +1745,7 @@ class SettingsCenter {
     const int w = Logical(footer_area.right), h = Logical(footer_area.bottom);
     const int primary_width = wizard_ ? 176 : 108;
     Place(deploy_, w - 216, h - 49, 82, 34);
-    Place(cancel_, w - 332, h - 49, 108, 34);
+    Place(cancel_, w - 332 - (wizard_ ? 78 : 0), h - 49, 108, 34);
     Place(primary_, w - 18 - primary_width, h - 49, primary_width, 34);
     Place(back_, w - 18 - primary_width - 98, h - 49, 90, 34);
 
@@ -1807,7 +1811,7 @@ class SettingsCenter {
     EnableWindow(primary_, enabled);
     const auto phase = model_phase_.load();
     shown_model_phase_ = phase;
-    const bool show_cancel = !wizard_ && page_ == Page::WanxiangUpdate &&
+    const bool show_cancel = (wizard_ || page_ == Page::WanxiangUpdate) &&
         (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling || phase == ModelPhase::Ready);
     ShowWindow(cancel_, show_cancel ? SW_SHOW : SW_HIDE);
     EnableWindow(cancel_, show_cancel && (phase == ModelPhase::Downloading || phase == ModelPhase::Ready));
@@ -1889,7 +1893,8 @@ class SettingsCenter {
   }
 
   bool CanNavigate(Page page) const {
-    return ready_ || page == Page::Schemas || page == Page::Data || page == Page::About;
+    return ready_ || page == Page::Schemas || page == Page::Data || page == Page::About ||
+           page == Page::WanxiangUpdate;
   }
 
   void Navigate(Page page) {
@@ -2843,36 +2848,242 @@ class SettingsCenter {
       SetStatus(L"设置尚未应用", StatusKind::Info);
     UpdateChrome();
   }
+  static std::wstring FontSummary(const weasel::font_preview::FontOrder& order) {
+    if (order.families.empty()) return L"跟随系统";
+    const auto& names = order.families;
+    return names.size() == 1 ? names.front() :
+        names.front() + L"  ·  共 " + std::to_wstring(names.size()) + L" 款";
+  }
+  int CheckedFont(const std::wstring& name) const {
+    const int index = font_order_.Index(name);
+    const auto alias = font_english_names_.find(name);
+    return index < 0 && alias != font_english_names_.end() ? font_order_.Index(alias->second) : index;
+  }
+  void FilterFonts() {
+    if (!font_available_) return;
+    const auto filter = weasel::app_discovery::Fold(font_query_);
+    SendMessageW(font_available_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(font_available_, LB_RESETCONTENT, 0, 0);
+    font_visible_.clear();
+    for (const auto& name : font_families_) {
+      if (!filter.empty() && weasel::app_discovery::Fold(name).find(filter) == std::wstring::npos) {
+        const auto alias = font_english_names_.find(name);
+        if (alias == font_english_names_.end() ||
+            weasel::app_discovery::Fold(alias->second).find(filter) == std::wstring::npos) continue;
+      }
+      if (SendMessageW(font_available_, LB_ADDSTRING, 0,
+                       reinterpret_cast<LPARAM>(name.c_str())) >= 0)
+        font_visible_.push_back(name);
+    }
+    if (!font_visible_.empty()) SendMessageW(font_available_, LB_SETCURSEL, 0, 0);
+    SendMessageW(font_available_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(font_available_, nullptr, TRUE);
+  }
+  void ShowFontOrder(int selected) {
+    SendMessageW(font_ordered_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(font_ordered_, LB_RESETCONTENT, 0, 0);
+    for (const auto& name : font_order_.families)
+      SendMessageW(font_ordered_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+    if (!font_order_.families.empty())
+      SendMessageW(font_ordered_, LB_SETCURSEL,
+          (std::clamp)(selected, 0, static_cast<int>(font_order_.families.size()) - 1), 0);
+    SendMessageW(font_ordered_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(font_ordered_, nullptr, TRUE);
+    InvalidateRect(font_available_, nullptr, FALSE);
+  }
+  void CommitFontOrder(weasel::font_preview::FontOrder next, int selected) {
+    const auto face = next.Expression();
+    if (wtou8(face).size() > 1024 || !weasel::font_preview::Valid(face)) {
+      SetStatus(L"字体列表过长或名称无效，请先移除部分字体", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    SetFontFace(font_role_, face);
+    font_order_ = std::move(next);
+    ShowFontOrder(selected);
+    SetWindowTextW(font_summary_[font_role_], FontSummary(font_order_).c_str());
+    if (font_repair_) EnableWindow(font_repair_, FALSE);
+    SetStatus(L"设置尚未应用", StatusKind::Info);
+    FontChanged();
+  }
+  void EditFontOrder(HWND source, int row, int gap) {
+    const auto& names = source == font_available_ ? font_visible_ : font_order_.families;
+    if (row < 0 || static_cast<size_t>(row) >= names.size()) return;
+    const auto& name = names[row];
+    auto next = font_order_;
+    const int current = source == font_available_ ? CheckedFont(name) : row;
+    int selected = current;
+    if (gap < 0 && current >= 0) {
+      if (!next.Remove(current)) {
+        SetStatus(L"请至少保留一种字体，也可以恢复默认", StatusKind::Info);
+        UpdateChrome();
+        return;
+      }
+    } else {
+      if (gap < 0) gap = static_cast<int>(next.families.size());
+      selected = next.Place(current < 0 ? name : font_order_.families[current], gap);
+      if (selected < 0) return;
+      if (selected == current) { ShowFontOrder(selected); return; }
+    }
+    CommitFontOrder(std::move(next), selected);
+  }
+  void DrawFontRow(const DRAWITEMSTRUCT& item) {
+    const bool available = item.hwndItem == font_available_;
+    const auto& names = available ? font_visible_ : font_order_.families;
+    const bool selected = (item.itemState & ODS_SELECTED) != 0;
+    Fill(item.hDC, item.rcItem, selected ? palette_.selection : palette_.surface);
+    if (item.itemID >= names.size()) return;
+    const auto& name = names[item.itemID];
+    const int row = static_cast<int>(item.itemID);
+    RECT label = item.rcItem;
+    label.left += Px(6);
+    RECT mark = label;
+    mark.right = mark.left + Px(26);
+    if (available) {
+      const bool checked = CheckedFont(name) >= 0;
+      const LONG cy = (mark.top + mark.bottom) / 2;
+      RECT box{mark.left, cy - Px(8), mark.left + Px(16), cy + Px(8)};
+      Rounded(item.hDC, box, checked ? palette_.accent : palette_.surface,
+              checked ? palette_.accent : palette_.field_border, Px(4));
+      if (checked) settings_icons::Draw(item.hDC, Glyph::Check, box.left, box.top,
+                                         Px(16), palette_.on_accent);
+    } else {
+      Text(item.hDC, mark, std::to_wstring(row + 1), small_, palette_.muted);
+    }
+    label.left = mark.right;
+    label.right -= Px(5);
+    Text(item.hDC, label, name, font_, selected ? palette_.selected_text : palette_.ink);
+    if (item.itemState & ODS_FOCUS) DrawFocusRect(item.hDC, &item.rcItem);
+    const int gap = font_drag_.Gap();
+    if (!available && (row == gap || row + 1 == gap)) {
+      RECT line = item.rcItem;
+      if (row == gap) line.bottom = line.top + Px(2);
+      else line.top = line.bottom - Px(2);
+      Fill(item.hDC, line, palette_.accent);
+    }
+  }
+  void BuildFontOrder(const std::wstring& role_name, int width, int& y) {
+    namespace fp = weasel::font_preview;
+    const auto face = FontExpression(font_role_);
+    auto order = fp::FontOrder::Read(face);
+    if (!order) {
+      Label(L"当前字体配置无法解析，请先恢复该项默认字体。", kMargin, y, width, 30);
+      y += 38;
+      return;
+    }
+    if (font_families_.empty()) font_families_ = fp::InstalledFamilies(font_english_names_);
+    font_order_ = std::move(*order);
+    const auto& base = FontFace(general_base_style_, font_role_);
+    const auto legacy = fp::LegacyChoice(face, base);
+    if (!legacy.empty()) {
+      Label(L"旧版可能只将「" + legacy + L"」用于符号。", kMargin, y + 4, width - 146, 28);
+      font_repair_ = PageButton(L"修复旧版选择", kMargin + width - 140, y, 140, 32,
+          [this, legacy] {
+            auto restored = weasel::font_preview::FontOrder::Read(FontFace(general_base_style_, font_role_));
+            if (restored && restored->Place(legacy, 0) == 0)
+              CommitFontOrder(std::move(*restored), 0);
+          });
+      SetTip(font_repair_, L"恢复默认符号范围，将旧版选中的字体置顶。点击应用后保存。");
+      y += 40;
+    }
+    Label(L"勾选字体依次追加，拖到右侧可指定位置。缺字时按顺序查找。", kMargin, y, width, 28, false, true);
+    y += 30;
+    const int left = (width - 12) / 2, right = width - left - 12;
+    const int rx = kMargin + left + 12;
+    HWND search = Control(page_hwnd_, L"EDIT", font_query_, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"搜索已安装字体"));
+    SendMessageW(search, EM_SETLIMITTEXT, 128, 0);
+    Add(search, kMargin, y, left, 32);
+    actions_[search] = [this](WORD code, HWND ctl) {
+      if (code == EN_CHANGE) { font_query_ = ControlText(ctl); FilterFonts(); }
+    };
+    Label(role_name + L" · 使用顺序", rx, y + 4, right, 28, false, false, true);
+    y += 38;
+    const DWORD style = WS_TABSTOP | WS_VSCROLL | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED |
+                        LBS_NOINTEGRALHEIGHT | LBS_NOTIFY;
+    font_available_ = Control(page_hwnd_, L"LISTBOX", L"", style, WS_EX_CLIENTEDGE);
+    font_ordered_ = Control(page_hwnd_, L"LISTBOX", L"", style, WS_EX_CLIENTEDGE);
+    Add(font_available_, kMargin, y, left, 184);
+    Add(font_ordered_, rx, y, right, 184);
+    if (!font_available_ || !font_ordered_) return;
+    font_drag_.Attach(font_available_, font_ordered_, [this](HWND source, int row, int gap) {
+      EditFontOrder(source, row, gap);
+    });
+    FilterFonts();
+    ShowFontOrder(0);
+    y += 190;
+    PageButton(L"设为首选", kMargin, y, left, 30, [this] {
+      const int row = static_cast<int>(SendMessageW(font_available_, LB_GETCURSEL, 0, 0));
+      EditFontOrder(font_available_, row, 0);
+    });
+    const int cell = (right - 12) / 4;
+    const std::array<const wchar_t*, 4> actions{L"置顶", L"上移", L"下移", L"移除"};
+    for (int i = 0; i < 4; ++i) {
+      PageButton(actions[i], rx + i * (cell + 4), y, cell, 30, [this, i] {
+        int row = static_cast<int>(SendMessageW(font_ordered_, LB_GETCURSEL, 0, 0));
+        if (row < 0 || (i == 1 && row == 0)) return;
+        const int gaps[] = {0, row - 1, row + 2, -1};
+        EditFontOrder(font_ordered_, row, gaps[i]);
+      });
+    }
+    y += 38;
+    weasel::font_preview::Attributes attrs;
+    std::vector<weasel::font_preview::Mapping> mappings;
+    weasel::font_preview::Parse(face, attrs, mappings);
+    const std::vector<std::wstring> style_values{L"", L"italic", L"oblique"};
+    GeneralChoice(L"字形", {L"正常", L"斜体", L"倾斜"},
+        attrs.style == DWRITE_FONT_STYLE_ITALIC ? 1 : attrs.style == DWRITE_FONT_STYLE_OBLIQUE ? 2 : 0,
+        width, y, [this, style_values](int index) {
+          if (index < 0 || index >= 3) return;
+          SetFontFace(font_role_, weasel::font_preview::SetAttribute(
+              FontExpression(font_role_), false, style_values[index]));
+          BuildPage();
+        });
+    const std::vector<std::wstring> weight_values{L"thin", L"extra_light", L"light",
+        L"", L"medium", L"semi_bold", L"bold", L"extra_bold", L"black", L"extra_black"};
+    const std::vector<DWRITE_FONT_WEIGHT> weights{DWRITE_FONT_WEIGHT_THIN,
+        DWRITE_FONT_WEIGHT_EXTRA_LIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_BLACK, DWRITE_FONT_WEIGHT_EXTRA_BLACK};
+    auto current_weight = std::find(weights.begin(), weights.end(), attrs.weight);
+    GeneralChoice(L"字重", {L"极细", L"特细", L"细", L"正常", L"中等", L"半粗", L"粗", L"特粗", L"黑", L"特黑"},
+        current_weight == weights.end() ? 3 : static_cast<int>(current_weight-weights.begin()),
+        width, y, [this, weight_values](int index) {
+          if (index < 0 || index >= static_cast<int>(weight_values.size())) return;
+          SetFontFace(font_role_, weasel::font_preview::SetAttribute(
+              FontExpression(font_role_), true, weight_values[index]));
+          BuildPage();
+        });
+  }
   void BuildFonts(int width, int& y) {
     Label(L"字体与字号", kMargin, y, width, 27, false, false, true);
     y += 32;
-    if (font_families_.empty()) font_families_ = weasel::font_preview::InstalledFamilies();
     auto fonts = FontSeed();
     const std::array<const wchar_t*, 3> roles{L"候选文字", L"候选序号", L"注释文字"};
-    const int label_width = 88, point_width = 64, gap = 8, reset_width = 30;
+    const int label_width = 120, point_width = 64, gap = 8, reset_width = 30;
     for (size_t role = 0; role < roles.size(); ++role) {
-      Label(roles[role], kMargin, y + 4, label_width, 28);
-      const auto primary = weasel::font_preview::Primary(FontFace(fonts, role));
-      auto choices = font_families_;
-      if (std::find(choices.begin(), choices.end(), primary) == choices.end())
-        choices.insert(choices.begin(), primary);
-      const auto selected = std::find(choices.begin(), choices.end(), primary);
+      const bool open = font_picker_open_ && font_role_ == role;
+      IconButton(open ? Glyph::ChevronDown : Glyph::ChevronRight, roles[role], kMargin,
+          y, label_width - gap, 32, [this, role] {
+            font_picker_open_ = !font_picker_open_ || font_role_ != role;
+            font_role_ = role;
+            font_query_.clear();
+            BuildPage();
+          }, open ? ButtonKind::Primary : ButtonKind::Normal);
+      const auto order = weasel::font_preview::FontOrder::Read(FontFace(fonts, role));
+      const auto summary = order ? FontSummary(*order) : L"请检查字体配置";
       const int family_width = (std::max)(70, width - label_width - point_width - gap*4 - 2*reset_width - 24);
-      Combo(choices, static_cast<int>(selected-choices.begin()), kMargin+label_width, y,
-          family_width, true, [this, role, choices](int index) {
-            if (index < 0 || index >= static_cast<int>(choices.size())) return;
-            const auto face = weasel::font_preview::ReplacePrimary(FontExpression(role), choices[index]);
-            SetFontFace(role, face);
-            // Keep the selected combo, keyboard focus and scroll position.
-            // Only the optional expression editor and preview need updating.
-            if (font_expression_edits_[role]) {
-              // WM_SETTEXT can synchronously emit EN_CHANGE and replace
-              // the draft string. Keep the message buffer independent.
-              const auto expression = face;
-              SetWindowTextW(font_expression_edits_[role], expression.c_str());
-            }
-            FontChanged();
-          });
+      font_summary_[role] = Control(page_hwnd_, L"STATIC", summary,
+          SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS | SS_NOTIFY);
+      Add(font_summary_[role], kMargin+label_width, y+5, family_width, 28);
+      actions_[font_summary_[role]] = [this, role](WORD code, HWND) {
+        if (code == STN_CLICKED) {
+          font_role_ = role;
+          font_picker_open_ = true;
+          font_query_.clear();
+          BuildPage();
+        }
+      };
       const int family_reset_x = kMargin + label_width + family_width + gap;
       const auto reset_face = IconButton(Glyph::Refresh, L"", family_reset_x, y, reset_width, 32,
           [this, role] { ResetFontField(role, false); });
@@ -2899,116 +3110,11 @@ class SettingsCenter {
       SetTip(reset_point, std::wstring(L"恢复默认") + roles[role] + L"字号");
       y += 40;
     }
-    {
-      IconButton(Glyph::Sliders, font_advanced_ ? L"收起字体高级设置" : L"字体回退与字重",
-          kMargin, y, 176, 32, [this] { font_advanced_ = !font_advanced_; BuildPage(); });
-      y += 40;
-      if (font_advanced_) {
-        Label(L"可按顺序设置回退字体、字重、字形及 Unicode 范围；逗号分隔字体。",
-            kMargin, y, width, 40, false, true);
-        y += 44;
-        for (size_t role = 0; role < roles.size(); ++role) {
-          Label(roles[role], kMargin, y+4, label_width, 30);
-          auto input = Control(page_hwnd_, L"EDIT", FontExpression(role),
-              WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
-          if (input) {
-            font_expression_edits_[role] = input;
-            SendMessageW(input, EM_SETLIMITTEXT, 1024, 0);
-            actions_[input] = [this, role](WORD code, HWND ctl) {
-              if (code != EN_CHANGE) return;
-              SetFontFace(role, ControlText(ctl));
-              FontChanged();
-            };
-            Add(input, kMargin+label_width, y, width-label_width, 32);
-            SetTip(input, L"示例：Microsoft YaHei:bold, LXGW WenKai:4e00:9fff");
-          }
-          y += 39;
-        }
-        // Easy append of an installed fallback without entering its name.
-        GeneralChoice(L"回退目标", {roles[0], roles[1], roles[2]},
-            static_cast<int>(font_fallback_role_), width, y,
-            [this](int index) {
-              if (index >= 0 && index < 3) { font_fallback_role_ = index; BuildPage(); }
-            });
-        weasel::font_preview::Attributes attrs;
-        std::vector<weasel::font_preview::Mapping> mappings;
-        weasel::font_preview::Parse(FontFace(fonts, font_fallback_role_), attrs, mappings);
-        const std::vector<std::wstring> style_values{L"", L"italic", L"oblique"};
-        GeneralChoice(L"字形", {L"正常", L"斜体", L"倾斜"},
-            attrs.style == DWRITE_FONT_STYLE_ITALIC ? 1 : attrs.style == DWRITE_FONT_STYLE_OBLIQUE ? 2 : 0,
-            width, y, [this, style_values](int index) {
-              if (index < 0 || index >= 3) return;
-              SetFontFace(font_fallback_role_, weasel::font_preview::SetAttribute(
-                  FontExpression(font_fallback_role_), false, style_values[index]));
-              BuildPage();
-            });
-        const std::vector<std::wstring> weight_values{L"thin", L"extra_light", L"light",
-            L"", L"medium", L"semi_bold", L"bold", L"extra_bold", L"black", L"extra_black"};
-        const std::vector<DWRITE_FONT_WEIGHT> weights{DWRITE_FONT_WEIGHT_THIN,
-            DWRITE_FONT_WEIGHT_EXTRA_LIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD,
-            DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_BLACK, DWRITE_FONT_WEIGHT_EXTRA_BLACK};
-        auto current_weight = std::find(weights.begin(), weights.end(), attrs.weight);
-        GeneralChoice(L"字重", {L"极细", L"特细", L"细", L"正常", L"中等", L"半粗", L"粗", L"特粗", L"黑", L"特黑"},
-            current_weight == weights.end() ? 3 : static_cast<int>(current_weight-weights.begin()),
-            width, y, [this, weight_values](int index) {
-              if (index < 0 || index >= static_cast<int>(weight_values.size())) return;
-              SetFontFace(font_fallback_role_, weasel::font_preview::SetAttribute(
-                  FontExpression(font_fallback_role_), true, weight_values[index]));
-              BuildPage();
-            });
-        Label(L"回退字符范围（可留空）", kMargin, y, width, 26);
-        y += 28;
-        for (int endpoint = 0; endpoint < 2; ++endpoint) {
-          const int cell = (width-12)/2;
-          const auto input = Control(page_hwnd_, L"EDIT", font_fallback_range_[endpoint],
-              WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
-          if (input) {
-            SendMessageW(input, EM_SETLIMITTEXT, 6, 0);
-            SendMessageW(input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
-                endpoint == 0 ? L"起始：4e00" : L"结束：9fff"));
-            actions_[input] = [this, endpoint](WORD code, HWND ctl) {
-              if (code == EN_CHANGE) font_fallback_range_[endpoint] = ControlText(ctl);
-            };
-            Add(input, kMargin+endpoint*(cell+12), y, cell, 32);
-          }
-        }
-        y += 40;
-        if (!font_families_.empty()) {
-          const int button_width = 92;
-          Combo(font_families_, (std::min)(font_fallback_index_, static_cast<int>(font_families_.size())-1),
-              kMargin, y, width-button_width-10, true, [this](int index) {
-                if (index >= 0) font_fallback_index_ = index;
-              });
-          PageButton(L"追加回退", kMargin+width-button_width, y, button_width, 32, [this] {
-            if (font_fallback_index_ < 0 ||
-                font_fallback_index_ >= static_cast<int>(font_families_.size())) return;
-            const auto face = FontExpression(font_fallback_role_);
-            UINT32 first = 0, last = 0x10ffff;
-            if (!weasel::font_preview::Range(font_fallback_range_[0], 0, first) ||
-                !weasel::font_preview::Range(font_fallback_range_[1], 0x10ffff, last) || first > last) {
-              SetStatus(L"字符范围无效，请填写 0–10ffff 的十六进制值", StatusKind::Error);
-              UpdateChrome();
-              return;
-            }
-            auto next = face + L"," + font_families_[font_fallback_index_];
-            if (!font_fallback_range_[0].empty() || !font_fallback_range_[1].empty())
-              next += L":" + font_fallback_range_[0] + L":" + font_fallback_range_[1];
-            if (wtou8(next).size() > 1024) {
-              SetStatus(L"字体回退链过长", StatusKind::Error); UpdateChrome(); return;
-            }
-            SetFontFace(font_fallback_role_, next);
-            font_fallback_range_ = {};
-            BuildPage();
-          });
-          y += 40;
-        }
-      }
-    }
+    if (font_picker_open_) BuildFontOrder(roles[font_role_], width, y);
     // All three roles preview in the same embedded control, at their draft
     // sizes. Zero-sized labels/comments are intentionally not drawn.
-    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC", L"聪明的输入法懂我心意",
-        SS_OWNERDRAW | SS_NOPREFIX);
+    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC",
+        weasel::font_preview::kCandidateSample, SS_OWNERDRAW | SS_NOPREFIX);
     Add(font_preview_hwnd_, kMargin, y, width, 130);
     y += 142;
   }
@@ -3334,6 +3440,13 @@ class SettingsCenter {
     BehaviorChoice("inline_preedit", L"行内预编辑", on_off, width, y,
         L"应用专属行内预编辑优先；全屏横排或竖直候选窗口不启用行内预编辑。");
     GeneralSection(L"候选窗口交互", width, y);
+    BehaviorChoice(
+        "inline_candidate_anchor", L"候选窗对齐",
+        {{"auto", L"自动"},
+         {"preedit_start", L"预编辑起点"},
+         {"caret", L"输入光标"}},
+        width, y,
+        L"仅在行内预编辑时生效。选预编辑起点后，拼音变长时候选窗仍对齐开头。");
     BehaviorChoice("paging_on_scroll", L"鼠标滚轮行为",
         {{"true", L"翻页"}, {"false", L"逐项选择"}}, width, y);
     BehaviorChoice("hover_type", L"鼠标悬停行为",
@@ -4023,18 +4136,21 @@ class SettingsCenter {
            });
   }
 
-  void RunResourceRequest(ResourceRequest request) {
+  void RunResourceRequest(ResourceRequest request,
+                          std::wstring success = L"资源已更新") {
     if (busy_) return;
     auto error = std::make_shared<std::string>();
     auto result = std::make_shared<resource_imports::Catalog>();
     const bool from_library = attach_target_.has_value();
     const auto revision = configurator_.WorkspaceRevision();
-    RunJob(L"正在更新构建资源并部署…",
+    RunJob(L"正在更新构建资源…",
            [this, request, error, result] {
              const int code = resource_imports::Apply(configurator_, request, *error);
              *result = resource_imports::ReadCatalog();
              return code;
-           }, [this, error, result, from_library, revision](bool ok) {
+           }, [this, error, result, from_library, revision,
+                success = std::move(success)](bool ok) {
+             const bool deployed = revision != configurator_.WorkspaceRevision();
              RefreshAfterResourceOperation(revision);
              resources_ = std::move(*result);
              resource_loaded_ = true;
@@ -4045,7 +4161,7 @@ class SettingsCenter {
                  scroll_ = 0;
                }
              }
-             SetStatus(ok ? L"构建资源已更新，部署验证通过" :
+             SetStatus(ok ? success + (deployed ? L" · 已部署" : L"") :
                        L"资源操作失败：" + u8tow(error->empty() ? "Maintenance unavailable" : *error),
                        ok ? StatusKind::Success : StatusKind::Error);
              if (!ok) MessageBoxW(hwnd_, status_.c_str(), L"词库导入", MB_OK | MB_ICONERROR);
@@ -4081,11 +4197,13 @@ class SettingsCenter {
     ResourceRequest request{ResourceAction::Import, resource.kind, scheme, resource.symbol, file, paths.front()};
     if (paths.size()>1)
       for (const auto& path : paths) request.imports.push_back({path.filename().u8string(),path});
-    RunResourceRequest(std::move(request));
+    RunResourceRequest(std::move(request),
+        L"已将 " + std::to_wstring(paths.size()) + L" 个文件挂载到「" +
+        u8tow(resource.label) + L"」");
   }
 
   void BuildResourceImports(int width, int& y) {
-    Heading(L"词库导入", L"从已部署的 EVO 构建声明中选择资源。导入文件保存在资源库，不修改原方案。",
+    Heading(L"词库导入", L"取消勾选可临时停用。移除挂载后，文件仍在资源库。",
             width, y);
     IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 34,
                [this] { ReloadResourceCatalog(true); });
@@ -4200,13 +4318,18 @@ class SettingsCenter {
                                          b.kind, id, b.symbol, b.file, {}});
                    });
           y += 32;
-          Label(u8tow(b.file), x + 22, y, inner - 22, 24, false, true);
+          const bool downloaded = asset != resources_.assets.end() && asset->downloaded;
+          Label(u8tow(b.file) + (downloaded ? L" · 方案附加包" : L""),
+                x + 22, y, inner - 22, 24, false, true);
           y += 28;
           auto replace = IconButton(Glyph::FileIn, L"重新导入", x, y, 100, 30,
                    [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });
           EnableWindow(replace, resource.importable);
           IconButton(Glyph::Unlink, L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
-            if (MessageBoxW(hwnd_, L"移除这个共享资源的挂载？文件仍保留在资源库。",
+            const auto prompt = b.kind == ResourceKind::Auxiliary
+                                    ? L"移除挂载并恢复方案的辅助码？文件仍保留在资源库。"
+                                    : L"移除这个共享资源的挂载？文件仍保留在资源库。";
+            if (MessageBoxW(hwnd_, prompt,
                             L"词库导入", MB_YESNO | MB_ICONQUESTION) == IDYES)
               RunResourceRequest({ResourceAction::RemoveBinding, b.kind, id, b.symbol, b.file, {}});
           });
@@ -4866,13 +4989,13 @@ class SettingsCenter {
   }
 
   void BuildWanxiangUpdate(int width, int& y) {
-    Heading(L"万象更新", L"从万象官方 EVO 资源更新语言模型。", width, y);
+    Heading(L"万象更新", L"从万象官方 EVO 资源更新语法模型。", width, y);
     const auto model = WeaselUserDataPath() / kEvoModelName;
     const int top = y;
     const int x = kMargin + 16, inner_width = width - 32;
     in_card_ = true;
     y += 16;
-    IconLabel(Glyph::Layers, L"语言模型（DLM）", x, y, inner_width, 28);
+    IconLabel(Glyph::Layers, L"语法模型（DLM）", x, y, inner_width, 28);
     y += 34;
     Label(model.wstring(), x, y, inner_width, 42, false, true, false, true);
     y += 48;
@@ -4903,7 +5026,7 @@ class SettingsCenter {
       y += 46;
     } else {
       const bool retry = model_has_result_ && model_result_ != ModelResult::Success;
-      IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
+      IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语法模型", x, y, 144, 34,
                  [this] { UpdateEvoModel(); }, ButtonKind::Primary);
       IconButton(Glyph::External, L"查看发布页", x + 154, y, 118, 34, [] {
         ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
@@ -4963,7 +5086,8 @@ class SettingsCenter {
           static_cast<int>(static_cast<std::uint64_t>(model_written_) * 1000 / model_total_) : 0;
       SendMessageW(model_progress_, PBM_SETPOS, position, 0);
     }
-    if (page_ == Page::WanxiangUpdate && (!busy_ || phase == ModelPhase::Installing)) {
+    if ((page_ == Page::WanxiangUpdate || (wizard_ && status_kind_ != StatusKind::Error)) &&
+        (!busy_ || phase == ModelPhase::Installing)) {
       if (phase == ModelPhase::Cancelling)
         SetStatus(L"正在停止模型下载…", StatusKind::Busy);
       else if (phase == ModelPhase::Ready)
@@ -5057,8 +5181,9 @@ class SettingsCenter {
         DWORD attributes = GetFileAttributesW(target.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
           return 1;
-        if (!MoveFileExW(staged.c_str(), target.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+        const DWORD flags = MOVEFILE_WRITE_THROUGH |
+            (replace_model_ ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (!MoveFileExW(staged.c_str(), target.c_str(), flags)) return 1;
         return 0;
       }, false);
       // Another process may have won the maintenance gate after our check.
@@ -5084,6 +5209,21 @@ class SettingsCenter {
     if (MessageBoxW(hwnd_, L"下载官方 DLM 模型并替换当前用户模型？下载期间可继续使用输入法和设置，关闭窗口将最小化并继续下载。",
                     L"万象更新", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return;
+    StartModelDownload(true);
+  }
+
+  void StartModelDownload(bool replace) {
+    if (busy_ || model_phase_.load() != ModelPhase::Idle) return;
+    // An upgrade must not replace a user's own model without confirmation.
+    // Also deny replacement at publication if a file appears mid-transfer.
+    const auto user = WeaselUserDataPath();
+    std::error_code ec;
+    if (!replace && fs::exists(user / kEvoModelName, ec)) {
+      SetStatus(L"已保留现有语法模型，可在万象更新中手动更新", StatusKind::Info);
+      UpdateChrome();
+      return;
+    }
+    replace_model_ = replace;
     // Held by the UI owner until download AND publication are finished.
     model_gate_ = std::make_unique<weasel::MaintenanceMutex>(L"WanxiangModelDownloadMutex");
     if (!*model_gate_) {
@@ -5091,7 +5231,6 @@ class SettingsCenter {
       SetStatus(L"已有模型下载任务正在运行", StatusKind::Info);
       return;
     }
-    const auto user = WeaselUserDataPath();
     const HWND window = hwnd_;
     model_has_result_ = false;
     model_result_ = ModelResult::File;
@@ -5101,12 +5240,15 @@ class SettingsCenter {
       if (FAILED(model_taskbar_->HrInit())) model_taskbar_.Release();
     }
     model_phase_.store(ModelPhase::Downloading);
-    BuildPage();
+    if (page_ == Page::WanxiangUpdate) BuildPage();
+    else UpdateDownloadUi();
     try {
       model_worker_ = std::thread([this, user, window] {
         try {
           std::error_code ec;
-          model_root_ = fs::canonical(user, ec);
+          // The finish page can launch before the first deployment creates AppData.
+          if (user == WanxiangDefaultUserDataPath()) fs::create_directories(user, ec);
+          if (!ec) model_root_ = fs::canonical(user, ec);
           if (!ec && fs::is_directory(model_root_, ec) && !ec) {
             const auto cache = model_root_ / L".wanxiang-model-download";
             fs::create_directory(cache, ec);
@@ -5401,6 +5543,11 @@ class SettingsCenter {
   }
 
   LRESULT DrawItem(const DRAWITEMSTRUCT& item) {
+    if (item.CtlType == ODT_LISTBOX && item.hwndItem &&
+        (item.hwndItem == font_available_ || item.hwndItem == font_ordered_)) {
+      DrawFontRow(item);
+      return TRUE;
+    }
     if (item.CtlType == ODT_COMBOBOX) {
       const bool edit = (item.itemState & ODS_COMBOBOXEDIT) != 0;
       const bool selected = !edit && (item.itemState & ODS_SELECTED);
@@ -5424,7 +5571,7 @@ class SettingsCenter {
       const auto fonts = FontSeed();
       if (!weasel::font_preview::Draw(item.hDC, box, fonts, palette_.surface,
                                     palette_.ink, palette_.muted, static_cast<float>(Px(96)))) {
-        Text(item.hDC, box, L"聪明的输入法懂我心意", font_, palette_.ink);
+        Text(item.hDC, box, weasel::font_preview::kCandidateSample, font_, palette_.ink);
       }
       return TRUE;
     }
@@ -5607,6 +5754,18 @@ class SettingsCenter {
       case kActivateWanxiangSettings: {
         // Old launchers may still send action 2. Never foreground for it.
         if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
+        if (w == kDownloadModel || w == kInstallWithModel) {
+          close_after_maintenance_ = false;
+          if (busy_) {
+            deferred_settings_action_ = w;
+            return 0;
+          }
+          if (w == kDownloadModel && !wizard_ && !CurrentDirty() && IsWindowEnabled(hwnd_))
+            ChangePage(Page::WanxiangUpdate);
+          StartModelDownload(false);
+          // A download alone must not dismiss a running guide or discard edits.
+          if (w == kInstallWithModel) w = 3;
+        }
         if (w == 0 || w == 1) {
           // Reopening regular settings cancels a pending window close, not
           // the engine work. Retain a dictionary shortcut even when ordinary
@@ -5629,7 +5788,7 @@ class SettingsCenter {
         }
         if (!busy_ && top == hwnd_) {
           if (w == 3 && !wizard_ && DiscardChanges()) {
-            // Only /install sends action 3.
+            // Installer guide, with or without a concurrent model download.
             install_generation_ = InstallGeneration();
             deployment_pending_ = !ready_ || WanxiangDeploymentPending();
             wizard_ = true;
@@ -5732,7 +5891,7 @@ class SettingsCenter {
                          client.bottom - Px(kFooter) + 1};
         Fill(dc, footer_line, palette_.border);
         RECT status{Px(20), client.bottom - Px(kFooter) + 1,
-                    client.right - Px(IsWindowVisible(cancel_) ? 344 : 320), client.bottom};
+                    client.right - Px(IsWindowVisible(cancel_) ? (wizard_ ? 422 : 344) : 320), client.bottom};
         const COLORREF status_color = status_kind_ == StatusKind::Error ? palette_.error :
             status_kind_ == StatusKind::Success ? palette_.heading : palette_.muted;
         const wchar_t* mark = status_kind_ == StatusKind::Success ? L"✓" :
@@ -5761,7 +5920,7 @@ class SettingsCenter {
       }
       case WM_MEASUREITEM: {
         auto* item = reinterpret_cast<MEASUREITEMSTRUCT*>(l);
-        if (item && item->CtlType == ODT_COMBOBOX) {
+        if (item && (item->CtlType == ODT_COMBOBOX || item->CtlType == ODT_LISTBOX)) {
           item->itemHeight = Px(30);
           return TRUE;
         }
@@ -5911,7 +6070,7 @@ class SettingsCenter {
   StatusKind status_kind_ = StatusKind::Info;
   std::atomic<ModelPhase> model_phase_{ModelPhase::Idle};
   ModelResult model_result_ = ModelResult::File;  // UI reads only after joining.
-  bool model_has_result_ = false, model_install_deferred_ = false;
+  bool model_has_result_ = false, model_install_deferred_ = false, replace_model_ = false;
   std::thread model_worker_;
   std::unique_ptr<weasel::MaintenanceMutex> model_gate_;
   CComPtr<ITaskbarList3> model_taskbar_;
@@ -5959,12 +6118,16 @@ class SettingsCenter {
   weasel::UIStyle general_base_style_;
   std::array<std::wstring, 3> font_size_text_;
   std::vector<std::wstring> font_families_;
+  std::map<std::wstring, std::wstring> font_english_names_;
   HWND font_preview_hwnd_ = nullptr;
-  std::array<HWND, 3> font_expression_edits_{};
-  bool font_advanced_ = false;
-  size_t font_fallback_role_ = 0;
-  int font_fallback_index_ = 0;
-  std::array<std::wstring, 2> font_fallback_range_;
+  std::array<HWND, 3> font_summary_{};
+  HWND font_available_ = nullptr, font_ordered_ = nullptr, font_repair_ = nullptr;
+  size_t font_role_ = 0;
+  bool font_picker_open_ = false;
+  std::wstring font_query_;
+  std::vector<std::wstring> font_visible_;
+  weasel::font_preview::FontOrder font_order_;
+  weasel::font_preview::FontListDrag font_drag_;
   weasel::general::Settings general_original_, general_draft_;
   weasel::general::RegistrySettings registry_original_, registry_draft_;
   std::map<std::string, std::wstring> notification_choices_;
@@ -5992,7 +6155,8 @@ class SettingsCenter {
 };
 }  // namespace
 
-int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page) {
+int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page,
+                      bool download_model) {
   SettingsCenter center(configurator, installing, dictionary_page);
-  return center.Run();
+  return center.Run(download_model);
 }

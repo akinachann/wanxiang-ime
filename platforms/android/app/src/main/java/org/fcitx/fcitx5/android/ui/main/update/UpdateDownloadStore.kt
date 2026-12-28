@@ -4,7 +4,6 @@ package org.fcitx.fcitx5.android.ui.main.update
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.serialization.Serializable
@@ -64,7 +63,6 @@ internal object UpdateDownloadStore {
             }
             return null
         }
-        if (Build.VERSION.SDK_INT < 29) return null
         val uri = record.uri?.let(Uri::parse) ?: return null
         if (uri.scheme != "content" || uri.authority != "media" || uri.pathSegments.size != 3 ||
             uri.pathSegments[1] != "downloads" || uri.lastPathSegment?.toLongOrNull() == null) return null

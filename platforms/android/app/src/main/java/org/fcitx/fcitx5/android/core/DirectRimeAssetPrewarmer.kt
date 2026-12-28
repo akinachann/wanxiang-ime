@@ -3,7 +3,6 @@ package org.fcitx.fcitx5.android.core
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.system.ErrnoException
@@ -74,7 +73,7 @@ internal class DirectRimeAssetPrewarmer(private val context: Context, private va
         val activity = context.getSystemService(ActivityManager::class.java) ?: return 0
         val power = context.getSystemService(PowerManager::class.java) ?: return 0
         if (activity.isLowRamDevice || power.isPowerSaveMode ||
-            Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return 0
+            power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return 0
         val memory = ActivityManager.MemoryInfo().also(activity::getMemoryInfo)
         if (memory.lowMemory) return 0
         return (memory.availMem - maxOf(memory.threshold, memory.totalMem / 8)).coerceIn(0, MAX_BYTES)

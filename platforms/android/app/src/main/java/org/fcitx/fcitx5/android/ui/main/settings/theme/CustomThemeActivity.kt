@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.annotation.SuppressLint
 import androidx.appcompat.app.AlertDialog
@@ -248,7 +249,7 @@ class CustomThemeActivity : SettingsUiActivity() {
             setSelection(text?.length ?: 0)
             setSingleLine(true)
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.theme_name)
             .setView(input)
             .setPositiveButton(android.R.string.ok, null)
@@ -1217,7 +1218,7 @@ class CustomThemeActivity : SettingsUiActivity() {
                     pickNewSource = true
                 )
             } else {
-                MaterialAlertDialogBuilder(this@CustomThemeActivity)
+                SettingsEditorPageBuilder(this@CustomThemeActivity)
                     .setTitle(R.string.change_background_image)
                     .setItems(
                         arrayOf(
@@ -1523,7 +1524,7 @@ class CustomThemeActivity : SettingsUiActivity() {
             hint = getString(R.string.theme_name)
             isSingleLine = true
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.random_theme_copy)
             .setView(input)
             .setPositiveButton(android.R.string.ok, null)

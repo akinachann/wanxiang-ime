@@ -30,11 +30,10 @@ struct Tab {
     std::string label, replacement;
     size_t start, end;
     std::string alias;
-    std::vector<Tab> refinements{};
     bool operator==(const Tab& other) const {
         return label == other.label && replacement == other.replacement &&
                start == other.start && end == other.end &&
-               alias == other.alias && refinements == other.refinements;
+               alias == other.alias;
     }
 };
 struct RawInput { std::string text; int caret; };
@@ -60,7 +59,6 @@ public:
     // Candidate/tab indices belong to a particular snapshot, never a later composition.
     Snapshot action(int64_t generation, int64_t revision, int action, int index,
                     const std::string& value, bool statistics = false);
-    bool setCodeChoiceSecondLayer(bool enabled);
     std::optional<RawInput> rawInput(int64_t generation, int64_t revision);
     bool deploy();
     // True when the last forced deployment reported failures but left a usable workspace.
@@ -121,14 +119,13 @@ private:
     struct PickedCode {
         size_t start, end;
         bool usesFollowingByte;
-        std::vector<Tab> refinements;
     };
     struct {
         std::string input;  // Raw bytes belonging to the displayed snapshot.
         size_t caret = 0;
         int64_t optionsRevision = -1;
         std::vector<PickedCode> selected;
-        std::vector<Tab> primary;
+        std::vector<Tab> tabs;
     } picker_;
 #endif
     void clearSession();
@@ -166,7 +163,6 @@ private:
         std::string inputPrefix;
     };
     std::optional<SelectedCode> selectedCode_;
-    bool codeChoiceSecondLayer_ = true;
     std::optional<StatusCache> statusCache_;
     // Value-only list of the deployed workspace, invalidated before native finalize
     // and initialize. Never retain a RimeConfig or a core-owned pointer here.

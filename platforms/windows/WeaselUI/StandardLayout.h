@@ -30,6 +30,11 @@ class StandardLayout : public Layout {
     return _candidateCommentRects[id];
   };
   virtual CRect& GetCandidateRect(int id) { return _candidateRects[id]; }
+  const CandidateTextLayouts* GetCandidateTextLayouts(int id) const override {
+    return static_cast<size_t>(id) < _candidateTextLayouts.size()
+               ? &_candidateTextLayouts[id]
+               : nullptr;
+  }
   virtual CRect& GetStatusIconRect() { return _statusIconRect; };
   virtual CRect& GetContentRect() { return _contentRect; };
   virtual CRect& GetPrepageRect() { return _prePageRect; };
@@ -105,6 +110,8 @@ class StandardLayout : public Layout {
   std::vector<CSize> _candidateLabelSizes;
   std::vector<CSize> _candidateTextSizes;
   std::vector<CSize> _candidateCommentSizes;
+  std::vector<CandidateTextLayouts> _candidateTextLayouts;
+  CandidateLineMetrics _candidateLine;
 
   CSize _markTextSize;
 

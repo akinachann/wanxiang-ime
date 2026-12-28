@@ -95,6 +95,28 @@ struct IsToRoundStruct {
         Hemispherical(false) {}
 };
 
+struct CandidateLineMetrics {
+  int ascent = 0;
+  int descent = 0;
+
+  int height() const { return ascent + descent; }
+  void Include(const CandidateLineMetrics& other);
+};
+
+struct CandidateTextLayout {
+  ComPtr<IDWriteTextLayout> layout;
+  CandidateLineMetrics line;
+  int width = 0;
+  int left_inset = 0;
+  int top_inset = 0;
+};
+
+struct CandidateTextLayouts {
+  CandidateTextLayout label;
+  CandidateTextLayout text;
+  CandidateTextLayout comment;
+};
+
 struct D2D {
   // Construct without window; call AttachWindow when HWND is ready.
   D2D(UIStyle& style);
@@ -128,6 +150,11 @@ struct D2D {
                    size_t nCount,
                    PtTextFormat& pTextFormat,
                    LPSIZE lpSize);
+  static CandidateLineMetrics GetCandidateLineMetrics(
+      const PtTextFormat& format);
+  CandidateTextLayout LayoutCandidateText(const wstring& text,
+                                          const PtTextFormat& format,
+                                          int max_width);
   void SetFontFallback(PtTextFormat textFormat,
                        const std::vector<std::wstring>& fontVector);
   void ParseFontFace(const std::wstring& fontFaceStr,

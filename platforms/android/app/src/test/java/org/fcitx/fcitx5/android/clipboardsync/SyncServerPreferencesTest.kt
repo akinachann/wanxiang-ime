@@ -12,7 +12,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class SyncServerPreferencesTest {
     private fun prefs() = RuntimeEnvironment.getApplication()
         .getSharedPreferences("transport-fixture", Context.MODE_PRIVATE).apply { edit().clear().commit() }

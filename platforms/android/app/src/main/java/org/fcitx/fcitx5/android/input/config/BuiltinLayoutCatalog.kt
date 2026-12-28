@@ -98,6 +98,9 @@ internal object BuiltinLayoutCatalog {
         "7fe10daefcc8dfa3d87a4a59fd2fc78fc7d1a245a878ee3c8b43b9bcac930342",
         "60bf86d4aae92fadc263797ddc48e8421baf4057a1b1e8b981fc397ff3682655",
     )
+    private const val NINE_KEY_BOTTOM_WITH_LANGUAGE =
+        "0e4a69babad0b223c13ffeae766a636005648c3dcd57d835885e4a24378fd97b"
+
     private val oldBottomRows = mapOf(
         CHINESE_ID to oldTwentySixRows,
         ENGLISH_ID to oldTwentySixRows,
@@ -107,6 +110,7 @@ internal object BuiltinLayoutCatalog {
             "13d9b0ec8e185fe840ca76057419a6fea9273f59b0b7b62c2984598f71229af9",
             "d27f76434fd1498bfaa9ae7811b4f4cfe303b18449776e462b12d447e1d4d818",
             "ef32a740350e80a64e72cc8f0381b8afbde55352c10b71b7a18f54b1d5a8990b",
+            NINE_KEY_BOTTOM_WITH_LANGUAGE,
         ),
         "builtin-zh-14" to oldFourteenAndEighteenRows,
         "builtin-zh-17" to setOf(
@@ -285,8 +289,8 @@ internal object BuiltinLayoutCatalog {
                     "default" to presetRows,
                 )))
             }
-            // Nine-key has coordinated changes across all rows. Never apply its new bottom alone.
-            if (saved.id == "builtin-zh-9") return saved
+            // Older nine-key rows were updated together. The previous stock bottom can update on its own.
+            if (saved.id == "builtin-zh-9" && bottom?.let(::fingerprint) != NINE_KEY_BOTTOM_WITH_LANGUAGE) return saved
         }
         val updatedRows = savedRows.toMutableList()
         fun refreshRow(offsetFromEnd: Int, fingerprints: Set<String>) {

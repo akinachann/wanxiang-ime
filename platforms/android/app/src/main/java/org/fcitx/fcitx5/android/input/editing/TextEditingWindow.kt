@@ -153,7 +153,7 @@ class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(Tex
             }
             is KeyAction.DeleteSelectionAction -> service.deleteSelection()
             is KeyAction.LayoutSwitchAction -> windowManager.attachWindow(KeyboardWindow)
-            is KeyAction.LangSwitchAction -> service.sendStandaloneShiftTap()
+            is KeyAction.LangSwitchAction -> service.toggleKeyboardLanguage()
             is KeyAction.CapsAction -> service.sendDownUpKeyEvents(KeyEvent.KEYCODE_CAPS_LOCK)
             else -> Unit
         }

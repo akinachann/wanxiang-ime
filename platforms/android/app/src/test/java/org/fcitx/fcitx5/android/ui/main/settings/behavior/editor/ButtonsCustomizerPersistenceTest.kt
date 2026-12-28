@@ -21,9 +21,9 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class ButtonsCustomizerPersistenceTest {
-    @Test fun savingThenReopeningDoesNotRestoreTheRemovedDayNightControl() {
+    @Test fun savingThenReopeningOffersTheRemovedEmojiInTheAddList() {
         val context = RuntimeEnvironment.getApplication()
         val file = File(context.filesDir, "toolbar-test/config/ButtonsLayout.json")
         file.parentFile!!.mkdirs()
@@ -42,7 +42,7 @@ class ButtonsCustomizerPersistenceTest {
             val first = Robolectric.buildActivity(ButtonsCustomizerActivity::class.java).setup()
             try {
                 val items = ReflectionHelpers.getField<MutableList<ButtonsCustomizerActivity.ListItem>>(first.get(), "items")
-                val index = items.indexOfFirst { it is ButtonsCustomizerActivity.ListItem.ButtonItem && it.button.id == "theme_toggle" }
+                val index = items.indexOfFirst { it is ButtonsCustomizerActivity.ListItem.ButtonItem && it.button.id == "emoji" }
                 val button = items[index] as ButtonsCustomizerActivity.ListItem.ButtonItem
                 items[index] = button.copy(section = ButtonsCustomizerActivity.Section.AddButtons)
                 val menu = MenuBuilder(first.get())
@@ -50,12 +50,12 @@ class ButtonsCustomizerPersistenceTest {
                 first.get().onOptionsItemSelected(menu.getItem(0))
             } finally { first.pause().stop().destroy() }
             val saved = Json.decodeFromString<ButtonsLayoutConfig>(file.readText())
-            assertFalse(saved.displayedKawaiiBarButtons().any { it.id == "theme_toggle" })
+            assertFalse(saved.displayedKawaiiBarButtons().any { it.id == "emoji" })
             val reopened = Robolectric.buildActivity(ButtonsCustomizerActivity::class.java).setup()
             try {
                 val items = ReflectionHelpers.getField<List<ButtonsCustomizerActivity.ListItem>>(reopened.get(), "items")
-                assertFalse(items.filterIsInstance<ButtonsCustomizerActivity.ListItem.ButtonItem>().any { it.button.id == "theme_toggle" })
-                assertEquals(1, items.filterIsInstance<ButtonsCustomizerActivity.ListItem.AddButtonItem>().count { it.buttonDef.id == "theme_toggle" })
+                assertFalse(items.filterIsInstance<ButtonsCustomizerActivity.ListItem.ButtonItem>().any { it.button.id == "emoji" })
+                assertEquals(1, items.filterIsInstance<ButtonsCustomizerActivity.ListItem.AddButtonItem>().count { it.buttonDef.id == "emoji" })
             } finally { reopened.pause().stop().destroy() }
         } finally { ConfigProviders.provider = original }
     }

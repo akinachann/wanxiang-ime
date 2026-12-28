@@ -6,16 +6,12 @@ package org.fcitx.fcitx5.android.ui.main.settings
 
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.Settings
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -23,8 +19,6 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.RequiresApi
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
@@ -39,6 +33,7 @@ import org.fcitx.fcitx5.android.ui.main.MainViewModel
 import org.fcitx.fcitx5.android.ui.main.withSettingsPage
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.ExternalRimeStorage
+import org.fcitx.fcitx5.android.utils.launchAllFilesAccess
 import org.fcitx.fcitx5.android.utils.toast
 import timber.log.Timber
 
@@ -62,14 +57,8 @@ class AddonDirProfileManagerFragment : Fragment() {
 
     private val allFilesAccessLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (hasExternalStorageAccess()) pickDirectoryLauncher.launch(null)
+            if (Environment.isExternalStorageManager()) pickDirectoryLauncher.launch(null)
             else requireContext().toast(R.string.addon_dir_profile_all_files_permission_required)
-        }
-
-    private val legacyStoragePermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) pickDirectoryLauncher.launch(null)
-            else requireContext().toast(R.string.addon_dir_profile_storage_permission_required)
         }
 
     private val pickDirectoryLauncher =
@@ -108,43 +97,13 @@ class AddonDirProfileManagerFragment : Fragment() {
         super.onDestroyView()
     }
 
-    private fun hasExternalStorageAccess(): Boolean = when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-        ExternalRimeStorage.Access.LegacyPermission -> ContextCompat.checkSelfPermission(
-            requireContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
-        ExternalRimeStorage.Access.Unsupported -> false
-        ExternalRimeStorage.Access.AllFilesPermission ->
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
-    }
-
     private fun pickExternalDirectory() {
-        if (hasExternalStorageAccess()) {
+        if (Environment.isExternalStorageManager()) {
             pickDirectoryLauncher.launch(null)
             return
         }
-        when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-            ExternalRimeStorage.Access.LegacyPermission ->
-                legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            ExternalRimeStorage.Access.Unsupported ->
-                requireContext().toast(R.string.addon_dir_profile_android10_unsupported)
-            ExternalRimeStorage.Access.AllFilesPermission -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestAllFilesAccess()
-            }
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun requestAllFilesAccess() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:${requireContext().packageName}")
-        )
-        runCatching { allFilesAccessLauncher.launch(intent) }.onFailure {
-            runCatching {
-                allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }.onFailure {
-                requireContext().toast(it)
-            }
+        runCatching { allFilesAccessLauncher.launchAllFilesAccess() }.onFailure {
+            requireContext().toast(it)
         }
     }
 
@@ -256,7 +215,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(R.string.addon_dir_profile_create)
             .setView(input)
             .setNegativeButton(android.R.string.cancel, null)
@@ -267,7 +226,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val value = input.text?.toString()?.trim().orEmpty()
                 if (value.isNotEmpty()) {
-                    if (externalPath != null && !hasExternalStorageAccess()) {
+                    if (externalPath != null && !Environment.isExternalStorageManager()) {
                         pickExternalDirectory()
                         return@setPositiveButton
                     }
@@ -288,7 +247,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(R.string.addon_dir_profile_rename)
             .setView(input)
             .setNegativeButton(android.R.string.cancel, null)
@@ -326,7 +285,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             getString(R.string.addon_dir_profile_rename),
             getString(R.string.delete)
         )
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(item.name)
             .setItems(options) { _, which ->
                 when (which) {

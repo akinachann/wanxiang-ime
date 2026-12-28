@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [Config.OLDEST_SDK])
 class LayoutEditorResultStoreTest {
     private fun result(request: Intent, value: String = "changed") = ActivityResult(Activity.RESULT_OK,
         LayoutEditorResultStore.attachRequestToken(request, Intent()

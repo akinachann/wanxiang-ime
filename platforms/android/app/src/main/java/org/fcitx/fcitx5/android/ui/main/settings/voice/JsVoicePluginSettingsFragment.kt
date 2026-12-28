@@ -26,6 +26,9 @@ import org.fcitx.fcitx5.android.input.voice.js.JsVoicePluginStore
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceProviders
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceServices
 import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSettingsStore
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSelection
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceScript
+import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 
 /**
@@ -41,6 +44,10 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
 
     private var pluginId = ""
     private var loaded = false
+    private var voiceSpec: JsVoiceProviders.Spec? = null
+    private var sourceDigest = ""
+    // Voice credentials are never put into Preference, a Bundle, or a plaintext preference file.
+    private val pendingSecrets = mutableMapOf<String, String>()
     private val secretStates = mutableMapOf<String, JsVoiceSettingsStore.SecretState>()
     private var refreshOverview: (() -> Unit)? = null
 
@@ -90,15 +97,22 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
 
     override fun onDestroyView() {
         loaded = false
+        pendingSecrets.clear()
         refreshOverview = null
         super.onDestroyView()
     }
 
     private fun load() {
+        pendingSecrets.clear()
+        val spec = JsVoiceProviders.specOf(pluginId) ?: return
+        voiceSpec = spec.takeIf { it.hasVoice }
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val fields = JsVoiceProviders.describe(pluginId)
+                    val script = JsVoiceProviders.readScript(spec)
+                    check(script.isNotBlank())
+                    val digest = JsVoicePluginStore.digest(script.toByteArray())
+                    val fields = JsVoiceScript.describe(script, java.util.Locale.getDefault().toLanguageTag(), strict = spec.hasVoice)
                     val states = fields.filter { it.isSecret }.associate { field ->
                         field.key to JsVoiceSettingsStore.secretState(pluginId, field.key)
                     }
@@ -109,11 +123,13 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
                             excludePluginId = pluginId,
                         )
                     } else emptyList()
-                    Triple(fields, states, catalog)
+                    digest to Triple(fields, states, catalog)
                 }
             }
             if (!isAdded) return@launch
-            result.onSuccess { (fields, states, catalog) ->
+            result.onSuccess { (digest, form) ->
+                sourceDigest = digest
+                val (fields, states, catalog) = form
                 secretStates.clear()
                 secretStates.putAll(states)
                 serviceCatalog = catalog
@@ -143,7 +159,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         refreshOverview = null
         val screen = preferenceScreen ?: return
         screen.removeAll()
-        if (fields.isEmpty()) {
+        if (fields.isEmpty() && voiceSpec == null) {
             showPlaceholder(getString(R.string.js_voice_settings_empty))
             appendHostPermissionEntry()
             appendSourceEntries()
@@ -178,7 +194,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
             val preference = createPreference(field, values) {
                 JsVoiceFields.defaultsAfterChange(fields, field.key, values).forEach { (key, value) ->
                     values[key] = value
-                    JsVoiceSettingsStore.setValue(pluginId, key, value)
+                    saveToolValue(key, value)
                     rendered.firstOrNull { it.first.key == key }?.let { (dependent, target) ->
                         when (target) {
                             is EditTextPreference -> target.text = value
@@ -199,9 +215,65 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
             rendered += field to preference
         }
         refreshVisibility(rendered, values)
+        voiceSpec?.let { spec ->
+            screen.addPreference(Preference(requireContext()).apply {
+                key = "js_voice_save"
+                isPersistent = false
+                isIconSpaceReserved = false
+                setTitle(R.string.voice_save)
+                setSummary(R.string.voice_save_hint)
+                setOnPreferenceClickListener {
+                    confirmVoiceSave(spec, fields, values.toMap())
+                    true
+                }
+            })
+        }
         appendHostPermissionEntry()
         appendSourceEntries()
         appendRemoveEntry()
+    }
+
+    private fun saveToolValue(key: String, value: String) {
+        // Text tools keep immediate persistence. Voice edits remain a draft until confirmation.
+        if (voiceSpec == null) JsVoiceSettingsStore.setValue(pluginId, key, value)
+    }
+
+    private fun confirmVoiceSave(
+        spec: JsVoiceProviders.Spec,
+        fields: List<JsVoiceField>,
+        values: Map<String, String>,
+    ) {
+        val invalid = JsVoiceFields.invalidVoiceField(pluginId, fields, values, spec.hosts, serviceCatalog) {
+            secretStates[it] == JsVoiceSettingsStore.SecretState.READY
+        }
+        if (invalid != null) {
+            toast(getString(R.string.voice_invalid_field, invalid.label))
+            return
+        }
+        val context = requireContext()
+        val themed = SettingsUiPreferences.themedContext(context, SettingsUiPreferences.read(context))
+        MaterialAlertDialogBuilder(themed)
+            .setTitle(R.string.js_voice_network_title)
+            .setMessage(getString(R.string.js_voice_network_message, spec.label, spec.hosts.sorted().joinToString("\n")))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.voice_save) { _, _ ->
+                val edits = pendingSecrets.toMap()
+                val digest = sourceDigest
+                val catalog = serviceCatalog
+                preferenceScreen?.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            JsVoiceSelection.save(spec, digest, fields, values, edits, catalog)
+                        }.getOrDefault(false)
+                    }
+                    preferenceScreen?.isEnabled = true
+                    if (saved) {
+                        toast(getString(R.string.voice_saved))
+                        load()
+                    } else toast(getString(R.string.voice_save_failed))
+                }
+            }.show()
     }
 
     private fun toast(message: String) = Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
@@ -393,7 +465,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         setOnPreferenceChangeListener { preference, newValue ->
             val value = (newValue as? String).orEmpty()
             values[field.key] = value
-            JsVoiceSettingsStore.setValue(pluginId, field.key, value)
+            saveToolValue(field.key, value)
             (preference as EditTextPreference).text = value
             preference.summary = describe(field, value)
             onChanged()
@@ -418,7 +490,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         setOnPreferenceChangeListener { preference, newValue ->
             val value = (newValue as? String).orEmpty()
             values[field.key] = value
-            JsVoiceSettingsStore.setValue(pluginId, field.key, value)
+            saveToolValue(field.key, value)
             (preference as EditTextPreference).text = value
             preference.summary = describe(field, value)
             onChanged()
@@ -448,7 +520,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         setOnPreferenceChangeListener { preference, newValue ->
             val value = (newValue as? String).orEmpty()
             values[field.key] = value
-            JsVoiceSettingsStore.setValue(pluginId, field.key, value)
+            saveToolValue(field.key, value)
             (preference as ListPreference).value = value
             preference.summary = describe(field, value)
             onChanged()
@@ -484,7 +556,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         setOnPreferenceChangeListener { preference, newValue ->
             val value = (newValue as? String).orEmpty()
             values[field.key] = value
-            JsVoiceSettingsStore.setValue(pluginId, field.key, value)
+            saveToolValue(field.key, value)
             (preference as ListPreference).value = value
             preference.summary = describe(field, value)
             onChanged()
@@ -512,7 +584,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         setOnPreferenceChangeListener { _, newValue ->
             val enabled = newValue as? Boolean ?: false
             values[field.key] = enabled.toString()
-            JsVoiceSettingsStore.setValue(pluginId, field.key, enabled.toString())
+            saveToolValue(field.key, enabled.toString())
             onChanged()
             true
         }
@@ -537,6 +609,14 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
             }
             setOnPreferenceChangeListener { preference, newValue ->
                 val value = (newValue as? String).orEmpty()
+                if (voiceSpec != null) {
+                    pendingSecrets[field.key] = value.trim()
+                    secretStates[field.key] = if (value.isBlank()) JsVoiceSettingsStore.SecretState.MISSING
+                        else JsVoiceSettingsStore.SecretState.READY
+                    preference.summary = secretSummary(field)
+                    refreshOverview?.invoke()
+                    return@setOnPreferenceChangeListener false
+                }
                 preference.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val (saved, state) = withContext(Dispatchers.IO) {
@@ -554,6 +634,7 @@ class JsVoicePluginSettingsFragment : PaddingPreferenceFragment() {
         }
 
     private fun secretSummary(field: JsVoiceField): String {
+        if (pendingSecrets[field.key]?.isNotBlank() == true) return getString(R.string.voice_secret_pending)
         val state = getString(when (secretStates[field.key] ?: JsVoiceSettingsStore.SecretState.MISSING) {
             JsVoiceSettingsStore.SecretState.READY -> R.string.js_voice_secret_set
             JsVoiceSettingsStore.SecretState.MISSING -> R.string.js_voice_secret_unset

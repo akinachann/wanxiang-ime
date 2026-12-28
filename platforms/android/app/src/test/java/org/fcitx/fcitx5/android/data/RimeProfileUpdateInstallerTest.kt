@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class RimeProfileUpdateInstallerTest {
     @get:Rule val temporary = TemporaryFolder()
 

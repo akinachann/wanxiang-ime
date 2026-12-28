@@ -137,7 +137,7 @@
     <string name="open_link">열기</string>
     <string name="dial">전화 걸기</string>
     <string name="upload">업로드</string>
-    <string name="symbol_panel_style">기호 패널 스타일</string>
+    <string name="symbol_panel_style">카테고리 표시줄 위치</string>
     <string name="symbol_panel_style_sidebar">왼쪽</string>
     <string name="symbol_panel_style_bottom_bar">하단 바</string>
     <string name="web_editor_bridge_pairing_code">페어링 코드: %1$s\nPC에서 편집기 주소를 열고 이 6자리 코드를 입력하세요.</string>
@@ -216,7 +216,6 @@
     <string name="symbol_catalog_import">가져오기</string>
     <string name="symbol_catalog_import_ok">가져온 후 선택했습니다: %1$s</string>
     <string name="symbol_catalog_import_failed">가져오기 실패: 올바른 기호 목록이 아닙니다</string>
-    <string name="symbol_catalog_dir_hint">사용자 목록 저장 위치:\n%1$s</string>
     <string name="text_keyboard_layout_add_child_layout">하위 레이아웃 추가</string>
     <string name="text_keyboard_layout_child_layout_name_hint">하위 레이아웃 이름</string>
     <string name="text_keyboard_layout_child_layout_name_empty">하위 레이아웃 이름은 비워 둘 수 없습니다</string>
@@ -289,7 +288,7 @@
     <string name="settings_group_appearance">외관</string>
     <string name="settings_group_appearance_summary">테마, 아이콘 및 글꼴</string>
     <string name="settings_group_convenience">편의 기능</string>
-    <string name="settings_group_convenience_summary">클립보드, 텍스트 편집, 이모지 및 기호</string>
+    <string name="settings_group_convenience_summary">클립보드, 텍스트 편집 및 플러그인</string>
     <string name="settings_group_data">데이터 및 백업</string>
     <string name="settings_group_data_summary">가져오기, 내보내기 및 사용자 데이터 디렉터리</string>
     <string name="settings_group_advanced">고급</string>

@@ -42,7 +42,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK, 35], qualifiers = "w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class MacroAppActionTest {
     @Test fun selectingInputStatisticsReturnsTheExecutableActionId() {

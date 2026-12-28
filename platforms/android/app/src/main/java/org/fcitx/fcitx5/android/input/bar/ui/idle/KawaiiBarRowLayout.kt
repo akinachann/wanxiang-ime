@@ -90,9 +90,10 @@ class KawaiiBarRowLayout(context: Context) : ViewGroup(context) {
         val heightMode = MeasureSpec.getMode(heightMeasureSpec)
 
         val viewport = (widthSize - paddingLeft - paddingRight).coerceAtLeast(0)
+        val visibleButtonCount = (0 until childCount).count { getChildAt(it).visibility != View.GONE }
         val metrics = resolveKawaiiBarRowMetrics(
             availableWidth = viewport,
-            buttonCount = childCount,
+            buttonCount = visibleButtonCount,
             spacing = buttonSpacing,
             minButtonWidth = minButtonWidth
         )

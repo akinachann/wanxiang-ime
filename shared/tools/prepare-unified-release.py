@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble one release from two tested platforms and identify meaningful changes."""
+"""Assemble one release from tested platform packages and identify meaningful changes."""
 import argparse
 import hashlib
 import html
@@ -14,6 +14,13 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 PLATFORMS = ("android", "windows")
+LINUX_PACKAGE_FORMATS = {
+    "Arch-Linux": ("-", "-x86_64", ".pkg.tar.zst"),
+    "Debian-trixie": ("_", "_amd64", ".deb"),
+    "Ubuntu-26.04": ("_", "_amd64", ".deb"),
+    "Debian-forky": ("_", "_amd64", ".deb"),
+    "Fedora-44": ("-", ".x86_64", ".rpm"),
+}
 # Only used to classify historical changes in release notes.
 LEGACY_LOCK_PATH = "shared/manifests/windows-evo-sdk.json"
 COMMON = {"shared/tools/bundle-wanxiang-scheme.py",
@@ -182,6 +189,8 @@ def product_path(path):
         return set()
     if path == LEGACY_LOCK_PATH:
         return set(PLATFORMS)
+    if path.startswith("platforms/linux/"):
+        return {"linux"}
     return affected(path)
 
 
@@ -199,7 +208,7 @@ def note_entry(subject, files):
     if kind in MAINTENANCE_TYPES or scope in MAINTENANCE_SCOPES:
         return "maintenance", title
     platforms = set().union(*(product_path(path) for path in files))
-    if len(platforms) == 2:
+    if len(platforms) > 1:
         return "common", title
     if platforms:
         return next(iter(platforms)), title
@@ -291,7 +300,7 @@ def upstream_notes(current, previous):
 
 def notes(repository, tag, target, previous_tag, manifest, previous=None):
     base = f"https://github.com/{repository}"
-    grouped = {p: [] for p in (*PLATFORMS, "common", "maintenance")}
+    grouped = {p: [] for p in (*PLATFORMS, "linux", "common", "maintenance")}
     revision = f"refs/tags/{previous_tag}..{target}" if previous_tag else target
     log_args = ["git", "log", "--no-merges", "--format=%H%x09%s"]
     if not previous_tag:
@@ -324,6 +333,16 @@ def notes(repository, tag, target, previous_tag, manifest, previous=None):
             rows += ["本平台无独立的前端功能改动。"]
         rows += [""]
 
+    if linux := manifest.get("linux"):
+        rows += ["### Linux", "", *limited(grouped["linux"])]
+        if grouped["linux"]:
+            rows += [""]
+        rows += [
+            f"- [{distro}]({base}/releases/download/{tag}/{filename})"
+            for distro, filename in linux["packages"].items()
+        ]
+        rows += ["", f"[Linux 源码版本]({base}/blob/{target}/platforms/linux/build-common.sh)", ""]
+
     if grouped["common"]:
         rows += ["**公共变更**", "", *limited(grouped["common"]), ""]
 
@@ -348,12 +367,35 @@ def notes(repository, tag, target, previous_tag, manifest, previous=None):
     return "\n".join(rows) + "\n"
 
 
-def stage_public_assets(output, apks, installer, manifest):
+def linux_packages(directory, version):
+    packages = {}
+    for distro, (separator, arch, extension) in LINUX_PACKAGE_FORMATS.items():
+        artifact = directory / f"fcitx5-wanxiang-{distro}-x86_64"
+        candidates = list(artifact.glob(f"*{extension}"))
+        prefix = f"fcitx5-wanxiang{separator}{version}-"
+        suffix = arch + extension
+        if len(candidates) != 1 or not candidates[0].is_file():
+            raise ValueError(f"Expected one Linux package for {distro}")
+        package = candidates[0]
+        revision = package.name.removeprefix(prefix).removesuffix(suffix)
+        if (not package.name.startswith(prefix) or not package.name.endswith(suffix)
+                or not re.fullmatch(r"[0-9][a-zA-Z0-9.+~]*", revision)
+                or package.stat().st_size == 0):
+            raise ValueError(f"Invalid {distro} Linux package: {package.name}")
+        packages[distro] = (package, f"{package.name.removesuffix(extension)}-{distro.lower()}{extension}")
+    return packages
+
+
+def stage_public_assets(output, apks, installer, manifest, linux=None):
     """Keep build receipts internal; publish only installables and the unified manifest."""
     output.mkdir(parents=True, exist_ok=True)
+    assets = [(source, source.name) for source in (*apks, installer)]
+    if linux:
+        assets.extend(linux.values())
+        manifest["linux"] = {"packages": {distro: name for distro, (_, name) in linux.items()}}
     packages = []
-    for source in (*apks, installer):
-        dest = output / source.name
+    for source, name in assets:
+        dest = output / name
         shutil.copyfile(source, dest)
         packages.append(dest)
     manifest["packages"] = {p.name: {"sha256": digest(p), "size": p.stat().st_size}
@@ -421,7 +463,8 @@ def assemble(args):
     prior_tag, previous = previous_release(args.repository, args.tag, args.source)
     manifest = {"schema_version": 1, "version": version, "source_commit": args.source,
                 "sources": common, **change_status(version, fingerprints(args.source, lock), previous)}
-    stage_public_assets(args.output, apks, installers[0], manifest)
+    linux = linux_packages(args.linux, version) if args.linux else None
+    stage_public_assets(args.output, apks, installers[0], manifest, linux)
     args.notes.write_text(notes(args.repository, args.tag, args.source, prior_tag, manifest, previous),
                           encoding="utf-8")
 
@@ -433,4 +476,5 @@ if __name__ == "__main__":
     parser.add_argument("--repository", required=True)
     for name in ("snapshot", "android", "windows", "output", "notes"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--linux", type=Path)
     assemble(parser.parse_args())

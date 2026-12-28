@@ -273,7 +273,6 @@
     <string name="grant_permission">権限の許可</string>
     <string name="expand_keypress_area">キー押下範囲を端まで拡張する</string>
     <string name="update_table">Tableの更新</string>
-    <string name="update_storage_permission_denied">ストレージ権限が拒否されました</string>
     <string name="update_invalid_download_url">無効なダウンロードURLです。</string>
     <string name="table_dict_replace_message">Tableの辞書\"%1$s\"は存在します。新しい辞書をインポートして置き換えることができます。</string>
     <string name="_cannot_be_empty">%1$s を空にできません</string>
@@ -768,8 +767,6 @@
     <string name="addon_dir_profile_use_external_path">外部パスを使用</string>
     <string name="addon_dir_profile_all_files_permission_required">先に「すべてのファイルへのアクセス」を許可してください</string>
     <string name="addon_dir_profile_external_dir_invalid">選択したディレクトリは使用できません</string>
-    <string name="addon_dir_profile_storage_permission_required">先にストレージへのアクセスを許可してください</string>
-    <string name="addon_dir_profile_android10_unsupported">Android 10 は外部 Rime ディレクトリに対応していません。アプリのデータディレクトリを使用してください。Android 11 以降ではこの機能を使用できます。</string>
     <string name="addon_dir_profile_open_failed">現在の Rime ディレクトリを開けません。パスとストレージへのアクセス権限を確認してください。</string>
     <string name="rime_restore_profile_title">Rime ディレクトリの復元：%1$s</string>
     <string name="rime_restore_original">元のディレクトリに復元\n%1$s</string>
@@ -800,4 +797,6 @@
     <string name="icon_theme_letter_keys">英字キー</string>
     <string name="icon_theme_numpad_keys">数字キー</string>
     <string name="rime_schema_switching">スキーマを切り替え中…</string>
+    <string name="show_voice_input_button">音声入力ボタンを表示する</string>
+    <string name="voice_input_finish">録音を終了</string>
 </resources>

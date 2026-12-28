@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppDialogTest {
     @Test fun keyboardCommitsGoIntoPluginTextFieldAndDismissNotifiesOnce() {
         val service = Robolectric.buildService(FcitxInputMethodService::class.java).get()

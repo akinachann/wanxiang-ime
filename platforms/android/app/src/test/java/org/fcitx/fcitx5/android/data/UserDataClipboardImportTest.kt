@@ -19,7 +19,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class, org.fcitx.fcitx5.android.testing.ShortCacheContextShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class, org.fcitx.fcitx5.android.testing.ShortCacheContextShadow::class])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class UserDataClipboardImportTest {
     private fun archive(entries: Map<String, ByteArray>): ByteArray {

@@ -134,9 +134,8 @@ object SettingsUiPreferences {
     }
 
     fun isColorSourceAvailable(source: String): Boolean = when (source) {
-        COLOR_SOURCE_KEYBOARD -> SettingsKeyboardColors.isAvailable()
         COLOR_SOURCE_SYSTEM -> systemDynamicColorsAvailable()
-        COLOR_SOURCE_MANUAL -> true
+        COLOR_SOURCE_KEYBOARD, COLOR_SOURCE_MANUAL -> true
         else -> false
     }
 
@@ -155,7 +154,7 @@ object SettingsUiPreferences {
         !usesKeyboardColors(selection) && selection.palette == PALETTE_SYSTEM && systemDynamicColorsAvailable()
 
     fun usesKeyboardColors(selection: Selection): Boolean =
-        selection.followKeyboardTheme && SettingsKeyboardColors.isAvailable()
+        selection.followKeyboardTheme
 
     fun applySurfaceOptions(context: Context, selection: Selection = read(context)) {
         if (selection.pureBlack && isDark(context, selection)) {

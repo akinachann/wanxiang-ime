@@ -31,7 +31,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
  * 画回未按下态——用户看到 Shift 灯灭了。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TextKeyboardCapsIconRefreshTest {
     private val layout = Json.parseToJsonElement(

@@ -1,0 +1,10 @@
+<resources>
+    <!-- Contrast with the white glyph is independent of the page's light or dark surface. -->
+    <color name="settings_icon_blue">#1672DC</color>
+    <color name="settings_icon_indigo">#6257CF</color>
+    <color name="settings_icon_red">#DD4748</color>
+    <color name="settings_icon_teal">#0B8897</color>
+    <color name="settings_icon_orange">#C66B0C</color>
+    <color name="settings_icon_green">#25894E</color>
+    <color name="settings_icon_slate">#687588</color>
+</resources>

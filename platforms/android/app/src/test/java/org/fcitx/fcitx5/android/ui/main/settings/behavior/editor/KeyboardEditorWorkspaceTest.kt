@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 
 /** Measures actual Android views: compilation cannot detect a zero-height inspector. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyboardEditorWorkspaceTest {
     private fun page(block: (Activity) -> Unit) {
         val controller = Robolectric.buildActivity(Activity::class.java)

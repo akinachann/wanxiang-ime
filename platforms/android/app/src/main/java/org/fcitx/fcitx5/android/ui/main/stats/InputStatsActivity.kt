@@ -23,6 +23,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textview.MaterialTextView
@@ -332,7 +333,7 @@ class InputStatsActivity : SettingsUiActivity() {
         val textReport = report(snapshot)
         val prefs=getSharedPreferences("input-stats-share",MODE_PRIVATE)
         val chosen=prefs.getStringSet("modules",setOf("0","2","3","7"))!!.toMutableSet()
-        MaterialAlertDialogBuilder(this).setTitle(R.string.stats_share)
+        SettingsEditorPageBuilder(this).setTitle(R.string.stats_share)
             .setMultiChoiceItems(moduleTitles.map(::getString).toTypedArray(),moduleTitles.indices.map { it.toString() in chosen }.toBooleanArray()) { _,i,checked ->
                 if (checked) chosen+=i.toString() else chosen-=i.toString()
             }.setNegativeButton(android.R.string.cancel,null)

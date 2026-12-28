@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ButtonsLayoutConfigTest {
-    private val expectedStatusIds = listOf("theme", "one_handed_keyboard", "rime_sync", "reload_config")
+    private val expectedStatusIds = listOf("theme_toggle", "one_handed_keyboard", "rime_sync", "reload_config")
 
     @Test fun expandedMenuDefaultsAndLegacyDefaultsUseTheNewFourButtonOrder() {
         assertEquals(expectedStatusIds, ButtonsLayoutConfig.default().displayedStatusAreaButtons().map { it.id })
@@ -37,7 +37,7 @@ class ButtonsLayoutConfigTest {
             original.copy(statusAreaButtons = original.statusAreaButtons.filterNot { it.id == "rime_sync" })
         }
         val restored = Json.decodeFromString<ButtonsLayoutConfig>(Json.encodeToString(config))
-        assertEquals(listOf("theme", "one_handed_keyboard", "reload_config"),
+        assertEquals(listOf("theme_toggle", "one_handed_keyboard", "reload_config"),
             restored.displayedStatusAreaButtons().map { it.id })
         assertTrue(restored.copy(statusAreaButtons = emptyList()).displayedStatusAreaButtons().isEmpty())
     }
@@ -53,31 +53,50 @@ class ButtonsLayoutConfigTest {
         }
     }
 
-    @Test fun removingTheDayNightControlSurvivesSavingAndReloading() {
+    @Test fun removingEmojiSurvivesSavingAndReloading() {
         val config = ButtonsLayoutConfig.default().let { original ->
-            original.copy(kawaiiBarButtons = original.kawaiiBarButtons.filterNot { it.id == "theme_toggle" })
+            original.copy(kawaiiBarButtons = original.kawaiiBarButtons.filterNot { it.id == "emoji" })
         }
         val restored = Json.decodeFromString<ButtonsLayoutConfig>(Json.encodeToString(config))
         assertEquals(listOf("undo", "redo", "cursor_move", "floating_toggle", "clipboard"),
             restored.displayedKawaiiBarButtons().map { it.id })
     }
 
-    @Test fun movingTheDayNightControlToStatusDoesNotCreateAnotherToolbarIcon() {
+    @Test fun movingEmojiToStatusDoesNotCreateAnotherToolbarIcon() {
         val config = ButtonsLayoutConfig.default().let { original ->
-            original.copy(kawaiiBarButtons = original.kawaiiBarButtons.filterNot { it.id == "theme_toggle" },
-                statusAreaButtons = original.statusAreaButtons + ConfigurableButton("theme_toggle", text = "☀"))
+            original.copy(kawaiiBarButtons = original.kawaiiBarButtons.filterNot { it.id == "emoji" },
+                statusAreaButtons = original.statusAreaButtons + ConfigurableButton("emoji", text = "☺"))
         }
         val restored = Json.decodeFromString<ButtonsLayoutConfig>(Json.encodeToString(config))
-        assertFalse(restored.displayedKawaiiBarButtons().any { it.id == "theme_toggle" })
-        assertEquals(1, restored.statusAreaButtons.count { it.id == "theme_toggle" })
-        assertEquals("☀", restored.statusAreaButtons.last().text)
+        assertFalse(restored.displayedKawaiiBarButtons().any { it.id == "emoji" })
+        assertEquals(1, restored.displayedStatusAreaButtons().count { it.id == "emoji" })
+        assertEquals("☺", restored.displayedStatusAreaButtons().last().text)
     }
 
     @Test fun newDefaultsIncludeTheControlAndLegacyMoreDoesNotReplaceSavedButtons() {
-        assertEquals(1, ButtonsLayoutConfig.default().displayedKawaiiBarButtons().count { it.id == "theme_toggle" })
+        assertEquals("emoji", ButtonsLayoutConfig.default().displayedKawaiiBarButtons().first().id)
         val configured = listOf(ConfigurableButton("clipboard", text = "剪"), ConfigurableButton("theme_toggle", text = "☀"))
         val config = ButtonsLayoutConfig(configured + ConfigurableButton("more"), emptyList())
         assertEquals(configured, config.displayedKawaiiBarButtons())
         assertTrue(config.copy(kawaiiBarButtons = emptyList()).displayedKawaiiBarButtons().isEmpty())
+    }
+
+    @Test fun untouchedPreviousDefaultsMigrateWhileEditedButtonsKeepTheirSettings() {
+        val defaults = ButtonsLayoutConfig.default()
+        val previous = defaults.copy(
+            kawaiiBarButtons = defaults.kawaiiBarButtons.drop(1) + ConfigurableButton("theme_toggle"),
+            statusAreaButtons = defaults.statusAreaButtons.map {
+                if (it.id == "theme_toggle") ConfigurableButton("theme") else it
+            },
+            statusAreaVersion = 1
+        )
+        assertEquals(defaults.kawaiiBarButtons, previous.displayedKawaiiBarButtons())
+        assertEquals(defaults.statusAreaButtons, previous.displayedStatusAreaButtons())
+        val customized = previous.copy(kawaiiBarButtons = previous.kawaiiBarButtons.dropLast(1) +
+            ConfigurableButton("theme_toggle", label = "Lights"))
+        assertEquals("Lights", customized.displayedKawaiiBarButtons().last().label)
+        val saved = previous.copy(statusAreaVersion = ButtonsLayoutConfig.STATUS_AREA_VERSION)
+        assertEquals(previous.kawaiiBarButtons, saved.displayedKawaiiBarButtons())
+        assertEquals(previous.statusAreaButtons, saved.displayedStatusAreaButtons())
     }
 }
