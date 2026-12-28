@@ -3,7 +3,7 @@
     <string name="show_voice_input_button">顯示語音輸入鍵</string>
     <string name="voice_input_finish">結束錄音</string>
     <string name="show_voice_input_button_summary">在工具列點按開始和結束錄音。</string>
-    <string name="offline_voice_settings_summary">長按空格說話，選擇語音服務或管理離線模型</string>
+    <string name="offline_voice_settings_summary">長按空格說話</string>
     <string name="offline_voice_name">萬象離線語音</string>
     <string name="offline_voice_source">本機辨識</string>
     <string name="offline_voice_download_message">下載中英雙語模型，約 %1$s。語音在本機辨識。</string>

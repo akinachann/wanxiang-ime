@@ -296,15 +296,13 @@ class SettingsEntryNavigationTest {
         assertEquals("show_voice_input_button", showVoiceButton.key)
         assertFalse(showVoiceButton.defaultValue)
         val entries = voice.preferenceScreen.entries()
-        // Fork keeps the preferred AIDL provider and the JS tools entry next to upstream's voice settings.
+        // Fork 把「首选语音输入」并进语音服务行，所以这里只剩上游的语音项 + 语音服务行。
         assertEquals(
             setOf(
                 showVoiceButton.key,
                 KeyboardGroupFragment.VOICE_SERVICE_KEY,
-                "preferred_voice_input",
                 OfflineVoiceMode.PREFERENCE_KEY,
                 KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY,
-                "tool_js_voice_plugins",
             ),
             entries.map { it.key }.toSet(),
         )
@@ -319,9 +317,7 @@ class SettingsEntryNavigationTest {
         }
         val service = entries.single { it.key == KeyboardGroupFragment.VOICE_SERVICE_KEY }
         assertEquals(activity.getString(R.string.voice_service_title), service.title)
-        assertEquals(activity.getString(R.string.offline_voice_model_title), service.summary)
-        val preferred = entries.single { it.key == "preferred_voice_input" }
-        assertEquals(activity.getString(R.string.preferred_voice_input), preferred.title)
+        assertEquals(activity.getString(R.string.voice_engine_offline), service.summary)
         val model = entries.single { it.key == KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY }
         assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
@@ -340,8 +336,6 @@ class SettingsEntryNavigationTest {
         } finally {
             selection.value = previousMode.name
         }
-        val voiceTools = entries.single { it.key == "tool_js_voice_plugins" }
-        assertEquals(activity.getString(R.string.js_voice_plugins_title), voiceTools.title)
         model.performClick()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         try {
@@ -355,7 +349,7 @@ class SettingsEntryNavigationTest {
         assertNull(AppPrefs.getInstance().keyboard.managedPreferences["space_long_press_behavior"])
         assertFalse(index.any { it.preferenceKey == "space_long_press_behavior" })
         val toolsEntries = index.filter { it.titleRes == R.string.js_voice_plugins_title }
-        assertEquals(2, toolsEntries.size)
+        assertEquals(1, toolsEntries.size)
         val tools = toolsEntries.single {
             it.pathRes == listOf(
                 R.string.settings_search_group_android,
@@ -363,10 +357,6 @@ class SettingsEntryNavigationTest {
             )
         }
         assertEquals(JsVoicePluginsActivity::class.java, tools.activityClass)
-        val voiceToolsEntry = toolsEntries.single {
-            it.route == SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE)
-        }
-        assertEquals(voiceTools.key, voiceToolsEntry.preferenceKey)
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)

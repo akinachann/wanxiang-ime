@@ -84,11 +84,25 @@ class VoiceInputDialogsTest {
         val id = installPluginService("com.example.voice.one", "First AIDL")
 
         val choices = VoiceInputChoices.list(context)
-        assertEquals(VoiceInputChoices.OFFLINE_ID, choices[1].id)
-        assertEquals(context.getString(R.string.voice_engine_offline), choices[1].label)
+        assertEquals(VoiceInputChoices.OFFLINE_ID, choices[0].id)
+        assertEquals(context.getString(R.string.voice_engine_offline), choices[0].label)
+        // 不再提供「系统默认」项，也不混入系统里的第三方语音输入法。
+        assertEquals(2, choices.size)
         val plugin = choices.single { it.id == id }
         assertEquals("First AIDL", plugin.label)
-        assertEquals(context.getString(R.string.voice_engine_plugin), plugin.source)
+        assertEquals(context.getString(R.string.voice_engine_aidl), plugin.source)
+    }
+
+    @Test fun saySomethingPluginLabelIgnoresPackageAndEdition() {
+        val context = controller.get()
+        // 包名故意不是 com.brycewg.asrkb：显示名只由服务自报名称决定，不按包名硬编码。
+        val freeId = installPluginService("com.example.whatever", "说点啥联动")
+        val proId = installPluginService("com.example.whatever.pro", "说点啥 Pro 联动")
+
+        val choices = VoiceInputChoices.list(context)
+        val expected = context.getString(R.string.voice_engine_say_something_aidl)
+        assertEquals(expected, choices.single { it.id == freeId }.label)
+        assertEquals(expected, choices.single { it.id == proId }.label)
     }
 
     @Test fun pickerChecksSelectionPersistsChoiceAndCancelKeepsIt() {

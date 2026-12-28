@@ -188,7 +188,6 @@ object SettingsSearchIndex {
 
         /* 键盘 · 语音 */
         R.string.show_voice_input_button to "show_voice_input_button",
-        R.string.preferred_voice_input to "preferred_voice_input",
 
         /* 键盘 · 候选栏样式 */
         R.string.horizontal_candidate_style to "horizontal_candidate_style",
@@ -413,17 +412,6 @@ object SettingsSearchIndex {
             listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音", "移除语音"),
             route = keyboard(VOICE),
             preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
-        ),
-        SettingsSearchEntry(
-            R.string.preferred_voice_input, P_ANDROID + R.string.keyboard_category_voice,
-            listOf("preferred voice", "speech provider", "asr provider", "首选语音", "语音提供方", "语音识别"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.js_voice_plugins_title, P_ANDROID + R.string.keyboard_category_voice,
-            listOf("voice tools", "AI 助手", "语音工具", "JS 插件设置"),
-            route = keyboard(VOICE),
-            preferenceKey = "tool_js_voice_plugins"
         ),
         SettingsSearchEntry(
             R.string.settings_group_convenience, P_ANDROID,

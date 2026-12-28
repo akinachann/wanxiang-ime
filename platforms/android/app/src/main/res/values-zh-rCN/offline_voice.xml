@@ -3,7 +3,7 @@
     <string name="show_voice_input_button">显示语音输入按钮</string>
     <string name="voice_input_finish">结束录音</string>
     <string name="show_voice_input_button_summary">在工具栏点按开始和结束录音。</string>
-    <string name="offline_voice_settings_summary">长按空格说话，选择语音服务或管理离线模型</string>
+    <string name="offline_voice_settings_summary">长按空格说话</string>
     <string name="offline_voice_name">万象离线语音</string>
     <string name="offline_voice_source">本地识别</string>
     <string name="offline_voice_download_message">下载中英双语模型，约 %1$s。语音在本机识别。</string>

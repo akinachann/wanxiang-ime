@@ -108,6 +108,11 @@ object VoiceInputProviderManager {
         val releaseLikeId = appId.removeSuffix(".debug")
         add(releaseLikeId)
         add("$releaseLikeId.debug")
+        // 说点啥等外部 AIDL 服务按「调用方包名」派生 action 声明白名单，且只认上游那个 id。
+        // Fork 的 Release 带 `.aidl` 后缀，因此两种包名的 action 都要查询（<queries> 已声明）。
+        val withoutAidlSuffix = releaseLikeId.removeSuffix(".aidl")
+        add(withoutAidlSuffix)
+        add("$withoutAidlSuffix.debug")
     }.map { it + VoiceInputIpc.SERVICE_ACTION_SUFFIX }
 
     private var activeConnection: ServiceConnection? = null
@@ -324,9 +329,9 @@ object VoiceInputProviderManager {
 
     /**
      * The toolbar button always drives the offline engine ([forceOffline]), while long-pressing
-     * space follows the "preferred voice input" preference: `""` keeps upstream behaviour
-     * (selected JS cloud plugin, else offline), [VoiceInputChoices.OFFLINE_ID] forces offline and
-     * `plugin:<component>` starts that external AIDL provider.
+     * space follows the "preferred voice input" preference: empty (legacy/default) and
+     * [VoiceInputChoices.OFFLINE_ID] both use the offline engine, and `plugin:<component>` starts
+     * that external AIDL provider.
      */
     private fun startSelectedVoiceInput(
         service: FcitxInputMethodService,
@@ -340,7 +345,8 @@ object VoiceInputProviderManager {
         }
         val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput.getValue()
         val pluginId = preferred.takeIf { it.startsWith(ID_PREFIX) }
-        val useOffline = forceOffline || preferred == VoiceInputChoices.OFFLINE_ID
+        // 空值（含老版本遗留）视为离线语音：设置页已不再提供「系统默认」项。
+        val useOffline = forceOffline || preferred.isEmpty() || preferred == VoiceInputChoices.OFFLINE_ID
         val cloud = if (useOffline || pluginId != null) null else JsVoiceSelection.selected()
         val offlineMode = when {
             useOffline -> OfflineVoiceModel.selected()

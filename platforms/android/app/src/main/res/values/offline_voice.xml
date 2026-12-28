@@ -3,7 +3,7 @@
     <string name="show_voice_input_button">Show voice input button</string>
     <string name="voice_input_finish">Finish recording</string>
     <string name="show_voice_input_button_summary">Tap the toolbar microphone to start or stop recording.</string>
-    <string name="offline_voice_settings_summary">Hold Space to speak, choose a service or manage the offline model</string>
+    <string name="offline_voice_settings_summary">Hold Space to speak</string>
     <string name="offline_voice_name">Wanxiang offline voice</string>
     <string name="offline_voice_source">On-device recognition</string>
     <string name="offline_voice_download_message">Download the Chinese–English model (about %1$s). Voice audio stays on this device.</string>
