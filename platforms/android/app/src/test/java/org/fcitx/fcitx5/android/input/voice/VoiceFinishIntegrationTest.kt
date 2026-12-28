@@ -2,6 +2,9 @@ package org.fcitx.fcitx5.android.input.voice
 
 import android.os.Bundle
 import android.os.Looper
+import android.text.Selection
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -11,6 +14,8 @@ import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputProvider
 import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.StatisticsInputConnectionShadow
+import org.fcitx.fcitx5.android.input.cursor.CursorTracker
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
 import org.junit.Before
@@ -19,13 +24,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class, StatisticsInputConnectionShadow::class])
 class VoiceFinishIntegrationTest {
     private class Provider : IVoiceInputProvider.Stub() {
         var ends = 0
@@ -72,6 +78,7 @@ class VoiceFinishIntegrationTest {
     }
 
     @After fun tearDown() {
+        StatisticsInputConnectionShadow.connection = null
         ReflectionHelpers.getField<Job?>(manager, "finishWatchdogJob")?.cancel()
         ReflectionHelpers.getField<Job?>(manager, "offlineHoldTailJob")?.cancel()
         service.lifecycleScope.cancel()
@@ -84,6 +91,60 @@ class VoiceFinishIntegrationTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(packets.tryReceive().isClosed)
         assertEquals(0, original.ends)
+    }
+
+    private fun previewVoice(): BaseInputConnection {
+        val ic = BaseInputConnection(View(RuntimeEnvironment.getApplication()), true)
+        StatisticsInputConnectionShadow.connection = ic
+        ReflectionHelpers.setField(manager, "startedFromToolbar", true)
+        ReflectionHelpers.getField<CursorTracker>(service, "selection").resetTo(1)
+        val text = checkNotNull(ic.editable)
+        text.append("左右")
+        Selection.setSelection(text, 1)
+        service.setVoiceComposingText("你好")
+        service.onUpdateSelection(1, 1, 3, 3, 1, 3)
+        assertTrue(manager.canFinishToolbarVoice)
+        assertEquals("左你好右", text.toString())
+        return ic
+    }
+
+    @Test fun movingOutsideVoicePreviewKeepsItOnceAndRejectsLateResults() {
+        val ic = previewVoice()
+        val pending = mutableListOf<() -> Unit>()
+        val late = SessionBoundVoiceCallback({ pending.add(it) }, manager::isActive,
+            object : VoiceInputEvents by callback {
+                override fun onPartialResult(text: String?) = service.setVoiceComposingText(text.orEmpty())
+                override fun onSegmentFinal(text: String?) { service.commitText(text.orEmpty()) }
+            })
+        late.onPartialResult("你好世界")
+        late.onSegmentFinal("你好世界")
+        ic.setSelection(0, 0)
+        service.onUpdateSelection(3, 3, 0, 0, 1, 3)
+        assertFalse(manager.isActive())
+        pending.forEach { it() }
+        assertEquals("左你好右", ic.editable.toString())
+        assertEquals(0, Selection.getSelectionStart(ic.editable))
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(checkNotNull(ic.editable)))
+    }
+
+    @Test fun selectingInsidePreviewDuringFinishPreservesTheSelection() {
+        val ic = previewVoice()
+        manager.finishToolbarVoiceInput(service)
+        ic.setSelection(1, 2)
+        service.onUpdateSelection(3, 3, 1, 2, 1, 3)
+        assertFalse(manager.isActive())
+        assertEquals("左你好右", ic.editable.toString())
+        assertEquals(1, Selection.getSelectionStart(ic.editable))
+        assertEquals(2, Selection.getSelectionEnd(ic.editable))
+    }
+
+    @Test fun predictedVoiceUpdatesRemainEditableUntilTheFinal() {
+        val ic = previewVoice()
+        service.setVoiceComposingText("你好世界")
+        service.onUpdateSelection(3, 3, 5, 5, 1, 5)
+        assertTrue(manager.canFinishToolbarVoice)
+        service.commitText("你好世界！")
+        assertEquals("左你好世界！右", ic.editable.toString())
     }
 
     @Test fun actualDrainCompletionDoesNotEndTheNewProvider() {

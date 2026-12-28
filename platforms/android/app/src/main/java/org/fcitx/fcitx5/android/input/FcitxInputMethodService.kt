@@ -2441,6 +2441,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else {
             // cursor update can't match any prediction: it's treated as a user input
             selection.resetTo(newSelStart, newSelEnd)
+            // A user move accepts the visible voice preview at its original position.
+            // Detach it before stopping so cancellation cannot erase the text, and
+            // invalidate the session before any later partial/final can write again.
+            if (composing.isNotEmpty() && composingText === voiceComposingText) {
+                resetComposingState()
+                invalidateEditorContext()
+                finishVoiceInput()
+                currentInputConnection?.finishComposingText()
+                return
+            }
             if (newSelStart != newSelEnd || composing.isEmpty() || !composing.contains(newSelStart)) {
                 invalidateEditorContext()
             }

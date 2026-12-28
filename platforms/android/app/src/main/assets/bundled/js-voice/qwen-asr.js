@@ -200,27 +200,20 @@ function resolveTranslationProvider(context, t) {
   return provider;
 }
 
-async function translateFinal(text, session, t, endSession) {
-  const source = String(text || "").trim();
-  if (!source || !session.translationEnabled) {
-    return source ? {final: source, ...(endSession ? {ended: true} : {})} : (endSession ? {ended: true} : {});
+// The host delivers translated sentences in order, independently of PCM upload.
+function finalResult(text, session, endSession) {
+  const result = endSession ? {ended: true} : {};
+  if (!text) return result;
+  result.final = text;
+  if (session.translationEnabled) {
+    result.translation = {
+      provider: session.translationProvider,
+      targetLanguage: session.translationTarget,
+      fallback: session.translationFallback,
+      error: stringsFor(foxy.locale).translationFailed
+    };
   }
-  try {
-    const result = await foxy.services.call(
-      session.translationProvider,
-      TRANSLATION_SERVICE_ID,
-      TRANSLATION_SERVICE_VERSION,
-      {text: source, targetLanguage: session.translationTarget}
-    );
-    const translated = String(result && result.translatedText || "").trim();
-    if (!translated) throw new Error("empty translation result");
-    return {final: translated, ...(endSession ? {ended: true} : {})};
-  } catch (error) {
-    if (session.translationFallback) {
-      return {final: source, ...(endSession ? {ended: true} : {})};
-    }
-    return {error: String(t.translationFailed).replace("%1", error && (error.message || error) || error)};
-  }
+  return result;
 }
 
 function platform(context) {
@@ -242,7 +235,7 @@ function finalText(text, stripPunctuation, stripChars) {
   if (!stripPunctuation || !stripChars) return value;
   let end = value.length;
   while (end > 0 && stripChars.indexOf(value[end - 1]) !== -1) end--;
-  return end === value.length ? value : value.slice(0, end);
+  return end === value.length ? value : value.slice(0, end).trimEnd();
 }
 
 function parseTranscript(body) {
@@ -270,7 +263,7 @@ function parseTranscript(body) {
 foxy.plugin.register({
   id: "qwen-asr",
   name: stringsFor(foxy.locale).name,
-  version: "1.8.0",
+  version: "1.9.0",
   hosts: ["dashscope.aliyuncs.com", "maas.qianwenaiapi.com", "cn-beijing.maas.qianwenaiapi.com"],
   features: [{type: "voice.asr", id: "qwen-asr", label: "Qwen ASR", sampleRate: 16000}],
   configure(ui, locale) {
@@ -367,11 +360,15 @@ foxy.plugin.register({
   },
   async audio(context) {
     if (state.mode === "flash") {
-      const chunkBytes = Math.floor(context.pcm.length * 3 / 4);
-      const limit = Math.max(1, Number(context.sampleRate) || 16000) * 2 * MAX_FLASH_AUDIO_SECONDS;
-      if (state.bytes + chunkBytes > limit) throw new Error("Flash recognition is limited to 30 seconds of audio");
-      state.bytes += chunkBytes;
-      state.chunks.push(context.pcm);
+      const rate = Math.max(1, Number(context.sampleRate) || 16000);
+      const remaining = rate * 2 * MAX_FLASH_AUDIO_SECONDS - state.bytes;
+      if (remaining <= 0) return;
+      // The last aligned packet can include base64 padding or straddle the limit.
+      const pcm = context.pcm;
+      const bytes = pcm.length * 3 / 4 - (pcm.endsWith("==") ? 2 : pcm.endsWith("=") ? 1 : 0);
+      state.chunks.push(bytes > remaining ? foxy.binary.sliceBase64(pcm, 0, remaining) : pcm);
+      state.bytes += Math.min(bytes, remaining);
+      if (bytes >= remaining) return {recordingLimit: true};
       return;
     }
     await foxy.websocket.sendBinary(context.socket, context.pcm);
@@ -405,7 +402,7 @@ foxy.plugin.register({
         parameters: parameters
       }), JSON.stringify({"X-DashScope-SSE": "disable"}));
       const text = finalText(parseTranscript(body), session.stripPunctuation, session.stripChars);
-      return translateFinal(text, session, stringsFor(foxy.locale), true);
+      return finalResult(text, session, true);
     }
 
     await foxy.websocket.send(context.socket, JSON.stringify({
@@ -423,7 +420,7 @@ foxy.plugin.register({
     const sentence = packet.payload && packet.payload.output && packet.payload.output.sentence;
     if (!sentence || sentence.heartbeat || !sentence.text) return {};
     return sentence.sentence_end
-      ? translateFinal(finalText(sentence.text, state.stripPunctuation, state.stripChars), state, stringsFor(foxy.locale), false)
+      ? finalResult(finalText(sentence.text, state.stripPunctuation, state.stripChars), state, false)
       : {partial: sentence.text};
   }
 });
