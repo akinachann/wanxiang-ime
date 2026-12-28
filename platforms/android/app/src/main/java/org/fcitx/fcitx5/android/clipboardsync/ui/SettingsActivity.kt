@@ -34,6 +34,7 @@ import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreferenceCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -473,7 +474,7 @@ object SettingsActivity {
             })
             updateFields(keepAddress = true)
 
-            MaterialAlertDialogBuilder(context)
+            SettingsEditorPageBuilder(context)
                 .setTitle(R.string.server_profile_title)
                 .setView(view)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -550,7 +551,7 @@ object SettingsActivity {
 
             storagePathEdit.setText(prefs.getString(DOWNLOAD_PATH_KEY, ""))
 
-            val dialog = MaterialAlertDialogBuilder(context)
+            val dialog = SettingsEditorPageBuilder(context)
                 .setTitle(R.string.storage_location_title)
                 .setView(view)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -616,7 +617,7 @@ object SettingsActivity {
             }
             updatePasswordVisibility()
 
-            MaterialAlertDialogBuilder(context)
+            SettingsEditorPageBuilder(context)
                 .setTitle(R.string.sync_account_dialog_title)
                 .setView(view)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -657,7 +658,7 @@ object SettingsActivity {
                 updateTestPushSelectedFileSummary()
             }
 
-            val dialog = MaterialAlertDialogBuilder(context)
+            val dialog = SettingsEditorPageBuilder(context)
                 .setTitle(R.string.local_test_push)
                 .setView(view)
                 .setPositiveButton(R.string.local_test_push_send, null)
@@ -1123,7 +1124,7 @@ object SettingsActivity {
             container.addView(valueInput)
             container.addView(unitSpinner)
 
-            MaterialAlertDialogBuilder(context)
+            SettingsEditorPageBuilder(context)
                 .setTitle(R.string.filter_max_file_size_title)
                 .setView(container)
                 .setNegativeButton(android.R.string.cancel, null)

@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.icon
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -304,7 +304,7 @@ class IconThemeListFragment : Fragment() {
             getString(R.string.icon_theme_import_zip),
             getString(R.string.icon_theme_share_title)
         )
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(getString(R.string.icon_theme_new))
             .setItems(actions) { _, which ->
                 when (which) {
@@ -325,7 +325,7 @@ class IconThemeListFragment : Fragment() {
         val names = customThemes.map {
             if (it.name == builtinDefault.name) getString(R.string.default_) else it.name
         }.toTypedArray()
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(getString(R.string.icon_theme_duplicate))
             .setItems(names) { _, which ->
                 val source = customThemes[which]
@@ -348,7 +348,7 @@ class IconThemeListFragment : Fragment() {
             return
         }
         val names = customThemes.map { it.name }.toTypedArray()
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(getString(R.string.icon_theme_share_title))
             .setItems(names) { _, which ->
                 val theme = customThemes[which]

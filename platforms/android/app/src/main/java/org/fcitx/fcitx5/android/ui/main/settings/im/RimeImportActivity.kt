@@ -13,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar as Toolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
@@ -159,7 +160,7 @@ class RimeImportActivity : SettingsUiActivity() {
     }
 
     private fun chooseBundledInstallMode() {
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(R.string.bundled_wanxiang_restore)
             .setItems(arrayOf(
                 getString(R.string.bundled_wanxiang_overwrite),
@@ -221,7 +222,7 @@ class RimeImportActivity : SettingsUiActivity() {
             setPadding(margin, margin / 2, margin, 0)
             addView(field, LinearLayout.LayoutParams(-1, -2))
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.bundled_wanxiang_new_directory)
             .setView(content)
             .setNegativeButton(android.R.string.cancel, null)
@@ -341,7 +342,7 @@ class RimeImportActivity : SettingsUiActivity() {
     private fun showDestinationChoice() {
         pendingSelectionStep = STEP_DESTINATION_CHOICE
         showStatus(R.string.direct_rime_choose_destination)
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(R.string.direct_rime_choose_destination)
             .setItems(arrayOf(
                 getString(R.string.direct_rime_app_directory),

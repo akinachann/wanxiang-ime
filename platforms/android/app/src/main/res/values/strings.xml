@@ -1418,4 +1418,7 @@
     <string name="webdav_sync_rime_sync">Syncing Rime user dictionaries…</string>
     <string name="webdav_sync_nothing_unchanged">Nothing to sync (%1$d file(s) unchanged)</string>
     <string name="js_plugin_network_hosts_message">%1$s can connect to these hosts using its configured credentials:\n\n%2$s</string>
+    <string name="symbol_catalog_source">Data source</string>
+    <string name="symbol_catalog_files">Files</string>
+    <string name="symbol_catalog_selected">Selected</string>
 </resources>

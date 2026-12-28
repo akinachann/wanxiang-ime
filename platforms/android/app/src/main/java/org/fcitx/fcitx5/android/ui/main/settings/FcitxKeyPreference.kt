@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.Context
 import android.content.res.TypedArray
@@ -22,6 +22,7 @@ class FcitxKeyPreference : Preference {
             this(context, attrs, androidx.preference.R.attr.preferenceStyle)
 
     constructor(context: Context, attrs: AttributeSet?, defStyleAttr: Int) : super(context, attrs, defStyleAttr) {
+        widgetLayoutResource = R.layout.preference_settings_navigation
         context.theme.obtainStyledAttributes(attrs, R.styleable.DialogSeekBarPreference, 0, 0).run {
             try {
                 if (getBoolean(R.styleable.FcitxKeyPreference_useSimpleSummaryProvider, false)) {
@@ -50,7 +51,7 @@ class FcitxKeyPreference : Preference {
 
     private fun showDialog() {
         val ui = KeyPreferenceUi(context).apply { setKey(Key.parse(currentValue)) }
-        MaterialAlertDialogBuilder(context)
+        SettingsEditorPageBuilder(context)
             .setTitle(this@FcitxKeyPreference.title)
             .setView(ui.root)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -60,7 +61,6 @@ class FcitxKeyPreference : Preference {
                     notifyChanged()
                 }
             }
-            .setNeutralButton(android.R.string.cancel, null)
             .show()
     }
 

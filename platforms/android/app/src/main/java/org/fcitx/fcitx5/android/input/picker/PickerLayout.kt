@@ -17,11 +17,18 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import splitties.dimensions.dp
+
+/** Keep the keyboard palette but flatten transparent colors so the wallpaper cannot show through. */
+internal fun Theme.pickerBackgroundColor(keyBorder: Boolean): Int {
+    val base = ColorUtils.compositeColors(backgroundColor, if (isDark) Color.BLACK else Color.WHITE)
+    return if (keyBorder) base else ColorUtils.compositeColors(keyboardColor, base)
+}
 
 /** The expression switcher sits above the same category and key layout used for symbols. */
 @SuppressLint("ViewConstructor")
@@ -53,7 +60,6 @@ class PickerLayout(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(theme.keyboardColor)
         if (key != PickerWindow.Key.Symbol) {
             addView(expressionSwitcher(theme, key, onSwitchExpression), LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT

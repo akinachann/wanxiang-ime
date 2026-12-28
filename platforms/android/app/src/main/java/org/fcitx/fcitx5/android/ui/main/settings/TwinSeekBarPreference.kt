@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.Context
 import android.util.AttributeSet
@@ -149,7 +149,7 @@ class TwinSeekBarPreference @JvmOverloads constructor(
             primarySeekBar = addSeekBar(label, value, default, messageText)
             secondarySeekBar = addSeekBar(secondaryLabel, secondaryValue, secondaryDefault, primarySeekBar)
         }
-        MaterialAlertDialogBuilder(context)
+        SettingsEditorPageBuilder(context)
             .setTitle(this@TwinSeekBarPreference.dialogTitle)
             .setView(dialogContent)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -160,7 +160,6 @@ class TwinSeekBarPreference @JvmOverloads constructor(
             .setNeutralButton(R.string.default_) { _, _ ->
                 setValue(default, secondaryDefault)
             }
-            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 

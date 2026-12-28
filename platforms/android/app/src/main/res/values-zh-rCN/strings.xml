@@ -1414,4 +1414,7 @@
     <string name="webdav_sync_rime_sync">正在同步 Rime 用户词典…</string>
     <string name="webdav_sync_nothing_unchanged">没有需要同步的内容（%1$d 个文件内容未变）</string>
     <string name="js_plugin_network_hosts_message">%1$s 可以使用已配置的凭据访问以下域名：\n\n%2$s</string>
+    <string name="symbol_catalog_source">数据来源</string>
+    <string name="symbol_catalog_files">文件管理</string>
+    <string name="symbol_catalog_selected">已选用</string>
 </resources>

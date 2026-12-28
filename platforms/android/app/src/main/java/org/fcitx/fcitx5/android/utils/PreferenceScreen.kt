@@ -5,7 +5,10 @@
 package org.fcitx.fcitx5.android.utils
 
 import android.content.Context
-import org.fcitx.fcitx5.android.R
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.view.Gravity
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.preference.Preference
@@ -13,8 +16,8 @@ import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.PreferenceViewHolder
+import org.fcitx.fcitx5.android.R
 import splitties.resources.drawable
-import splitties.resources.styledColor
 
 fun PreferenceScreen.addCategory(title: String, block: PreferenceCategory.() -> Unit) {
     val category = PreferenceCategory(context).apply {
@@ -50,19 +53,39 @@ fun Preference.setup(
     }
 }
 
-/** Use the same themed icon treatment without touching the row's title or listeners. */
+/** Only settings rows receive badges. The source vector remains usable by the IME. */
 fun Preference.setSettingsIcon(@DrawableRes resource: Int) {
-    setIcon(context.drawable(outlinedSettingsIcon(resource))?.mutate()?.apply {
-        val tint = runCatching {
-            context.styledColor(com.google.android.material.R.attr.colorOnSurfaceVariant)
-        }.recoverCatching {
-            context.styledColor(android.R.attr.colorControlNormal)
-        }.getOrElse {
-            context.getColor(android.R.color.darker_gray)
-        }
-        setTint(tint)
-    })
-    isIconSpaceReserved = icon != null
+    val id = outlinedSettingsIcon(resource)
+    val glyph = context.drawable(id)?.mutate() ?: return
+    glyph.setTint(Color.WHITE)
+    val diameter = (40 * context.resources.displayMetrics.density + .5f).toInt()
+    val circle = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setSize(diameter, diameter)
+        setColor(context.getColor(settingsIconColor(id)))
+    }
+    icon = LayerDrawable(arrayOf(circle, glyph)).apply {
+        val size = diameter * 11 / 20
+        setLayerSize(1, size, size)
+        setLayerGravity(1, Gravity.CENTER)
+    }
+    isIconSpaceReserved = true
+}
+
+private fun settingsIconColor(@DrawableRes icon: Int) = when (icon) {
+    R.drawable.ic_settings_line_keyboard, R.drawable.ic_settings_line_text,
+    R.drawable.ic_cursor_move, R.drawable.ic_settings_touch, R.drawable.ic_settings_download -> R.color.settings_icon_blue
+    R.drawable.ic_settings_line_palette, R.drawable.ic_settings_line_database,
+    R.drawable.ic_baseline_extension_24, R.drawable.ic_split_keyboard_24, R.drawable.ic_settings_line_restore -> R.color.settings_icon_indigo
+    R.drawable.ic_settings_feedback, R.drawable.ic_settings_line_lock,
+    R.drawable.ic_settings_line_edit, R.drawable.ic_settings_line_user -> R.color.settings_icon_red
+    R.drawable.ic_baseline_keyboard_voice_24, R.drawable.ic_settings_line_list,
+    R.drawable.ic_settings_line_clipboard, R.drawable.ic_settings_line_sync -> R.color.settings_icon_teal
+    R.drawable.ic_settings_line_folder_manage, R.drawable.ic_settings_line_folder,
+    R.drawable.ic_baseline_filter_list_24, R.drawable.ic_baseline_emoji_symbols_24 -> R.color.settings_icon_orange
+    R.drawable.ic_settings_line_code, R.drawable.ic_settings_resize, R.drawable.ic_settings_upload,
+    R.drawable.ic_baseline_tag_faces_24, R.drawable.ic_settings_line_engine, R.drawable.ic_settings_line_archive -> R.color.settings_icon_green
+    else -> R.color.settings_icon_slate
 }
 
 // Only substitute icons in settings; the keyboard and launcher retain their own assets.

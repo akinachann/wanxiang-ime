@@ -83,6 +83,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.RealSiz
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.picker.pickerBackgroundColor
 import org.fcitx.fcitx5.android.input.picker.emojiPicker
 import org.fcitx.fcitx5.android.input.picker.kaomojiPicker
 import org.fcitx.fcitx5.android.input.picker.symbolPicker
@@ -244,7 +245,7 @@ class InputView(
                     discardBlurNode()
                 }
             }
-            visibility = if (bitmap == null) GONE else VISIBLE
+            updateVisibility()
             keyRegionsDirty = true
             keyHierarchyDirty = true
             retriedTargetCollection = false
@@ -257,6 +258,10 @@ class InputView(
             if (hierarchyChanged) {
                 keyHierarchyDirty = true
             }
+        }
+
+        fun updateVisibility() {
+            visibility = if (blurBitmap != null && customBackground.visibility == VISIBLE) VISIBLE else GONE
         }
 
         fun hasBlurBitmap() = blurBitmap != null
@@ -274,14 +279,6 @@ class InputView(
             }
 
             val currentWindow = windowManager.currentWindowOrNull()
-            if (currentWindow is PickerWindow) {
-                // 三个符号面板都是「左侧分组栏 + 右侧网格」布局，含大片非按键区域
-                // （分组栏背景、网格行间空白）；按按键区域裁剪会在这些地方留下
-                // 未模糊的透明缺口，故整层模糊。
-                drawFullScreenBlur(canvas, bitmap)
-                return
-            }
-
             if (keyRegionsDirty) {
                 rebuildKeyRegions()
             }
@@ -2492,8 +2489,12 @@ class InputView(
         }
     }
 
-    private fun updateSplitBackgroundVisibility() {
-        customBackground.visibility = VISIBLE
+    // Cover the entire keyboard, including the toolbar space and one-handed margins.
+    private fun updateKeyboardBackground(picker: Boolean) {
+        if (picker == (customBackground.visibility == INVISIBLE)) return
+        customBackground.visibility = if (picker) INVISIBLE else VISIBLE
+        keyBlurMaskView.updateVisibility()
+        keyboardView.background = if (picker) ColorDrawable(theme.pickerBackgroundColor(keyBorder)) else null
     }
 
     private fun applyDockedKeyboardState() {
@@ -3120,7 +3121,6 @@ class InputView(
         updateHandlePosition()
         keyboardView.layoutParams = params
         updateOneHandHandleVisibility()
-        updateSplitBackgroundVisibility()
         // Request layout to apply changes to self and children
         keyboardView.invalidateOutline()
         requestLayout()
@@ -3264,6 +3264,7 @@ class InputView(
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
         windowManager.onWindowChanged = {
+            updateKeyboardBackground(it is PickerWindow)
             if (isPhysicalCandidateBarMode) {
                 syncPhysicalCandidateBarLayout()
             } else {
@@ -3445,7 +3446,6 @@ class InputView(
         updateFloatingState()
         updateFloatingHandlesVisibility()
         updateOneHandHandleVisibility()
-        updateSplitBackgroundVisibility()
         kawaiiBar.setFloatingState(isEffectiveFloating)
         kawaiiBar.setOneHandKeyboardState(isOneHanded)
         // Re-broadcast IME once InputView is fully initialized so layout-specific

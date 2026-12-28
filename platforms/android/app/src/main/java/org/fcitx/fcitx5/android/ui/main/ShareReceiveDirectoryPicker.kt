@@ -11,7 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
@@ -70,13 +70,13 @@ internal class ShareReceiveDirectoryPicker(private val activity: Activity) {
                 dividerHeight = 0
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    (320 * density).toInt()
+                    0, 1f
                 )
                 this.adapter = adapter
             }
             val container = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding((24 * density).toInt(), (16 * density).toInt(), (24 * density).toInt(), 0)
+                setPadding(0, (8 * density).toInt(), 0, 0)
                 addView(pathView)
                 addView(listView)
             }
@@ -115,13 +115,10 @@ internal class ShareReceiveDirectoryPicker(private val activity: Activity) {
                 updateEntries()
             }
 
-            val dialog = MaterialAlertDialogBuilder(activity)
+            val dialog = SettingsEditorPageBuilder(activity)
+                .setPageBody(container)
                 .setTitle(R.string.share_receive_file_path_title)
-                .setView(container)
                 .setPositiveButton(R.string.import_, null)
-                .setNegativeButton(android.R.string.cancel) { _, _ ->
-                    if (continuation.isActive) continuation.resume(null)
-                }
                 .setOnCancelListener {
                     if (continuation.isActive) continuation.resume(null)
                 }

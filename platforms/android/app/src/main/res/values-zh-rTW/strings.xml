@@ -1279,4 +1279,7 @@
     <string name="settings_rime_section_data">資料管理</string>
     <string name="rime_schema_switching">方案切換中</string>
     <string name="js_plugin_network_hosts_message">%1$s 可以使用已設定的憑證存取以下網域：\n\n%2$s</string>
+    <string name="symbol_catalog_source">資料來源</string>
+    <string name="symbol_catalog_files">檔案管理</string>
+    <string name="symbol_catalog_selected">已選用</string>
 </resources>

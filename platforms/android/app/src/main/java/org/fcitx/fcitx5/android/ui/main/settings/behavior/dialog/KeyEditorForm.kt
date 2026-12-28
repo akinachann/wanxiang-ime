@@ -8,7 +8,7 @@ import org.fcitx.fcitx5.android.ui.common.SettingsChoiceDialogBuilder
 import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
 
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputLayout
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorUi
 
@@ -1205,7 +1205,7 @@ class KeyEditorForm(
             options += getString(R.string.text_keyboard_layout_key_color_mode_monet_pick)
             actions += { openMonetColorPicker(field) }
         }
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(field.labelRes)
             .setItems(options.toTypedArray()) { _, which ->
                 actions.getOrNull(which)?.invoke()

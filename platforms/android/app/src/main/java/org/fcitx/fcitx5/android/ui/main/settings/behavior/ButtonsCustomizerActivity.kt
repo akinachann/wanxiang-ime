@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.graphics.Typeface
 import android.graphics.drawable.ShapeDrawable
@@ -617,7 +618,7 @@ class ButtonsCustomizerActivity : SettingsUiActivity() {
     }
 
     private fun openAddButtonSectionDialog(newButton: ConfigurableButton) {
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(getString(R.string.add_button_to_section_title))
             .setItems(arrayOf(getString(R.string.kawaii_bar_section), getString(R.string.status_area_section))) { _, which ->
                 val targetSection = if (which == 0) Section.KawaiiBar else Section.StatusArea
@@ -645,7 +646,7 @@ class ButtonsCustomizerActivity : SettingsUiActivity() {
             if (app.label == spec.label) "${app.label}\n${spec.id}"
             else "${app.label}\n${spec.label} (${spec.id})"
         }.toTypedArray()
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(R.string.js_tools_select_title)
             .setItems(labels) { _, index ->
                 val (spec, app) = apps[index]
@@ -997,7 +998,7 @@ class ButtonsCustomizerActivity : SettingsUiActivity() {
             dialogView.addView(View(this).apply { layoutParams = ViewGroup.LayoutParams(0, dp(8)) })
         }
 
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle("${getString(R.string.edit_button_title)} ${button.id}")
             .setView(dialogView)
             .apply {

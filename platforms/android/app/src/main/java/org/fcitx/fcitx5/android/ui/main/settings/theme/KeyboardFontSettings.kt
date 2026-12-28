@@ -16,7 +16,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.checkbox.MaterialCheckBox
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.font.FontProviders
@@ -368,7 +368,7 @@ internal class KeyboardFontSettings(private val ctx: Context, private val onChan
         }
         // Keep both edits as a draft. One confirmation writes a single
         // merged snapshot; cancel never touches the existing fontset.
-        val dialog = MaterialAlertDialogBuilder(ctx)
+        val dialog = SettingsEditorPageBuilder(ctx)
             .setTitle(entry.titleRes)
             .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)

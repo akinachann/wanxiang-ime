@@ -46,6 +46,8 @@ import org.fcitx.fcitx5.android.ui.main.settings.behavior.AdvancedSettingsFragme
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.CodeChoiceSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolCatalogFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupAction
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
@@ -100,6 +102,28 @@ class SettingsEntryNavigationTest {
         ?: entries().filterIsInstance<PreferenceGroup>().firstNotNullOfOrNull { group ->
             runCatching { group.find(title) }.getOrNull()
         } ?: error("Missing preference: $title")
+
+    @Test fun catalogsOpenAsSeparatePagesAndReturnToTheirParent() = page { activity, current ->
+        val home = current().preferenceScreen
+        val entry = home.find(activity.getString(R.string.emoji_and_symbols))
+        assertTrue(entry.icon is android.graphics.drawable.LayerDrawable)
+        entry.performClick()
+        val parent = current() as SymbolSettingsFragment
+        for (title in listOf(R.string.symbol_catalog_symbols_title, R.string.symbol_catalog_emoji_title,
+            R.string.symbol_catalog_kaomoji_title)) {
+            val link = parent.preferenceScreen.find(activity.getString(title))
+            assertEquals(R.layout.preference_settings_navigation, link.widgetLayoutResource)
+            link.performClick()
+            val child = current() as SymbolCatalogFragment
+            assertEquals(activity.getString(title), child.requireView().findViewById<MaterialToolbar>(R.id.toolbar).title)
+            val list = child.preferenceScreen
+            assertTrue(list.find(activity.getString(R.string.export)).isSelectable)
+            assertTrue(list.find(activity.getString(R.string.symbol_catalog_import)).isSelectable)
+            assertTrue(list.find(activity.getString(R.string.symbol_catalog_builtin)).isSelectable)
+            activity.onSupportNavigateUp()
+            assertSame(parent, current())
+        }
+    }
 
     @Test fun homeHasOnlyTheKeyboardTestActionAndAboutIsTheLastMoreEntry() = page { activity, current ->
         val home = current() as MainFragment

@@ -51,13 +51,16 @@ class MacroEditorDialogLayoutTest {
             val decor = fragment.dialog!!.window!!.decorView as ViewGroup
             val list = decor.descendants.filterIsInstance<RecyclerView>().single()
             val root = list.parent as ViewGroup
-            val width = fragment.dialog!!.window!!.attributes.width
-            val height = fragment.dialog!!.window!!.attributes.height
-            assertTrue(width in 1 until activity.resources.configuration.screenWidthDp)
-            assertTrue(height in 1 until activity.resources.configuration.screenHeightDp)
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            val window = fragment.dialog!!.window!!
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, window.attributes.width)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, window.attributes.height)
+            val page = requireNotNull(decor.findViewById<ViewGroup>(R.id.settings_editor_page))
+            val width = activity.resources.configuration.screenWidthDp
+            val height = activity.resources.configuration.screenHeightDp
+            page.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, width, height)
+            page.layout(0, 0, width, height)
+            assertTrue(root.width in 1 until width && root.height in 1 until height)
             block(fragment, root) { result }
         } finally { controller.pause().stop().destroy() }
     }
@@ -92,7 +95,7 @@ class MacroEditorDialogLayoutTest {
     @Test fun longMacrosScrollWithoutHidingAddCancelOrConfirm() = page(true) { _, root, _ -> verifyControls(root) }
 
     @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
-    fun landscapeWithLargeTextKeepsControlsInsideTheDialog() {
+    fun landscapeWithLargeTextKeepsControlsInsideThePage() {
         RuntimeEnvironment.setFontScale(1.5f)
         try { page(true) { _, root, _ -> verifyControls(root) } }
         finally { RuntimeEnvironment.setFontScale(1f) }

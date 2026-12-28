@@ -339,7 +339,7 @@ class MainFragment : PaddingPreferenceFragment() {
                     key = "rime_user_dictionaries"
                     isPersistent = false
                     setup(getString(R.string.user_dictionaries), getString(R.string.user_dictionaries_summary),
-                        R.drawable.ic_settings_line_database) {
+                        R.drawable.ic_settings_line_user) {
                         startActivity(Intent(requireContext(), RimeUserDictionariesActivity::class.java))
                     }
                     widgetLayoutResource = R.layout.preference_settings_navigation
@@ -425,7 +425,7 @@ class MainFragment : PaddingPreferenceFragment() {
                 // 与「兼容性开关」这种一次性配置混在一页里互相干扰。
                 addDestinationPreference(
                     R.string.settings_group_data,
-                    R.drawable.ic_settings_line_database,
+                    R.drawable.ic_settings_line_restore,
                     SettingsRoute.DataBackup,
                     R.string.settings_group_data_summary
                 )

@@ -98,7 +98,6 @@ class GenericMultiSelectFragment : Fragment() {
             if (isSchemaSelector) {
                 renderSchemes(root, loaded,
                     savedInstanceState?.getStringArrayList("expanded_schemes")?.toSet(),
-                    savedInstanceState?.getStringArrayList("expanded_groups")?.toSet(),
                     savedInstanceState?.getInt("scheme_scroll") ?: 0)
                 viewModel.disableToolbarEditButton()
                 isLoading = false
@@ -174,9 +173,9 @@ class GenericMultiSelectFragment : Fragment() {
         }
 
     private fun renderSchemes(root: FrameLayout, items: List<MultiItem>,
-                              expanded: Set<String>?, groups: Set<String>?, scroll: Int) {
+                              expanded: Set<String>?, scroll: Int) {
         val schemeUi = SchemeSettingsList(
-            requireContext(), items, args.min, expanded, groups,
+            requireContext(), items, args.min, expanded,
             onSelectionChanged = ::deploySelection,
             onMinimumReached = {
                 requireContext().toast(getString(R.string.generic_multiselect_min, args.min))
@@ -216,7 +215,7 @@ class GenericMultiSelectFragment : Fragment() {
             val refreshed = loadItems()
             if (containerView === root) {
                 renderSchemes(root, refreshed, previous.expandedSchemes,
-                    previous.expandedGroups, previous.root.scrollY)
+                    previous.root.scrollY)
                 loadedRevision = revision
             }
         } catch (c: CancellationException) {
@@ -360,7 +359,6 @@ class GenericMultiSelectFragment : Fragment() {
         super.onSaveInstanceState(outState)
         schemes?.let {
             outState.putStringArrayList("expanded_schemes", ArrayList(it.expandedSchemes))
-            outState.putStringArrayList("expanded_groups", ArrayList(it.expandedGroups))
             outState.putInt("scheme_scroll", it.root.scrollY)
         }
     }

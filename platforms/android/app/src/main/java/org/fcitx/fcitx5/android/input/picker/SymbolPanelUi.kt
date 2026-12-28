@@ -443,9 +443,7 @@ class SymbolPanelUi(
         private set
 
     /** 与风格无关的外壳：切换风格时只替换它的子视图。 */
-    private val rootContainer = FrameLayout(ctx).apply {
-        setBackgroundColor(theme.keyboardColor)
-    }
+    private val rootContainer = FrameLayout(ctx)
 
     override val root: View get() = rootContainer
 

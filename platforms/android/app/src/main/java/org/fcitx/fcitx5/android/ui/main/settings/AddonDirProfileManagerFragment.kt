@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.ui.main.settings
 
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.net.Uri
 import android.os.Bundle
@@ -214,7 +215,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(R.string.addon_dir_profile_create)
             .setView(input)
             .setNegativeButton(android.R.string.cancel, null)
@@ -246,7 +247,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(R.string.addon_dir_profile_rename)
             .setView(input)
             .setNegativeButton(android.R.string.cancel, null)
@@ -284,7 +285,7 @@ class AddonDirProfileManagerFragment : Fragment() {
             getString(R.string.addon_dir_profile_rename),
             getString(R.string.delete)
         )
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(item.name)
             .setItems(options) { _, which ->
                 when (which) {

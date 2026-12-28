@@ -19,6 +19,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.R
@@ -175,7 +176,7 @@ class RimeSchemeUpdateActivity : SettingsUiActivity() {
         if (submitting || work?.state?.isFinished == false) return
         val fields = RimeSchemeTaskEditor(this, task) { pendingFileTask = task.id; localFile.launch(arrayOf("*/*")) }
         editor = fields
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.scheme_update_edit)
+        val dialog = SettingsEditorPageBuilder(this).setTitle(R.string.scheme_update_edit)
             .setView(ScrollView(this).apply { addView(fields) })
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.scheme_update_save, null).create()

@@ -11,7 +11,7 @@ import org.fcitx.fcitx5.android.utils.FileUtil
 import org.fcitx.fcitx5.android.utils.setSettingsIcon
 import org.fcitx.fcitx5.android.utils.copyBoundedTo
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.Intent
 import android.net.Uri
@@ -246,6 +246,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
         onClick: () -> Unit
     ): Preference = Preference(requireContext()).apply {
         this.key = key
+        widgetLayoutResource = R.layout.preference_settings_navigation
         setTitle(titleRes)
         setSummary(summary)
         isSingleLineTitle = false
@@ -342,7 +343,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
         val msg = getString(
             R.string.web_editor_bridge_running_message, session.editorUrl, session.apiBaseUrl) +
             "\n\n" + getString(R.string.web_editor_bridge_pairing_code, session.pairingCode)
-        MaterialAlertDialogBuilder(requireContext())
+        SettingsEditorPageBuilder(requireContext())
             .setTitle(R.string.web_editor_bridge_title)
             .setMessage(msg)
             .setPositiveButton(R.string.web_editor_bridge_open) { _, _ ->

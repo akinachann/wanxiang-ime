@@ -11,9 +11,9 @@ import android.content.Context
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceDialogFragmentCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
-/** Keep AndroidX's value/validation callbacks while supplying a Material dialog container. */
+/** Keep AndroidX's value/validation callbacks while presenting a full settings page. */
 internal fun PreferenceDialogFragmentCompat.materialDialog(
     createView: (Context) -> View?,
     bindView: (View) -> Unit,
@@ -22,11 +22,13 @@ internal fun PreferenceDialogFragmentCompat.materialDialog(
 ): AlertDialog {
     val pref = preference
     val builder = (if (choiceDialog) SettingsChoiceDialogBuilder(requireContext(), revealSelected = true)
-        else MaterialAlertDialogBuilder(requireContext()))
+        else SettingsEditorPageBuilder(requireContext()))
         .setTitle(pref.dialogTitle)
         .setIcon(pref.dialogIcon)
         .setPositiveButton(pref.positiveButtonText, this)
-        .setNegativeButton(pref.negativeButtonText, this)
+        .setNegativeButton(pref.negativeButtonText?.takeUnless {
+            it == getString(android.R.string.cancel)
+        }, this)
     val content = createView(builder.context)
     if (content == null) {
         if (choiceDialog) pref.dialogMessage?.takeIf { it.isNotBlank() }?.let { builder.setChoiceHint(it) }

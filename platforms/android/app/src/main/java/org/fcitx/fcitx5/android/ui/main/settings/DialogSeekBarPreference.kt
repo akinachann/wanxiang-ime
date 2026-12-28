@@ -4,7 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.Context
 import android.content.res.TypedArray
@@ -52,6 +52,7 @@ class DialogSeekBarPreference @JvmOverloads constructor(
     var defaultLabel: String? = null
 
     init {
+        widgetLayoutResource = R.layout.preference_settings_navigation
         context.theme.obtainStyledAttributes(attrs, R.styleable.DialogSeekBarPreference, 0, 0).run {
             try {
                 min = getInteger(R.styleable.DialogSeekBarPreference_min, 0)
@@ -123,7 +124,7 @@ class DialogSeekBarPreference @JvmOverloads constructor(
                 bottomMargin = dp(10)
             })
         }
-        MaterialAlertDialogBuilder(context)
+        SettingsEditorPageBuilder(context)
             .setTitle(this@DialogSeekBarPreference.dialogTitle)
             .setView(dialogContent)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -133,7 +134,6 @@ class DialogSeekBarPreference @JvmOverloads constructor(
             .setNeutralButton(R.string.default_) { _, _ ->
                 setValue(default)
             }
-            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 

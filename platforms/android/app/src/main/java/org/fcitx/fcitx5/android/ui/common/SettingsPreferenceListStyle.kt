@@ -5,7 +5,9 @@
 package org.fcitx.fcitx5.android.ui.common
 
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -36,7 +38,13 @@ internal class SettingsPreferenceListStyle(
 
     private val context = recyclerView.context
     private val pageColor = context.settingsColor(MaterialR.attr.colorSurface)
-    private val sectionColor = context.settingsColor(MaterialR.attr.colorSurfaceContainerLow)
+    private val sectionColor = context.settingsColor(MaterialR.attr.colorSurfaceContainer).let {
+        if (it == pageColor) context.settingsColor(MaterialR.attr.colorSurfaceContainerLow) else it
+    }
+    private val divider = Paint().apply {
+        color = context.settingsColor(MaterialR.attr.colorOutlineVariant)
+        strokeWidth = context.resources.displayMetrics.density.coerceAtLeast(1f) * 0.75f
+    }
     private val searchColor = context.settingsColor(MaterialR.attr.colorSurfaceContainerHigh)
     private val foreground = context.settingsColor(MaterialR.attr.colorOnSurface)
     private var observedAdapter: RecyclerView.Adapter<*>? = null
@@ -147,7 +155,7 @@ internal class SettingsPreferenceListStyle(
             position == 0 -> 8f
             preference is PreferenceCategory -> 20f
             previous is PreferenceCategory -> 0f
-            preference?.isSectionNeighbor(previous) == true -> 2f
+            preference?.isSectionNeighbor(previous) == true -> 0f
             else -> 8f
         })
         outRect.bottom = dp(when {
@@ -155,6 +163,20 @@ internal class SettingsPreferenceListStyle(
             preference is PreferenceCategory -> 8f
             else -> 0f
         })
+    }
+
+    override fun onDrawOver(canvas: Canvas, parent: RecyclerView, state: RecyclerView.State) {
+        for (index in 0 until parent.childCount) {
+            val row = parent.getChildAt(index)
+            val position = parent.getChildAdapterPosition(row)
+            if (position == RecyclerView.NO_POSITION ||
+                preferenceAt(position)?.isSectionNeighbor(preferenceAt(position + 1)) != true) continue
+            val text = row.findViewById<View>(R.id.settings_row_text) ?: continue
+            val rtl = row.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val y = row.y + row.height - divider.strokeWidth / 2
+            canvas.drawLine(row.x + if (rtl) 0 else text.left, y,
+                row.x + if (rtl) text.right else row.width, y, divider)
+        }
     }
 
     override fun onChildViewAttachedToWindow(view: View) {
@@ -212,8 +234,8 @@ internal class SettingsPreferenceListStyle(
                 view.background = settingsSectionShape(searchColor, dp(12f).toFloat())
             }
             preference.isSectionRow -> {
-                val top = dp(if (preference.isSectionNeighbor(preferenceAt(position - 1))) 4f else 20f).toFloat()
-                val bottom = dp(if (preference.isSectionNeighbor(preferenceAt(position + 1))) 4f else 20f).toFloat()
+                val top = dp(if (preference.isSectionNeighbor(preferenceAt(position - 1))) 0f else 18f).toFloat()
+                val bottom = dp(if (preference.isSectionNeighbor(preferenceAt(position + 1))) 0f else 18f).toFloat()
                 val shape = settingsSectionShape(sectionColor, top, bottom)
                 view.background = if (preference.isSelectable) {
                     settingsRowRipple(foreground, shape, settingsSectionShape(Color.WHITE, top, bottom))
@@ -232,7 +254,8 @@ internal class SettingsPreferenceListStyle(
         val summary = column.findViewById<TextView>(android.R.id.summary) ?: return
         val config = context.resources.configuration
         val available = (recyclerView.width.takeIf { it > 0 }
-            ?: context.resources.displayMetrics.widthPixels) - dp(108f)
+            ?: context.resources.displayMetrics.widthPixels) - dp(108f) -
+            if (view.findViewById<View>(android.R.id.icon)?.visibility == View.VISIBLE) dp(56f) else 0
         val textWidth = title.paint.measureText(title.text.toString()) +
             summary.paint.measureText(summary.text.toString()) + dp(12f)
         val inline = isEnum && config.fontScale <= 1.2f && config.screenWidthDp >= 360 &&
