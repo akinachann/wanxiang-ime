@@ -196,8 +196,9 @@ enum InstallationCheck {
     }
     let id = String(cString: rawID)
     try DesktopData.relocate(path, to: dir.path, id: "desktop-check")
-    try require(String(cString: rime.get_user_id()) == "desktop-check", "live sync ID")
+    let liveID = rime.get_user_id().map { String(cString: $0) }
     try DesktopData.relocate(path, to: dir.path, id: id)
+    try require(liveID == "desktop-check", "live sync ID")
     let other = user.appendingPathComponent("alternate-sync")
     try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
     try DesktopData.relocate(path, to: other.path, id: id)
