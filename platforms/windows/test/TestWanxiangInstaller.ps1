@@ -1341,6 +1341,42 @@ function Check-RegularSettings([uint32]$service) {
     }
 }
 
+function Check-InstallerModelChoices {
+    # Use an existing local model as a guard. The CI smoke test must never
+    # download a model or overwrite a user's file on an upgrade.
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $model = Join-Path (Split-Path -Parent $build) 'wanxiang-lts-zh-hans.dlm'
+    $sentinel = [guid]::NewGuid().ToString()
+    if (Test-Path -LiteralPath $model) { throw 'Fresh runner already contains a user model' }
+    [IO.File]::WriteAllText($model, $sentinel)
+    try {
+        foreach ($choice in @('/download-model', '/install-model')) {
+            $settings = Start-Process -FilePath $exe -ArgumentList $choice -PassThru
+            try {
+                $window = Wait-SettingsWindow $settings
+                if ($choice -eq '/download-model') {
+                    [void](Wait-GuideControl $settings $window 'Static' '万象更新')
+                    [void](Wait-GuideControl $settings $window 'Button' '更新语法模型')
+                    Run-Silent $exe '/install-model'
+                } else {
+                    [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+                    Run-Silent $exe '/download-model'
+                }
+                [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+                if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+                    -not $settings.WaitForExit(5000)) { throw "Unexpected background download for $choice" }
+                if ([IO.File]::ReadAllText($model) -ne $sentinel) { throw 'Installer replaced the user model' }
+            } finally {
+                if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+                $settings.Dispose()
+            }
+        }
+    } finally {
+        if ([IO.File]::ReadAllText($model) -eq $sentinel) { Remove-Item -LiteralPath $model }
+    }
+    Write-Host 'Verified independent guide and model actions, single window activation and existing model preservation.'
+}
+
 function Check-IncompleteGuide([uint32]$service) {
     Check-RegularSettings $service
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -1506,6 +1542,7 @@ try {
     }
     Write-Host 'Verified fresh installation starts the input service without onboarding.'
     Check-IncompleteGuide $initialService
+    Check-InstallerModelChoices
     Check-FirstRunWizard
     $fontSettings = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -PassThru
     try {

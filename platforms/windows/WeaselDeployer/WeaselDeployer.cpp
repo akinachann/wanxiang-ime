@@ -111,17 +111,18 @@ static int RejectMenuMaintenance(weasel::MaintenanceKind kind) {
   return 1;
 }
 
-// A second interactive invocation must focus the existing settings center.
-// CLI operations still report contention rather than pretending to succeed.
-static bool ActivateExistingSettings(int argc, wchar_t* argv[]) {
-  WPARAM action = 0;
-  if (argc == 2 && IsOption(argv[1], L"/dict"))
-    action = 1;
-  else if (argc == 2 && IsOption(argv[1], L"/install"))
-    action = 3;
-  else if (argc != 1)
-    return false;
+// Parse the same action for a fresh window and for a running settings owner.
+static std::optional<WPARAM> SettingsAction(int argc, wchar_t* argv[]) {
+  if (argc == 1) return 0;
+  if (argc != 2) return std::nullopt;
+  if (IsOption(argv[1], L"/dict")) return 1;
+  if (IsOption(argv[1], L"/install")) return 3;
+  if (IsOption(argv[1], L"/download-model")) return kDownloadModel;
+  if (IsOption(argv[1], L"/install-model")) return kInstallWithModel;
+  return std::nullopt;
+}
 
+static bool ActivateExistingSettings(WPARAM action) {
   HWND window = nullptr;
   for (int attempt = 0; attempt < 20 && !window; ++attempt) {
     window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
@@ -277,8 +278,8 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   std::optional<fs::path> sync_result;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerExclusiveMutex");
   bool existing = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
-  const bool interactive = argc == 1 || (argc == 2 &&
-      (IsOption(argv[1], L"/install") || IsOption(argv[1], L"/dict")));
+  const auto action = SettingsAction(argc, argv);
+  const bool interactive = action.has_value();
   // A headless startup deployment may acquire the owner before the optional
   // GUI. Wait in the launching process (never the input service/TSF thread)
   // until maintenance completes or an existing settings window can be raised.
@@ -297,7 +298,7 @@ static int RunApplication(int argc, wchar_t* argv[]) {
       ret = RequestExistingMaintenance(menu_kind, startup) ? 0 :
           startup ? weasel::kStartupDeploymentDeferred : RejectMenuMaintenance(menu_kind);
     else
-      ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
+      ret = action && ActivateExistingSettings(*action) ? 0 : 1;
   } else {
     ret = Run(argc, argv, sync_result);
   }
@@ -358,15 +359,15 @@ static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result) 
   Configurator configurator;
   configurator.Initialize();
 
-  const bool interactive = args.empty() ||
-      (args.size() == 1 && (IsOption(args.front(), L"/install") ||
-                            IsOption(args.front(), L"/dict")));
-  if (interactive && !FindWindowW(WEASEL_IPC_WINDOW, nullptr) &&
+  const auto action = SettingsAction(argc, argv);
+  if (action && !FindWindowW(WEASEL_IPC_WINDOW, nullptr) &&
       !weasel::MaintenanceOperationActive()) {
     if (!weasel::LaunchInstalledCommand(WeaselSharedDataPath().parent_path().wstring(),
                                         L"WanxiangServer.exe", L"/start"))
       RecordMaintenanceEvent("Could not start input service from settings.");
   }
+  if (action == kDownloadModel || action == kInstallWithModel)
+    return RunSettingsCenter(configurator, action == kInstallWithModel, false, true);
   if (args.empty()) {
     return configurator.Run(false);
   }

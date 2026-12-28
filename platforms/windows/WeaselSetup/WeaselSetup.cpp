@@ -256,8 +256,14 @@ static int Run(LPTSTR lpCmdLine) {
     return SetDesktopUserDirectory(path);
   constexpr bool silent = true;
   if (!wcscmp(L"/launch-settings", lpCmdLine) ||
+      !wcscmp(L"/launch-settings-model", lpCmdLine) ||
+      !wcscmp(L"/launch-model", lpCmdLine) ||
       !wcscmp(L"/launch-service", lpCmdLine)) {
     try {
+      if (!wcscmp(L"/launch-settings-model", lpCmdLine))
+        return LaunchForDesktopUser(L"WanxiangDeployer.exe", L"/install-model", SW_SHOWNORMAL);
+      if (!wcscmp(L"/launch-model", lpCmdLine))
+        return LaunchForDesktopUser(L"WanxiangDeployer.exe", L"/download-model", SW_SHOWNORMAL);
       return !wcscmp(L"/launch-service", lpCmdLine)
           ? LaunchServiceForDesktopUser() : LaunchSettingsForDesktopUser();
     } catch (...) {
