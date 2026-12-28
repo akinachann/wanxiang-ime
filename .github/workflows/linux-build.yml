@@ -3,18 +3,15 @@ name: "开发测试｜Linux 安装包（兼供正式发行）"
 on:
   push:
     branches: [dev, 'codex/linux-*']
-    paths:
+    paths: &build_paths
       - 'platforms/linux/**'
       - 'shared/brand/wanxiang.svg'
       - '.github/workflows/linux-build.yml'
       - '!**/*.md'
   pull_request:
     branches: [dev]
-    paths:
-      - 'platforms/linux/**'
-      - 'shared/brand/wanxiang.svg'
-      - '.github/workflows/linux-build.yml'
-      - '!**/*.md'
+    types: [opened, synchronize, reopened, edited, labeled]
+    paths: *build_paths
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -25,12 +22,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: wanxiang-linux-${{ inputs.source_sha || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   package:
+    # A base change emits edited. The ci:run label also works for older PRs.
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:run')
+    concurrency:
+      group: wanxiang-linux-${{ inputs.source_sha || github.ref }}-${{ matrix.distro }}
+      cancel-in-progress: true
     name: "${{ matrix.distro }} x86_64"
     runs-on: ubuntu-24.04
     container:

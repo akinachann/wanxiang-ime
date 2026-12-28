@@ -4,7 +4,7 @@ on:
   # Actual platform/shared source changes and manual builds still read version.txt.
   push:
     branches: [dev]
-    paths:
+    paths: &build_paths
       - 'platforms/android/**'
       - 'shared/common/**'
       - 'shared/brand/**'
@@ -20,22 +20,9 @@ on:
       - '!**/*.md'
       - '!**/*.mdx'
   pull_request:
-    branches: [wanxiang]
-    paths:
-      - 'platforms/android/**'
-      - 'shared/common/**'
-      - 'shared/brand/**'
-      - 'shared/tools/test_brand_assets.py'
-      - 'shared/android/**'
-      - 'shared/manifests/android-*.json'
-      - 'shared/manifests/wanxiang-scheme.json'
-      - 'shared/tools/bundle-wanxiang-scheme.py'
-      - 'shared/tools/test_bundle_wanxiang_scheme.py'
-      - 'shared/tools/prepare-unified-release.py'
-      - 'shared/tools/test_unified_release.py'
-      - '.github/workflows/android-debug.yml'
-      - '!**/*.md'
-      - '!**/*.mdx'
+    branches: [dev]
+    types: [opened, synchronize, reopened, edited, labeled]
+    paths: *build_paths
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,7 +31,14 @@ defaults:
     working-directory: platforms/android
 jobs:
   debug:
-    if: github.event_name != 'push' || !github.event.created
+    # A base change emits edited. The ci:run label also works for older PRs.
+    if: >-
+      (github.event_name != 'push' || !github.event.created) &&
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:run')
+    concurrency:
+      group: wanxiang-android-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
     env:
       BUILD_ABI: arm64-v8a
@@ -54,6 +48,7 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
