@@ -128,7 +128,6 @@ import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
 import splitties.resources.styledColor
 import timber.log.Timber
-import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -437,11 +436,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
-    private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
-        editorContext?.takeIf { it.generation == generation }?.let { return it }
-        val privateEditor = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
+    private val isPrivateEditor: Boolean
+        get() = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
             org.fcitx.fcitx5.android.FcitxApplication.getInstance().isDirectBootMode ||
             jsAppInputConnection != null
+
+    private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
+        editorContext?.takeIf { it.generation == generation }?.let { return it }
+        val privateEditor = isPrivateEditor
         val (start, end) = selection.latest
         val kind = when {
             privateEditor || start < 0 || end < 0 -> InputEditorContext.Selection.Unknown
@@ -1338,7 +1340,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 } else {
                     // 无选区时移动一个完整字符，不拆开表情；读不到文字时退回一个 UTF-16 单位
                     val offset = if (left) -1 else 1
-                    CharacterCursor.read(ic, start, end, 1)?.move(start, offset) ?: (start + offset)
+                    val text = if (isPrivateEditor) null else CharacterCursor.read(ic, start, end, offset)
+                    text?.move(start, offset) ?: (start + offset)
                 }
                 if (target >= 0) {
                     // predict 让同一次手势内的连续按键立即读到最新预测位置，
@@ -1578,8 +1581,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (lastSelection.start < 0 || lastSelection.end < 0) return
         currentInputConnection?.also {
             // 偏移量以完整字符计；读不到文字时退回 UTF-16 单位
-            val text = CharacterCursor.read(it, lastSelection.start, lastSelection.end,
-                max(abs(offsetStart), abs(offsetEnd)))
+            val text = if (isPrivateEditor) null else CharacterCursor.read(
+                it, lastSelection.start, lastSelection.end, offsetStart, offsetEnd
+            )
             val start = text?.move(lastSelection.start, offsetStart)
                 ?: max(lastSelection.start + offsetStart, 0)
             val end = text?.move(lastSelection.end, offsetEnd)

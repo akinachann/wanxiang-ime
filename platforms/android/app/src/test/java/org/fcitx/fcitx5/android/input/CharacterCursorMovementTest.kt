@@ -7,6 +7,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.After
@@ -32,6 +33,9 @@ class CharacterCursorMovementTest {
     private var start = 0
     private var end = 0
     private var readable = true
+    private var returnsEmpty = false
+    private var reads = 0
+    private var selectionReads = 0
     private val requests = mutableListOf<Pair<Int, Int>>()
 
     @Before fun openEditor() {
@@ -40,14 +44,22 @@ class CharacterCursorMovementTest {
         StatisticsInputConnectionShadow.editorInfo = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
         StatisticsInputConnectionShadow.connection =
             object : BaseInputConnection(View(RuntimeEnvironment.getApplication()), false) {
-                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? =
-                    if (readable) text.take(start).takeLast(length) else null
+                override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+                    reads++
+                    if (returnsEmpty) return ""
+                    return if (readable) text.take(start).takeLast(length) else null
+                }
 
-                override fun getSelectedText(flags: Int): CharSequence? =
-                    if (readable && start != end) text.substring(start, end) else null
+                override fun getSelectedText(flags: Int): CharSequence? {
+                    selectionReads++
+                    return if (readable && start != end) text.substring(start, end) else null
+                }
 
-                override fun getTextAfterCursor(length: Int, flags: Int): CharSequence? =
-                    if (readable) text.drop(end).take(length) else null
+                override fun getTextAfterCursor(length: Int, flags: Int): CharSequence? {
+                    reads++
+                    if (returnsEmpty) return ""
+                    return if (readable) text.drop(end).take(length) else null
+                }
 
                 // Like a real editor, apply at once and ignore positions outside the text.
                 override fun setSelection(newStart: Int, newEnd: Int): Boolean {
@@ -187,6 +199,40 @@ class CharacterCursorMovementTest {
         right()
         right()
         assertEquals(listOf(4 to 4, 5 to 5, 6 to 6), requests)
+    }
+
+    @Test fun emptyReadAtTheStartDoesNotSwallowRight() {
+        edit("abc", 0)
+        returnsEmpty = true
+        right()
+        assertSelection(1)
+    }
+
+    @Test fun staleEditorPositionDoesNotShiftTheTextWindowToThePrediction() {
+        edit("甲😀乙", 1)
+        tracker.predict(3)
+        right()
+        assertSelection(4)
+    }
+
+    @Test fun extendingALargeSelectionDoesNotReadTheWholeSelection() {
+        edit("😀" + "文".repeat(200_000), 2, 200_002)
+        service.applySelectionOffset(-1)
+        assertEquals(0, selectionReads)
+        assertSelection(0, text.length)
+    }
+
+    @Test fun sensitiveEditorsSkipTextReadsForArrowsAndSwipes() {
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        StatisticsInputConnectionShadow.editorInfo = info
+        ReflectionHelpers.setField(service, "capabilityFlags", CapabilityFlags.fromEditorInfo(info).flags.toLong())
+        edit("abc")
+        left()
+        service.applySelectionOffset(-1)
+        assertSelection(1, 2)
+        assertEquals(0, reads + selectionReads)
     }
 
     @Test fun unknownCursorIgnoresSelectionOffsets() {
