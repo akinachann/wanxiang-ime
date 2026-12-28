@@ -403,6 +403,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         InputMethodUtil.switchInputMethod(service, id, subtype)
     }
 
+    /** Click handlers of the Fork-only toolbar buttons listed in [FORK_ONLY_CLICK_BUTTON_IDS]. */
+    private val forkOnlyClickListeners: Map<String, View.OnClickListener> =
+        mapOf("voice_input" to switchToVoiceInputCallback)
+
     private fun showVoiceInputPicker() {
         if (isPasswordField) return
         service.showDialog(VoiceInputPickerDialog.build(context) { _ ->
@@ -530,6 +534,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             ButtonAction.allConfigurableActions.forEach { action ->
                 setOnClickListener(action.id, defaultActionClickListener(action))
             }
+            // "voice_input" is a Fork-only toolbar button appended by loadButtonsConfig(); it has no
+            // ButtonAction since upstream v0.1.32, so it must be wired explicitly here and kept by
+            // setupCustomActionListeners on every reload.
+            forkOnlyClickListeners.forEach { (id, listener) -> setOnClickListener(id, listener) }
 
             setOnLongClickListener("ai_assistant") {
                 org.fcitx.fcitx5.android.input.voice.js.JsApps.configure(service)
@@ -548,13 +556,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
             setOnLongClickListener("voice_input") {
                 restoreVirtualKeyboardMode()
-                ButtonAction.fromId("voice_input")?.onLongPress(
-                    context = context,
-                    service = service,
-                    fcitx = fcitx,
-                    windowManager = windowManager,
-                    view = it
-                )
+                showVoiceInputPicker()
                 true
             }
             
@@ -765,12 +767,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     executeMacroSteps(steps, service, context)
                 }
             } else {
-                // Restore the built-in behavior, or clear the listener entirely for an id with
-                // no known action (a leftover custom_N button whose macro was deleted).
+                // Restore the built-in behavior, keep the handler of a Fork-only button that has
+                // no ButtonAction, or clear the listener entirely for an id with no known action
+                // (a leftover custom_N button whose macro was deleted).
                 val action = ButtonAction.fromId(button.id)
                 ui.buttonsUi.setOnClickListener(
                     button.id,
-                    action?.let { defaultActionClickListener(it) }
+                    resolveToolbarClickListener(action, button.id, forkOnlyClickListeners) {
+                        defaultActionClickListener(it)
+                    }
                 )
                 // Static long-press actions are installed above. Dynamic JS App IDs are only
                 // known after reading the saved layout, so bind them while iterating that layout.
@@ -1101,6 +1106,22 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     companion object {
+        /**
+         * Click listener that [setupCustomActionListeners] must (re)install for a configured
+         * button.
+         *
+         * [forkOnly] covers toolbar buttons this Fork appends without a matching [ButtonAction];
+         * they are wired explicitly when the bar is set up. Rebinding runs on every buttons-config
+         * reload, so a null here silently strips their click listener again ("voice button does
+         * nothing").
+         */
+        internal fun resolveToolbarClickListener(
+            action: ButtonAction?,
+            buttonId: String,
+            forkOnly: Map<String, View.OnClickListener>,
+            default: (ButtonAction) -> View.OnClickListener
+        ): View.OnClickListener? = action?.let(default) ?: forkOnly[buttonId]
+
         /**
          * 工具栏的**基准**（100%）高度，即历史上写死的 40dp。
          *

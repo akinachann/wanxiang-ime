@@ -182,6 +182,21 @@ class ButtonsBarUi(
         if (applyIconThemeIfAvailable(button, config.id)) return
         if (applyConfiguredIconIfAvailable(button, config)) return
         val action = ButtonAction.fromId(config.id)
+        if (action == null && config.id == "voice_input") {
+            // Fork-only toolbar button without a ButtonAction: keep the legacy icon-theme slot
+            // ("system.voice_input") working, otherwise fall back to the microphone icon.
+            val iconInfo = IconThemeManager.resolveIconDrawableInfo("system.voice_input")
+            if (iconInfo != null) {
+                button.setIconFromDrawable(iconInfo.drawable, tintWithTheme = iconInfo.tintWithTheme)
+                return
+            }
+            IconThemeManager.resolveIcon("system.voice_input")?.let { text ->
+                button.setText(text)
+                return
+            }
+            button.setIcon(R.drawable.ic_baseline_keyboard_voice_24)
+            return
+        }
         val fallbackIcon = action?.let(::resolveDefaultIcon) ?: R.drawable.ic_baseline_more_horiz_24
         button.setIcon(fallbackIcon)
     }
