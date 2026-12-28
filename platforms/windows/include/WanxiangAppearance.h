@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include "../../../shared/brand/settings-palette.h"
+
 namespace weasel {
 
 // Shell/settings chrome only: candidate themes own their colors separately.
@@ -11,52 +13,17 @@ inline constexpr COLORREF ChromeGray(BYTE value) {
 }
 
 struct SettingsPalette {
-  COLORREF accent = ChromeGray(36);
-  COLORREF selection = ChromeGray(233);
-  COLORREF header = ChromeGray(255);
-  COLORREF sidebar = ChromeGray(244);
-  COLORREF canvas = ChromeGray(248);
-  COLORREF surface = ChromeGray(255);
-  COLORREF ink = ChromeGray(34);
-  COLORREF muted = ChromeGray(99);
-  COLORREF border = ChromeGray(222);
-  COLORREF field_border = ChromeGray(140);
-  COLORREF hover = ChromeGray(241);
-  COLORREF pressed = ChromeGray(225);
-  COLORREF on_accent = ChromeGray(255);
-  COLORREF selected_text = ChromeGray(23);
-  COLORREF heading = ChromeGray(23);
-  COLORREF accent_hover = ChromeGray(58);
-  COLORREF accent_pressed = ChromeGray(17);
-  COLORREF error = ChromeGray(23);
-  COLORREF menu_icon = ChromeGray(55);
-  COLORREF menu_border = ChromeGray(148);
-  COLORREF separator = ChromeGray(229);
+#define WANXIANG_COLOR(field, light, dark) COLORREF field = ChromeGray(light);
+  WANXIANG_SETTINGS_PALETTE(WANXIANG_COLOR)
+#undef WANXIANG_COLOR
 };
 
 inline constexpr SettingsPalette MonochromeSettingsPalette(bool dark) {
   SettingsPalette p;
   if (dark) {
-    p.accent = ChromeGray(232);
-    p.selection = ChromeGray(54);
-    p.header = ChromeGray(32);
-    p.sidebar = ChromeGray(29);
-    p.canvas = ChromeGray(22);
-    p.surface = ChromeGray(36);
-    p.ink = ChromeGray(238);
-    p.muted = ChromeGray(172);
-    p.border = ChromeGray(64);
-    p.field_border = ChromeGray(128);
-    p.hover = ChromeGray(45);
-    p.pressed = ChromeGray(60);
-    p.on_accent = ChromeGray(24);
-    p.selected_text = p.heading = ChromeGray(250);
-    p.accent_hover = ChromeGray(246);
-    p.accent_pressed = ChromeGray(205);
-    p.error = ChromeGray(250);
-    p.menu_icon = ChromeGray(216);
-    p.menu_border = ChromeGray(119);
-    p.separator = ChromeGray(65);
+#define WANXIANG_COLOR(field, light, dark) p.field = ChromeGray(dark);
+    WANXIANG_SETTINGS_PALETTE(WANXIANG_COLOR)
+#undef WANXIANG_COLOR
   }
   return p;
 }

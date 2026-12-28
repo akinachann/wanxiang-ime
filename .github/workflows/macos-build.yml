@@ -1,0 +1,143 @@
+name: "开发测试｜macOS 安装包"
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'platforms/macos/**'
+      - 'shared/tools/desktop_scheme.py'
+      - 'shared/desktop/**'
+      - 'platforms/windows/include/WanxiangResourcePatch.h'
+      - 'platforms/windows/include/WanxiangWebDav*.h'
+      - 'shared/brand/wanxiang.svg'
+      - 'shared/brand/settings-palette.h'
+      - 'platforms/windows/resource/settings-icons/*.svg'
+      - 'shared/manifests/macos-upstream.json'
+      - 'shared/manifests/wanxiang-scheme.json'
+      - 'shared/tools/bundle-wanxiang-scheme.py'
+      - '.github/workflows/macos-build.yml'
+      - '!**/*.md'
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'platforms/macos/**'
+      - 'shared/tools/desktop_scheme.py'
+      - 'shared/desktop/**'
+      - 'platforms/windows/include/WanxiangResourcePatch.h'
+      - 'platforms/windows/include/WanxiangWebDav*.h'
+      - 'shared/brand/wanxiang.svg'
+      - 'shared/brand/settings-palette.h'
+      - 'platforms/windows/resource/settings-icons/*.svg'
+      - 'shared/manifests/macos-upstream.json'
+      - 'shared/manifests/wanxiang-scheme.json'
+      - 'shared/tools/bundle-wanxiang-scheme.py'
+      - '.github/workflows/macos-build.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wanxiang-macos-${{ inputs.source_sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Universal 安装包
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML==6.0.3
+      - name: Resolve matching EVO libraries and scheme
+        id: sources
+        run: |
+          set -euo pipefail
+          python3 platforms/macos/tools/resolve-sdk.py "$RUNNER_TEMP/macos-sdk"
+          sha=$(python3 shared/tools/bundle-wanxiang-scheme.py --resolve)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'scheme=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/rime-wanxiang
+          ref: ${{ steps.sources.outputs.scheme }}
+          path: .ci/macos-scheme
+          persist-credentials: false
+      - name: Bundle the desktop scheme
+        env:
+          SCHEME_SHA: ${{ steps.sources.outputs.scheme }}
+        run: |
+          python3 shared/tools/bundle-wanxiang-scheme.py --source .ci/macos-scheme \
+            --expected-commit "$SCHEME_SHA" --output "$RUNNER_TEMP/macos-scheme" >/dev/null
+      - name: Build and sign the app for testing
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          command -v rsvg-convert >/dev/null || brew install librsvg
+          bash platforms/macos/tools/build-package.sh "$RUNNER_TEMP/macos-sdk" \
+            "$RUNNER_TEMP/macos-scheme" "$RUNNER_TEMP/wanxiang-macos"
+      - name: Install and exercise the package on Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          bash platforms/macos/tools/check-package.sh "$RUNNER_TEMP/wanxiang-macos/dist"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-ime-macos-universal-build
+          path: ${{ runner.temp }}/wanxiang-macos/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  install:
+    name: 安装与输入 · x86_64
+    needs: package
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: wanxiang-ime-macos-universal-build
+          path: ${{ runner.temp }}/wanxiang-macos
+      - name: Validate installer payload and run EVO using the installed app
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          bash platforms/macos/tools/check-package.sh "$RUNNER_TEMP/wanxiang-macos"
+
+  verified-package:
+    name: 已验证测试包
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: wanxiang-ime-macos-universal-build
+          path: dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-ime-macos-universal
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
