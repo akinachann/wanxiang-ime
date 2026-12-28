@@ -4,6 +4,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
+#include <QPromise>
 #include <QColor>
 #include <QComboBox>
 #include <QDBusArgument>
@@ -360,7 +362,12 @@ class SettingsWindow final : public QWidget {
         auto *tip = new QLabel(tr("勾选方案后点击部署。展开已部署的方案，可即时调整该方案的设置。"));
         tip->setProperty("secondaryText", true);
         tip->setWordWrap(true);
-        schemaLayout->addWidget(tip);
+        auto *intro = new QHBoxLayout;
+        intro->addWidget(tip, 1);
+        model_ = new QPushButton(tr("下载语言模型"));
+        intro->addWidget(model_);
+        schemaLayout->addLayout(intro);
+        connect(model_, &QPushButton::clicked, this, &SettingsWindow::downloadModel);
         scroll_ = makeScroll(QStringLiteral("settingsScroll"));
         schemaLayout->addWidget(scroll_, 1);
 
@@ -460,6 +467,15 @@ public slots:
     }
 
 protected:
+    void closeEvent(QCloseEvent *event) override {
+        if (downloadingModel_) {
+            event->ignore();
+            showMinimized();
+        } else {
+            QWidget::closeEvent(event);
+        }
+    }
+
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
         updateColumns();
@@ -539,6 +555,57 @@ private:
         return scroll;
     }
 
+    void downloadModel() {
+        if (busy_ || downloadingModel_ ||
+            QMessageBox::question(this, tr("下载语言模型"),
+                tr("下载官方 DLM 到用户目录，替换同名模型并自动部署？")) != QMessageBox::Yes)
+            return;
+        downloadingModel_ = true;
+        model_->setEnabled(false);
+        model_->setText(tr("正在连接…"));
+        receive(engineCall("UserDataPaths"), [this](const QDBusPendingCall &call) {
+            QDBusPendingReply<QStringList> paths(call);
+            if (paths.isError() || paths.value().value(0).isEmpty())
+                return finishModel(tr("未能读取输入法用户目录。"));
+            auto *watcher = new QFutureWatcher<QJsonObject>(this);
+            connect(watcher, &QFutureWatcherBase::progressValueChanged, this, [this](int value) {
+                model_->setText(tr("下载中 %1%").arg(value));
+            });
+            connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+                const auto result = watcher->result();
+                watcher->deleteLater();
+                if (!result["downloaded"].toBool())
+                    return finishModel(result["error"].toString(tr("模型下载失败。")));
+                deployModel();
+            });
+            watcher->setFuture(QtConcurrent::run([user = paths.value().first().toUtf8()](QPromise<QJsonObject> &promise) {
+                promise.setProgressRange(0, 100);
+                auto report = [](int value, void *ctx) {
+                    static_cast<QPromise<QJsonObject> *>(ctx)->setProgressValue(value);
+                };
+                char *response = WXDownloadModel(user.constData(), report, &promise);
+                promise.addResult(desktopReply(response));
+                std::free(response);
+            }));
+        });
+    }
+
+    void deployModel() {
+        model_->setText(tr("等待部署…"));
+        if (busy_ || QApplication::activeModalWidget()) {
+            QTimer::singleShot(750, this, &SettingsWindow::deployModel);
+            return;
+        }
+        startMaintenance("Redeploy", {}, tr("部署语言模型"));
+    }
+
+    void finishModel(const QString &error = {}) {
+        downloadingModel_ = false;
+        model_->setText(tr("下载语言模型"));
+        model_->setEnabled(!busy_);
+        if (!error.isEmpty()) notice(error);
+    }
+
     void importScheme() {
         const auto folder = QFileDialog::getExistingDirectory(this, tr("选择含 .schema.yaml 的方案目录"));
         if (folder.isEmpty() ||
@@ -575,7 +642,17 @@ private:
         operation_ = label;
         setBusy(true);
         notice(tr("正在%1…").arg(label));
-        receive(engineCall(method, args), [this, label](const QDBusPendingCall &call) {
+        receive(engineCall(method, args), [this, label, method](const QDBusPendingCall &call) {
+            if (method == "Redeploy") {
+                if (call.error().name().endsWith(".Busy")) {
+                    operation_.clear();
+                    setBusy(false);
+                    notice(tr("模型已下载，等待空闲后部署…"));
+                    QTimer::singleShot(750, this, &SettingsWindow::deployModel);
+                    return;
+                }
+                finishModel();
+            }
             // The D-Bus method only starts the task. EVO reports its actual
             // result via MaintenanceFinished, including very fast failures.
             if (call.isError() && operation_ == label) {
@@ -1066,6 +1143,7 @@ private:
         deploy_->setEnabled(!busy_ && !catalog_.isEmpty() && !enabled_.isEmpty());
         openData_->setEnabled(!busy_);
         import_->setEnabled(!busy_);
+        model_->setEnabled(!busy_ && !downloadingModel_);
     }
 
     void renderCatalog() {
@@ -1687,6 +1765,8 @@ private:
     QPushButton *discard_ = nullptr;
     QPushButton *openData_ = nullptr;
     QPushButton *import_ = nullptr;
+    QPushButton *model_ = nullptr;
+    bool downloadingModel_ = false;
     QString operation_;
     QWidget *dictionaryPage_ = nullptr;
     QComboBox *dictionaries_ = nullptr;

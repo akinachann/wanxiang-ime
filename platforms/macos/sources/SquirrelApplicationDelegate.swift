@@ -196,6 +196,10 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     return true
   }
 
+  var canDeployModel: Bool {
+    initialized && !synchronizing && !managingDictionary && !rimeAPI.is_maintenance_mode() && !composing
+  }
+
   private var composing: Bool {
     guard focusedSession != 0, rimeAPI.find_session(focusedSession),
           let input = rimeAPI.get_input(focusedSession) else { return false }

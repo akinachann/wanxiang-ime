@@ -202,6 +202,18 @@ void RimeService::deploySchemas(const Strings &ids) {
     engine_->deploy();
 }
 
+void RimeService::redeploy() {
+    idleDeployer();
+    if (auto *state = currentState()) {
+        if (auto session = state->session(false)) {
+            const char *text = engine_->api()->get_input(session);
+            if (text && *text)
+                throw dbus::MethodCallError("org.fcitx.Fcitx.WanxiangIme1.Busy", "正在输入");
+        }
+    }
+    engine_->deploy();
+}
+
 Strings RimeService::userDataPaths() {
     const auto &deployer = idleDeployer();
     return {deployer.user_data_dir.string(), deployer.sync_dir.string(), deployer.user_id};

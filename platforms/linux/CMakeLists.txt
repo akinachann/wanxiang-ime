@@ -77,7 +77,7 @@ set_target_properties(wanxiang-ime PROPERTIES
 target_link_options(wanxiang-ime PRIVATE "LINKER:--exclude-libs,ALL")
 
 add_executable(wanxiang-settings wanxiang-settings.cpp wanxiang-secrets.cpp
-    "${desktop}/webdav.cpp" "${desktop}/schedule.cpp")
+    "${desktop}/webdav.cpp" "${desktop}/schedule.cpp" "${desktop}/model_download.cpp")
 target_include_directories(wanxiang-settings PRIVATE "${desktop}" "${common_headers}")
 target_link_libraries(wanxiang-settings PRIVATE PkgConfig::WX_CURL PkgConfig::WX_SECRET
     LibXml2::LibXml2 yaml-cpp)

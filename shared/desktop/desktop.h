@@ -14,6 +14,8 @@ char *WXResources(const char *user, const char *shared, const char *request, WXD
 char *WXChangeLocation(const char *user, const char *directory, const char *id, WXDeploy reload,
                        void *context);
 char *WXWebDAV(const char *user, const char *operation, const char *request);
+typedef void (*WXDownloadProgress)(int percent, void *context);
+char *WXDownloadModel(const char *user, WXDownloadProgress report, void *context);
 // Zero means no timer. Times are seconds since the Unix epoch.
 int64_t WXNextSync(const char *user, int64_t after);
 #ifdef __cplusplus

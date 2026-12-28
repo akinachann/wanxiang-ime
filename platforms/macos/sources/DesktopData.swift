@@ -52,6 +52,16 @@ enum DesktopData {
     return data
   }
 
+  static func downloadModel(_ path: String, progress: Progress) throws {
+    try withExtendedLifetime(progress) {
+      let context = Unmanaged.passUnretained(progress).toOpaque()
+      _ = try decode(WXDownloadModel(path, { percent, context in
+        guard let context else { return }
+        Unmanaged<Progress>.fromOpaque(context).takeUnretainedValue().completedUnitCount = Int64(percent)
+      }, context))
+    }
+  }
+
   static func library(_ path: String) throws -> ResourceCatalog {
     let data = try decode(WanxiangResources(path, #"{"action":"list"}"#, false))
     return try JSONDecoder().decode(ResourceCatalog.self, from: data)

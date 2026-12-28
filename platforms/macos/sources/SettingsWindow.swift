@@ -11,6 +11,7 @@ final class SettingsWindow: ObservableObject {
   @Published private(set) var expanded = Set<String>()
   @Published private(set) var options: [String: [RuntimeSetting]] = [:]
   @Published private(set) var busy = false
+  @Published private(set) var modelDownload: Progress?
   @Published private(set) var themes: [Scheme] = []
   @Published private(set) var dictionaries: [String] = []
   @Published private(set) var syncDirectory: URL?
@@ -284,6 +285,32 @@ final class SettingsWindow: ObservableObject {
     }
     busy = true
     message = "正在\(action.rawValue)用户词典…"
+  }
+
+  func downloadModel() {
+    guard !busy, modelDownload == nil, let user = RimePreferences.userDirectory else { return }
+    let confirm = NSAlert()
+    confirm.messageText = "下载语言模型"
+    confirm.informativeText = "下载官方 DLM 到用户目录，替换同名模型并自动部署？"
+    confirm.addButton(withTitle: "下载")
+    confirm.addButton(withTitle: "取消")
+    guard confirm.runModal() == .alertFirstButtonReturn, !busy else { return }
+    let progress = Progress(totalUnitCount: 100)
+    modelDownload = progress
+    message = "正在下载语言模型…"
+    Task {
+      defer { modelDownload = nil }
+      do {
+        try await Task.detached(priority: .utility) {
+          try DesktopData.downloadModel(user.path, progress: progress)
+        }.value
+        message = "模型已下载，等待空闲后部署…"
+        while busy || !owner.canDeployModel || NSApp.modalWindow != nil {
+          try await Task.sleep(nanoseconds: 750_000_000)
+        }
+        redeploy()
+      } catch { message = error.localizedDescription }
+    }
   }
 
   func importScheme() {

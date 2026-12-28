@@ -376,6 +376,11 @@ struct PreferencesView: View {
       HStack {
         Button("打开方案目录", action: model.showData)
         Button("导入方案", action: model.importScheme).disabled(model.busy)
+        if let progress = model.modelDownload {
+          ProgressView(progress).progressViewStyle(.linear).frame(width: 100)
+        } else {
+          Button("下载语言模型", action: model.downloadModel).disabled(model.busy)
+        }
         Button("刷新列表", action: model.reload).disabled(model.busy)
         Spacer()
       }

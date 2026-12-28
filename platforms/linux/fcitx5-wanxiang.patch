@@ -505,7 +505,7 @@ index a5e8920..cf0c98b 100644
  #include <fcitx-utils/dbus/message.h>
  #include <fcitx-utils/dbus/objectvtable.h>
  
-@@ -25,13 +28,56 @@ public:
+@@ -25,13 +28,58 @@ public:
      std::string currentSchema();
      std::vector<std::string> listAllSchemas();
  
@@ -518,6 +518,7 @@ index a5e8920..cf0c98b 100644
 +    using SchemaEntry = dbus::DBusStruct<std::string, std::string, bool, bool>;
 +    std::vector<SchemaEntry> listSchemaCatalog();
 +    void deploySchemas(const std::vector<std::string> &ids);
++    void redeploy();
 +    std::vector<std::string> userDataPaths();
 +    void changeSyncLocation(const std::string &directory, const std::string &id);
 +    void reloadSchedule();
@@ -544,6 +545,7 @@ index a5e8920..cf0c98b 100644
      FCITX_OBJECT_VTABLE_METHOD(listAllSchemas, "ListAllSchemas", "", "as");
 +    FCITX_OBJECT_VTABLE_METHOD(listSchemaCatalog, "ListSchemaCatalog", "", "a(ssbb)");
 +    FCITX_OBJECT_VTABLE_METHOD(deploySchemas, "DeploySchemas", "as", "");
++    FCITX_OBJECT_VTABLE_METHOD(redeploy, "Redeploy", "", "");
 +    FCITX_OBJECT_VTABLE_METHOD(userDataPaths, "UserDataPaths", "", "as");
 +    FCITX_OBJECT_VTABLE_METHOD(changeSyncLocation, "ChangeSyncLocation", "ss", "");
 +    FCITX_OBJECT_VTABLE_METHOD(reloadSchedule, "ReloadSchedule", "", "");

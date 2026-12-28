@@ -38,7 +38,7 @@ rsvg-convert -f pdf -w 16 -h 16 "$brand" > "$resources/wanxiang.pdf"
 
 for arch in arm64 x86_64; do
   native=()
-  for source in "$project"/../../shared/desktop/{resources,schedule,webdav}.cpp "$project"/sources/Credentials.mm; do
+  for source in "$project"/../../shared/desktop/{resources,schedule,webdav,model_download}.cpp "$project"/sources/Credentials.mm; do
     object="$output/$(basename "$source")-$arch.o"
     flags=(-DYAML_CPP_STATIC_DEFINE)
     [[ "$source" != *.mm ]] || flags+=(-fobjc-arc)
