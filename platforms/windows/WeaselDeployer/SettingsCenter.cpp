@@ -819,13 +819,13 @@ class SettingsCenter {
     if (surface_brush_) DeleteObject(surface_brush_);
   }
 
-  int Run() {
+  int Run(bool download_model) {
     if (!Levers())
       return 1;
     ready_ = !WanxiangDeploymentPending() && WorkspaceReady();
     install_generation_ = InstallGeneration();
     deployment_pending_ = !ready_ || WanxiangDeploymentPending();
-    // Only the installer's /install entry may enter the wizard.
+    // Only installer entries that request the guide may enter the wizard.
     wizard_ = installing_;
     LoadSchemas();
     if (ready_) {
@@ -837,7 +837,8 @@ class SettingsCenter {
                      L"SettingsDictionaryExpanded", RRF_RT_REG_DWORD, nullptr,
                      &expanded, &expanded_size) == ERROR_SUCCESS)
       dictionary_expanded_ = expanded != 0;
-    page_ = wizard_ ? Page::Prepare : NormalEntryPage(dictionary_page_);
+    page_ = wizard_ ? Page::Prepare :
+        download_model ? Page::WanxiangUpdate : NormalEntryPage(dictionary_page_);
     if (page_ == Page::Dictionaries) {
       SetDictionaryExpanded(true);
       dictionary_view_ = DictionaryView::UserWords;
@@ -877,6 +878,7 @@ class SettingsCenter {
       return 1;
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
+    if (download_model) StartModelDownload(false);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
       HWND previous_focus = GetFocus();
@@ -1743,7 +1745,7 @@ class SettingsCenter {
     const int w = Logical(footer_area.right), h = Logical(footer_area.bottom);
     const int primary_width = wizard_ ? 176 : 108;
     Place(deploy_, w - 216, h - 49, 82, 34);
-    Place(cancel_, w - 332, h - 49, 108, 34);
+    Place(cancel_, w - 332 - (wizard_ ? 78 : 0), h - 49, 108, 34);
     Place(primary_, w - 18 - primary_width, h - 49, primary_width, 34);
     Place(back_, w - 18 - primary_width - 98, h - 49, 90, 34);
 
@@ -1809,7 +1811,7 @@ class SettingsCenter {
     EnableWindow(primary_, enabled);
     const auto phase = model_phase_.load();
     shown_model_phase_ = phase;
-    const bool show_cancel = !wizard_ && page_ == Page::WanxiangUpdate &&
+    const bool show_cancel = (wizard_ || page_ == Page::WanxiangUpdate) &&
         (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling || phase == ModelPhase::Ready);
     ShowWindow(cancel_, show_cancel ? SW_SHOW : SW_HIDE);
     EnableWindow(cancel_, show_cancel && (phase == ModelPhase::Downloading || phase == ModelPhase::Ready));
@@ -1891,7 +1893,8 @@ class SettingsCenter {
   }
 
   bool CanNavigate(Page page) const {
-    return ready_ || page == Page::Schemas || page == Page::Data || page == Page::About;
+    return ready_ || page == Page::Schemas || page == Page::Data || page == Page::About ||
+           page == Page::WanxiangUpdate;
   }
 
   void Navigate(Page page) {
@@ -3110,8 +3113,8 @@ class SettingsCenter {
     if (font_picker_open_) BuildFontOrder(roles[font_role_], width, y);
     // All three roles preview in the same embedded control, at their draft
     // sizes. Zero-sized labels/comments are intentionally not drawn.
-    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC", L"聪明的输入法懂我心意",
-        SS_OWNERDRAW | SS_NOPREFIX);
+    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC",
+        weasel::font_preview::kCandidateSample, SS_OWNERDRAW | SS_NOPREFIX);
     Add(font_preview_hwnd_, kMargin, y, width, 130);
     y += 142;
   }
@@ -3437,6 +3440,13 @@ class SettingsCenter {
     BehaviorChoice("inline_preedit", L"行内预编辑", on_off, width, y,
         L"应用专属行内预编辑优先；全屏横排或竖直候选窗口不启用行内预编辑。");
     GeneralSection(L"候选窗口交互", width, y);
+    BehaviorChoice(
+        "inline_candidate_anchor", L"候选窗对齐",
+        {{"auto", L"自动"},
+         {"preedit_start", L"预编辑起点"},
+         {"caret", L"输入光标"}},
+        width, y,
+        L"仅在行内预编辑时生效。选预编辑起点后，拼音变长时候选窗仍对齐开头。");
     BehaviorChoice("paging_on_scroll", L"鼠标滚轮行为",
         {{"true", L"翻页"}, {"false", L"逐项选择"}}, width, y);
     BehaviorChoice("hover_type", L"鼠标悬停行为",
@@ -4126,18 +4136,21 @@ class SettingsCenter {
            });
   }
 
-  void RunResourceRequest(ResourceRequest request) {
+  void RunResourceRequest(ResourceRequest request,
+                          std::wstring success = L"资源已更新") {
     if (busy_) return;
     auto error = std::make_shared<std::string>();
     auto result = std::make_shared<resource_imports::Catalog>();
     const bool from_library = attach_target_.has_value();
     const auto revision = configurator_.WorkspaceRevision();
-    RunJob(L"正在更新构建资源并部署…",
+    RunJob(L"正在更新构建资源…",
            [this, request, error, result] {
              const int code = resource_imports::Apply(configurator_, request, *error);
              *result = resource_imports::ReadCatalog();
              return code;
-           }, [this, error, result, from_library, revision](bool ok) {
+           }, [this, error, result, from_library, revision,
+                success = std::move(success)](bool ok) {
+             const bool deployed = revision != configurator_.WorkspaceRevision();
              RefreshAfterResourceOperation(revision);
              resources_ = std::move(*result);
              resource_loaded_ = true;
@@ -4148,7 +4161,7 @@ class SettingsCenter {
                  scroll_ = 0;
                }
              }
-             SetStatus(ok ? L"构建资源已更新，部署验证通过" :
+             SetStatus(ok ? success + (deployed ? L" · 已部署" : L"") :
                        L"资源操作失败：" + u8tow(error->empty() ? "Maintenance unavailable" : *error),
                        ok ? StatusKind::Success : StatusKind::Error);
              if (!ok) MessageBoxW(hwnd_, status_.c_str(), L"词库导入", MB_OK | MB_ICONERROR);
@@ -4184,11 +4197,13 @@ class SettingsCenter {
     ResourceRequest request{ResourceAction::Import, resource.kind, scheme, resource.symbol, file, paths.front()};
     if (paths.size()>1)
       for (const auto& path : paths) request.imports.push_back({path.filename().u8string(),path});
-    RunResourceRequest(std::move(request));
+    RunResourceRequest(std::move(request),
+        L"已将 " + std::to_wstring(paths.size()) + L" 个文件挂载到「" +
+        u8tow(resource.label) + L"」");
   }
 
   void BuildResourceImports(int width, int& y) {
-    Heading(L"词库导入", L"从已部署的 EVO 构建声明中选择资源。导入文件保存在资源库，不修改原方案。",
+    Heading(L"词库导入", L"取消勾选可临时停用。移除挂载后，文件仍在资源库。",
             width, y);
     IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 34,
                [this] { ReloadResourceCatalog(true); });
@@ -4303,13 +4318,18 @@ class SettingsCenter {
                                          b.kind, id, b.symbol, b.file, {}});
                    });
           y += 32;
-          Label(u8tow(b.file), x + 22, y, inner - 22, 24, false, true);
+          const bool downloaded = asset != resources_.assets.end() && asset->downloaded;
+          Label(u8tow(b.file) + (downloaded ? L" · 方案附加包" : L""),
+                x + 22, y, inner - 22, 24, false, true);
           y += 28;
           auto replace = IconButton(Glyph::FileIn, L"重新导入", x, y, 100, 30,
                    [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });
           EnableWindow(replace, resource.importable);
           IconButton(Glyph::Unlink, L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
-            if (MessageBoxW(hwnd_, L"移除这个共享资源的挂载？文件仍保留在资源库。",
+            const auto prompt = b.kind == ResourceKind::Auxiliary
+                                    ? L"移除挂载并恢复方案的辅助码？文件仍保留在资源库。"
+                                    : L"移除这个共享资源的挂载？文件仍保留在资源库。";
+            if (MessageBoxW(hwnd_, prompt,
                             L"词库导入", MB_YESNO | MB_ICONQUESTION) == IDYES)
               RunResourceRequest({ResourceAction::RemoveBinding, b.kind, id, b.symbol, b.file, {}});
           });
@@ -4969,13 +4989,13 @@ class SettingsCenter {
   }
 
   void BuildWanxiangUpdate(int width, int& y) {
-    Heading(L"万象更新", L"从万象官方 EVO 资源更新语言模型。", width, y);
+    Heading(L"万象更新", L"从万象官方 EVO 资源更新语法模型。", width, y);
     const auto model = WeaselUserDataPath() / kEvoModelName;
     const int top = y;
     const int x = kMargin + 16, inner_width = width - 32;
     in_card_ = true;
     y += 16;
-    IconLabel(Glyph::Layers, L"语言模型（DLM）", x, y, inner_width, 28);
+    IconLabel(Glyph::Layers, L"语法模型（DLM）", x, y, inner_width, 28);
     y += 34;
     Label(model.wstring(), x, y, inner_width, 42, false, true, false, true);
     y += 48;
@@ -5006,7 +5026,7 @@ class SettingsCenter {
       y += 46;
     } else {
       const bool retry = model_has_result_ && model_result_ != ModelResult::Success;
-      IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
+      IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语法模型", x, y, 144, 34,
                  [this] { UpdateEvoModel(); }, ButtonKind::Primary);
       IconButton(Glyph::External, L"查看发布页", x + 154, y, 118, 34, [] {
         ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
@@ -5066,7 +5086,8 @@ class SettingsCenter {
           static_cast<int>(static_cast<std::uint64_t>(model_written_) * 1000 / model_total_) : 0;
       SendMessageW(model_progress_, PBM_SETPOS, position, 0);
     }
-    if (page_ == Page::WanxiangUpdate && (!busy_ || phase == ModelPhase::Installing)) {
+    if ((page_ == Page::WanxiangUpdate || (wizard_ && status_kind_ != StatusKind::Error)) &&
+        (!busy_ || phase == ModelPhase::Installing)) {
       if (phase == ModelPhase::Cancelling)
         SetStatus(L"正在停止模型下载…", StatusKind::Busy);
       else if (phase == ModelPhase::Ready)
@@ -5160,8 +5181,9 @@ class SettingsCenter {
         DWORD attributes = GetFileAttributesW(target.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
           return 1;
-        if (!MoveFileExW(staged.c_str(), target.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+        const DWORD flags = MOVEFILE_WRITE_THROUGH |
+            (replace_model_ ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (!MoveFileExW(staged.c_str(), target.c_str(), flags)) return 1;
         return 0;
       }, false);
       // Another process may have won the maintenance gate after our check.
@@ -5187,6 +5209,21 @@ class SettingsCenter {
     if (MessageBoxW(hwnd_, L"下载官方 DLM 模型并替换当前用户模型？下载期间可继续使用输入法和设置，关闭窗口将最小化并继续下载。",
                     L"万象更新", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return;
+    StartModelDownload(true);
+  }
+
+  void StartModelDownload(bool replace) {
+    if (busy_ || model_phase_.load() != ModelPhase::Idle) return;
+    // An upgrade must not replace a user's own model without confirmation.
+    // Also deny replacement at publication if a file appears mid-transfer.
+    const auto user = WeaselUserDataPath();
+    std::error_code ec;
+    if (!replace && fs::exists(user / kEvoModelName, ec)) {
+      SetStatus(L"已保留现有语法模型，可在万象更新中手动更新", StatusKind::Info);
+      UpdateChrome();
+      return;
+    }
+    replace_model_ = replace;
     // Held by the UI owner until download AND publication are finished.
     model_gate_ = std::make_unique<weasel::MaintenanceMutex>(L"WanxiangModelDownloadMutex");
     if (!*model_gate_) {
@@ -5194,7 +5231,6 @@ class SettingsCenter {
       SetStatus(L"已有模型下载任务正在运行", StatusKind::Info);
       return;
     }
-    const auto user = WeaselUserDataPath();
     const HWND window = hwnd_;
     model_has_result_ = false;
     model_result_ = ModelResult::File;
@@ -5204,12 +5240,15 @@ class SettingsCenter {
       if (FAILED(model_taskbar_->HrInit())) model_taskbar_.Release();
     }
     model_phase_.store(ModelPhase::Downloading);
-    BuildPage();
+    if (page_ == Page::WanxiangUpdate) BuildPage();
+    else UpdateDownloadUi();
     try {
       model_worker_ = std::thread([this, user, window] {
         try {
           std::error_code ec;
-          model_root_ = fs::canonical(user, ec);
+          // The finish page can launch before the first deployment creates AppData.
+          if (user == WanxiangDefaultUserDataPath()) fs::create_directories(user, ec);
+          if (!ec) model_root_ = fs::canonical(user, ec);
           if (!ec && fs::is_directory(model_root_, ec) && !ec) {
             const auto cache = model_root_ / L".wanxiang-model-download";
             fs::create_directory(cache, ec);
@@ -5532,7 +5571,7 @@ class SettingsCenter {
       const auto fonts = FontSeed();
       if (!weasel::font_preview::Draw(item.hDC, box, fonts, palette_.surface,
                                     palette_.ink, palette_.muted, static_cast<float>(Px(96)))) {
-        Text(item.hDC, box, L"聪明的输入法懂我心意", font_, palette_.ink);
+        Text(item.hDC, box, weasel::font_preview::kCandidateSample, font_, palette_.ink);
       }
       return TRUE;
     }
@@ -5715,6 +5754,18 @@ class SettingsCenter {
       case kActivateWanxiangSettings: {
         // Old launchers may still send action 2. Never foreground for it.
         if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
+        if (w == kDownloadModel || w == kInstallWithModel) {
+          close_after_maintenance_ = false;
+          if (busy_) {
+            deferred_settings_action_ = w;
+            return 0;
+          }
+          if (w == kDownloadModel && !wizard_ && !CurrentDirty() && IsWindowEnabled(hwnd_))
+            ChangePage(Page::WanxiangUpdate);
+          StartModelDownload(false);
+          // A download alone must not dismiss a running guide or discard edits.
+          if (w == kInstallWithModel) w = 3;
+        }
         if (w == 0 || w == 1) {
           // Reopening regular settings cancels a pending window close, not
           // the engine work. Retain a dictionary shortcut even when ordinary
@@ -5737,7 +5788,7 @@ class SettingsCenter {
         }
         if (!busy_ && top == hwnd_) {
           if (w == 3 && !wizard_ && DiscardChanges()) {
-            // Only /install sends action 3.
+            // Installer guide, with or without a concurrent model download.
             install_generation_ = InstallGeneration();
             deployment_pending_ = !ready_ || WanxiangDeploymentPending();
             wizard_ = true;
@@ -5840,7 +5891,7 @@ class SettingsCenter {
                          client.bottom - Px(kFooter) + 1};
         Fill(dc, footer_line, palette_.border);
         RECT status{Px(20), client.bottom - Px(kFooter) + 1,
-                    client.right - Px(IsWindowVisible(cancel_) ? 344 : 320), client.bottom};
+                    client.right - Px(IsWindowVisible(cancel_) ? (wizard_ ? 422 : 344) : 320), client.bottom};
         const COLORREF status_color = status_kind_ == StatusKind::Error ? palette_.error :
             status_kind_ == StatusKind::Success ? palette_.heading : palette_.muted;
         const wchar_t* mark = status_kind_ == StatusKind::Success ? L"✓" :
@@ -6019,7 +6070,7 @@ class SettingsCenter {
   StatusKind status_kind_ = StatusKind::Info;
   std::atomic<ModelPhase> model_phase_{ModelPhase::Idle};
   ModelResult model_result_ = ModelResult::File;  // UI reads only after joining.
-  bool model_has_result_ = false, model_install_deferred_ = false;
+  bool model_has_result_ = false, model_install_deferred_ = false, replace_model_ = false;
   std::thread model_worker_;
   std::unique_ptr<weasel::MaintenanceMutex> model_gate_;
   CComPtr<ITaskbarList3> model_taskbar_;
@@ -6104,7 +6155,8 @@ class SettingsCenter {
 };
 }  // namespace
 
-int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page) {
+int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page,
+                      bool download_model) {
   SettingsCenter center(configurator, installing, dictionary_page);
-  return center.Run();
+  return center.Run(download_model);
 }

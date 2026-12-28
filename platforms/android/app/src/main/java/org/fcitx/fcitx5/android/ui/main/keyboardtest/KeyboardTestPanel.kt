@@ -5,13 +5,11 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.Build
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.contentcapture.ContentCaptureManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
@@ -46,7 +44,7 @@ internal class KeyboardTestPanel(context: Context, close: () -> Unit) : LinearLa
         minHeight = dp(56)
         textSize = 16f
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
-        if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
     }
     private val field = TextInputLayout(context).apply {
         addView(input, LayoutParams(-1, -2))
@@ -83,14 +81,8 @@ internal class KeyboardTestPanel(context: Context, close: () -> Unit) : LinearLa
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         setPadding(dp(20), dp(12), dp(20), dp(16))
-        if (Build.VERSION.SDK_INT == 29) {
-            // Android 10 has no public per-view opt-out. Disable the host Activity's
-            // capture session before attaching the editor, and keep it disabled for
-            // that Activity's lifetime instead of re-enabling it when this panel closes.
-            context.getSystemService(ContentCaptureManager::class.java)?.setContentCaptureEnabled(false)
-        }
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(MaterialTextView(context).apply {

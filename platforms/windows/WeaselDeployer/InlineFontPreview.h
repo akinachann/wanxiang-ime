@@ -16,6 +16,8 @@
 // rather than the settings-center chrome font. No modal or preview popup.
 namespace weasel::font_preview {
 using Microsoft::WRL::ComPtr;
+inline constexpr wchar_t kCandidateSample[] =
+    L"聪明的输入法懂我心意  Hello world  \U0001F389 \U0001F60A";
 inline ComPtr<IDWriteFactory2> Factory() {
   ComPtr<IDWriteFactory2> factory;
   DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2),
@@ -133,7 +135,7 @@ inline bool Draw(HDC dc, RECT rect, const weasel::UIStyle& fonts,
     target->SetTextAntialiasMode(static_cast<D2D1_TEXT_ANTIALIAS_MODE>(fonts.antialias_mode));
   target->BeginDraw();
   target->Clear(Color(background));
-  draw(L"聪明的输入法懂我心意", fonts.font_face, fonts.font_point, 0, height*.58f, ink);
+  draw(kCandidateSample, fonts.font_face, fonts.font_point, 0, height*.58f, ink);
   draw(L"1 · 2 · 3", fonts.label_font_face, fonts.label_font_point, height*.58f, height*.79f, muted);
   draw(L"cong ming de shu ru fa", fonts.comment_font_face, fonts.comment_font_point,
        height*.79f, height, muted);

@@ -8,6 +8,7 @@ import androidx.core.view.MenuItemCompat
 
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -317,7 +318,7 @@ class IconThemeEditorActivity : SettingsUiActivity() {
             setSelection(text?.length ?: 0)
             setSingleLine(true)
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.theme_name)
             .setView(input)
             .setPositiveButton(android.R.string.ok, null)
@@ -590,7 +591,7 @@ class IconThemeEditorActivity : SettingsUiActivity() {
         actionsRow.addView(confirmAction, LinearLayout.LayoutParams(0, wrapContent, 1f))
         dialogView.addView(actionsRow)
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(
                 slot.replace("keys.", "Key: ").replace("toolbar.", "Toolbar: ")
                     .replace("system.", "System: ").replace("text_editor.", "Text editor: ")

@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.ui.main.settings.theme
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -237,7 +238,7 @@ class ThemeListFragment : Fragment() {
             getString(R.string.theme_import_qr_scan),
             getString(R.string.theme_import_qr_image)
         )
-        MaterialAlertDialogBuilder(ctx)
+        SettingsEditorPageBuilder(ctx)
             .setTitle(R.string.new_theme)
             .setNegativeButton(android.R.string.cancel, null)
             .setItems(actions) { _, i ->
@@ -249,7 +250,7 @@ class ThemeListFragment : Fragment() {
                             // force AlertDialog's customPanel to grow
                             minimumHeight = Int.MAX_VALUE
                         }
-                        val dialog = MaterialAlertDialogBuilder(ctx)
+                        val dialog = SettingsEditorPageBuilder(ctx)
                             .setTitle(getString(R.string.duplicate_builtin_theme).removeSuffix("…"))
                             .setNegativeButton(android.R.string.cancel, null)
                             .setView(view)

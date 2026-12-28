@@ -49,13 +49,26 @@ assert 'InstallDir "$PROGRAMFILES64\\wanxiang-ime"' in installer
 assert '!insertmacro MUI_PAGE_DIRECTORY' in installer
 assert '!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings' in installer
 launch = installer.split("Function LaunchSettings\n", 1)[1].split("FunctionEnd", 1)[0]
-assert '/launch-settings' in launch
+assert 'MUI_FINISHPAGE_SHOWREADME_TEXT "下载语法模型"' in installer
+assert 'MUI_FINISHPAGE_SHOWREADME_FUNCTION LaunchModelOnly' in installer
+assert 'MUI_FINISHPAGE_SHOWREADME_NOTCHECKED' not in installer
+assert 'MUI_FINISHPAGE_RUN_NOTCHECKED' not in installer
+only = installer.split("Function LaunchModelOnly\n", 1)[1].split("FunctionEnd", 1)[0]
+assert '$mui.FinishPage.Run' in only and '!= ${BST_CHECKED}' in only and 'Call LaunchSettings' in only
+assert launch.count("ExecWait") == 1 and '$mui.FinishPage.ShowReadme' in launch
+assert all(cmd in launch for cmd in ('"/launch-settings"', '"/launch-model"', '"/launch-settings-model"'))
 setup = (ROOT / "WeaselSetup/WeaselSetup.cpp").read_text(encoding="utf-8-sig")
 assert "LaunchSettingsForDesktopUser" in setup and 'L"WanxiangDeployer.exe", L"/install"' in setup
 success = installer.split("Function .onInstSuccess\n", 1)[1].split("FunctionEnd", 1)[0]
 assert "/launch-service" in success
 assert 'L"WanxiangServer.exe", L"/start"' in setup
 center = (ROOT / "WeaselDeployer/SettingsCenter.cpp").read_text(encoding="utf-8-sig")
+for command in ("/install-model", "/download-model"):
+    assert command in setup and command in (ROOT / "WeaselDeployer/WeaselDeployer.cpp").read_text(encoding="utf-8-sig")
+assert 'if (download_model) StartModelDownload(false);' in center
+assert 'user == WanxiangDefaultUserDataPath()' in center
+assert 'replace_model_ ? MOVEFILE_REPLACE_EXISTING : 0' in center
+assert 'if (!replace && fs::exists(user / kEvoModelName, ec))' in center
 model_download = center.split("ModelResult DownloadEvoModel(const", 1)[1].split("bool IsWithin(", 1)[0]
 assert model_download.index('L"cnb.cool"') < model_download.index('L"github.com"')
 assert "/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm" in model_download
@@ -375,7 +388,12 @@ assert "IDD_DIALOG_FONT" not in theme_rc
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.cpp").exists()
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.h").exists()
 assert all(word in font_block for word in ("候选文字", "候选序号", "注释文字", "设为首选",
-                                            "聪明的输入法懂我心意", "字形", "字重", "置顶", "上移", "下移", "移除"))
+                                            "weasel::font_preview::kCandidateSample",
+                                            "字形", "字重", "置顶", "上移", "下移", "移除"))
+preview = (ROOT / "WeaselDeployer/InlineFontPreview.h").read_text(encoding="utf-8-sig")
+assert re.search(r'kCandidateSample\[\] =\s*L"聪明的输入法懂我心意  Hello world  \\U0001F389 \\U0001F60A"', preview)
+assert "draw(kCandidateSample, fonts.font_face" in preview
+assert "D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT" in preview
 assert all(word not in font_block for word in ("追加回退", "回退目标", "font_fallback_", "ReplacePrimary"))
 assert "FontDraftValid()" in center and "weasel::font_preview::Draw" in center
 assert "SS_OWNERDRAW" in font_block and "LBS_OWNERDRAWFIXED" in font_block

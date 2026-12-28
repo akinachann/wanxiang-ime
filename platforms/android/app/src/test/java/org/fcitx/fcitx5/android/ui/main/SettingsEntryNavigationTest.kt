@@ -22,6 +22,7 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
+import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlinx.coroutines.CompletableDeferred
@@ -37,12 +38,16 @@ import org.fcitx.fcitx5.android.core.RawConfig
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.CodeChoiceDisplay
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceMode
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModelDialog
 import org.fcitx.fcitx5.android.testing.FcitxDaemonTestDelegate
 import org.fcitx.fcitx5.android.testing.FcitxDaemonTestShadow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.AdvancedSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.CodeChoiceSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.KeyboardGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.RimeSchemeUpdatesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolCatalogFragment
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.SymbolSettingsFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupAction
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
@@ -55,6 +60,8 @@ import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.update.ReleaseInfo
+import org.fcitx.fcitx5.android.ui.main.update.UpdateCheckActivity
 import org.fcitx.fcitx5.android.utils.Const
 import org.junit.Assert.*
 import org.junit.After
@@ -70,14 +77,14 @@ import org.robolectric.shadows.ShadowDialog
 import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, FcitxDaemonTestShadow::class])
 class SettingsEntryNavigationTest {
     @Before fun prepareDaemon() { FcitxDaemonTestShadow.install(SettingsNavigationDaemonDelegate()) }
     @After fun resetDaemon() { FcitxDaemonTestShadow.reset() }
 
     private fun page(block: (MainActivity, () -> PreferenceFragmentCompat) -> Unit) {
-        // STARTED is enough to navigate; About's foreground release check is outside this test.
+        // STARTED is enough to navigate; The home screen's foreground release check is outside this test.
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent()).create().start().visible()
         try {
             val activity = controller.get()
@@ -95,6 +102,28 @@ class SettingsEntryNavigationTest {
         ?: entries().filterIsInstance<PreferenceGroup>().firstNotNullOfOrNull { group ->
             runCatching { group.find(title) }.getOrNull()
         } ?: error("Missing preference: $title")
+
+    @Test fun catalogsOpenAsSeparatePagesAndReturnToTheirParent() = page { activity, current ->
+        val home = current().preferenceScreen
+        val entry = home.find(activity.getString(R.string.emoji_and_symbols))
+        assertTrue(entry.icon is android.graphics.drawable.LayerDrawable)
+        entry.performClick()
+        val parent = current() as SymbolSettingsFragment
+        for (title in listOf(R.string.symbol_catalog_symbols_title, R.string.symbol_catalog_emoji_title,
+            R.string.symbol_catalog_kaomoji_title)) {
+            val link = parent.preferenceScreen.find(activity.getString(title))
+            assertEquals(R.layout.preference_settings_navigation, link.widgetLayoutResource)
+            link.performClick()
+            val child = current() as SymbolCatalogFragment
+            assertEquals(activity.getString(title), child.requireView().findViewById<MaterialToolbar>(R.id.toolbar).title)
+            val list = child.preferenceScreen
+            assertTrue(list.find(activity.getString(R.string.export)).isSelectable)
+            assertTrue(list.find(activity.getString(R.string.symbol_catalog_import)).isSelectable)
+            assertTrue(list.find(activity.getString(R.string.symbol_catalog_builtin)).isSelectable)
+            activity.onSupportNavigateUp()
+            assertSame(parent, current())
+        }
+    }
 
     @Test fun homeHasOnlyTheKeyboardTestActionAndAboutIsTheLastMoreEntry() = page { activity, current ->
         val home = current() as MainFragment
@@ -196,6 +225,40 @@ class SettingsEntryNavigationTest {
         }
     }
 
+    @Test fun onlyAnAndroidUpdateAddsAClickableShortcutAfterTheHomeVersion() = page { activity, current ->
+        val home = current()
+        val about = home.preferenceScreen.find(activity.getString(R.string.about)) as SettingsHomeAboutPreference
+        val row = activity.layoutInflater.inflate(about.layoutResource, FrameLayout(activity), false)
+        val holder = PreferenceViewHolder.createInstanceForTests(row)
+        val line = row.findViewById<TextView>(android.R.id.summary)
+        val version = activity.getString(R.string.settings_home_about_version, BuildConfig.VERSION_NAME)
+        fun release(androidVersion: String) = ReleaseInfo(
+            "v99.0.0", "v99.0.0", "<!-- wanxiang-ime-android-last-changed: $androidVersion -->", emptyList()
+        )
+
+        about.showRelease(release("v0.0.1"))
+        about.onBindViewHolder(holder)
+        assertEquals(version, line.text.toString())
+        assertFalse(line.isClickable)
+
+        about.showRelease(release("v99.0.0"))
+        about.onBindViewHolder(holder)
+        assertEquals("$version " + activity.getString(R.string.update_new_version_badge), line.text.toString())
+        assertTrue(line.performClick())
+        assertEquals(UpdateCheckActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+
+        about.showRelease(release("v0.0.1"))
+        about.onBindViewHolder(holder)
+        assertEquals(version, line.text.toString())
+        assertFalse(line.isClickable)
+        assertFalse(line.isFocusable)
+        assertFalse(line.performClick())
+
+        about.showRelease(release("v99.0.0"))
+        about.performClick()
+        assertTrue(current() is AboutFragment)
+    }
+
     @Test fun aboutOpensFromHomeAndFaqFollowsTheGuideAndOpensItsUrl() = page { activity, current ->
         val home = current()
         val aboutEntry = home.preferenceScreen.find(activity.getString(R.string.about))
@@ -229,25 +292,54 @@ class SettingsEntryNavigationTest {
         assertTrue(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
         current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
+        val showVoiceButton = AppPrefs.getInstance().keyboard.showVoiceInputButton
+        assertEquals("show_voice_input_button", showVoiceButton.key)
+        assertFalse(showVoiceButton.defaultValue)
         val entries = voice.preferenceScreen.entries()
-        // Fork keeps the preferred AIDL provider and the JS tools entry next to upstream's voice service selector.
+        // Fork keeps the preferred AIDL provider and the JS tools entry next to upstream's voice settings.
         assertEquals(
             setOf(
-                "show_voice_input_button",
+                showVoiceButton.key,
                 KeyboardGroupFragment.VOICE_SERVICE_KEY,
                 "preferred_voice_input",
+                OfflineVoiceMode.PREFERENCE_KEY,
                 KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY,
                 "tool_js_voice_plugins",
             ),
             entries.map { it.key }.toSet(),
         )
+        val toggle = entries.single { it.key == showVoiceButton.key } as SwitchPreferenceCompat
+        assertEquals(activity.getString(R.string.show_voice_input_button), toggle.title)
+        val previouslyChecked = toggle.isChecked
+        try {
+            toggle.performClick()
+            assertEquals(!previouslyChecked, showVoiceButton.getValue())
+        } finally {
+            toggle.isChecked = previouslyChecked
+        }
         val service = entries.single { it.key == KeyboardGroupFragment.VOICE_SERVICE_KEY }
         assertEquals(activity.getString(R.string.voice_service_title), service.title)
         assertEquals(activity.getString(R.string.offline_voice_model_title), service.summary)
         val preferred = entries.single { it.key == "preferred_voice_input" }
         assertEquals(activity.getString(R.string.preferred_voice_input), preferred.title)
         val model = entries.single { it.key == KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY }
+        assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
+        val selection = entries.single { it.key == OfflineVoiceMode.PREFERENCE_KEY } as ListPreference
+        val modePref = AppPrefs.getInstance().keyboard.offlineVoiceMode
+        assertEquals(activity.getString(R.string.offline_voice_mode_title), selection.title)
+        assertEquals(OfflineVoiceMode.STREAMING, modePref.defaultValue)
+        assertEquals(listOf(OfflineVoiceMode.STREAMING.name, OfflineVoiceMode.UTTERANCE.name),
+            selection.entryValues.map { it.toString() })
+        val previousMode = modePref.getValue()
+        try {
+            selection.value = OfflineVoiceMode.UTTERANCE.name
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(OfflineVoiceMode.UTTERANCE, modePref.getValue())
+            assertEquals(OfflineVoiceModelDialog.summary(activity), model.summary)
+        } finally {
+            selection.value = previousMode.name
+        }
         val voiceTools = entries.single { it.key == "tool_js_voice_plugins" }
         assertEquals(activity.getString(R.string.js_voice_plugins_title), voiceTools.title)
         model.performClick()
@@ -278,6 +370,13 @@ class SettingsEntryNavigationTest {
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)
+        val modeEntry = index.single { it.titleRes == R.string.offline_voice_mode_title }
+        assertEquals(modelEntry.route, modeEntry.route)
+        assertEquals(modelEntry.pathRes, modeEntry.pathRes)
+        assertEquals(selection.key, modeEntry.preferenceKey)
+        val buttonEntry = index.single { it.titleRes == R.string.show_voice_input_button }
+        assertEquals(modelEntry.route, buttonEntry.route)
+        assertEquals(showVoiceButton.key, buttonEntry.preferenceKey)
         val serviceEntry = index.single { it.titleRes == R.string.voice_service_title }
         assertEquals(modelEntry.route, serviceEntry.route)
         assertEquals(KeyboardGroupFragment.VOICE_SERVICE_KEY, serviceEntry.preferenceKey)

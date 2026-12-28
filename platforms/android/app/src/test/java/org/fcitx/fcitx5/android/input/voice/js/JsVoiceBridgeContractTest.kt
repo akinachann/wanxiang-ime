@@ -3,7 +3,13 @@ package org.fcitx.fcitx5.android.input.voice.js
 
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,6 +24,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.buildJsonObject
+import org.fcitx.fcitx5.android.input.voice.VoiceInputEvents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -197,7 +204,7 @@ class JsVoiceBridgeContractTest {
     @Test
     fun bundledPluginDescribesItsSettings() = withPlugin { js, _ ->
         val meta = JsVoicePluginMeta.parse(js.evaluate<String>("__meta()"))!!
-        assertEquals("1.8.0", meta.version)
+        assertEquals("1.9.0", meta.version)
         // 1.8.0 起 feature label 是插件自报的英文名（不再走宿主的本地化资源）。
         assertEquals("Qwen ASR", meta.voiceAsr!!.label)
         val raw = js.evaluate<String>("__describe('zh-CN')")
@@ -277,28 +284,48 @@ class JsVoiceBridgeContractTest {
         assertTrue(body.contains("\"format\":\"wav\""))
     }
 
+    private class Events : VoiceInputEvents {
+        val delivered = mutableListOf<String>()
+        var limits = 0
+        override fun onReady() {}
+        override fun onVolumeLevel(rms: Int) {}
+        override fun onRecordingLimit() { limits++ }
+        override fun onPartialResult(text: String?) { delivered += "partial:$text" }
+        override fun onSegmentFinal(text: String?) { delivered += "final:$text" }
+        override fun onSessionEnded() { delivered += "ended" }
+        override fun onError(code: Int, message: String?) = error(message.orEmpty())
+    }
+
     @Test
-    fun flashStopsAfterTheThirtySecondBudget() = withPlugin { js, _ ->
-        runCallback(
-            js, "start",
-            """{"mode":"flash","platform":"bailian","sampleRate":1000,"taskId":"t-2"}""",
-        )
-        val chunk = encode(ByteArray(36000))
-        suspend fun feed() = runCallback(
-            js, "audio", """{"sampleRate":1000,"pcm":"$chunk","socket":"flash"}""",
-        )
-        feed()
-        val failure = try {
-            feed()
-            null
-        } catch (e: Exception) {
-            e
+    fun flashRequestsOneNormalStopAndKeepsExactlyThirtySeconds() = withPlugin { js, harness ->
+        // Real rate, both an exact boundary and a packet crossing it. More audio can already
+        // be queued when the UI receives the stop request.
+        for (extra in listOf(0, 600)) coroutineScope {
+            val events = Events()
+            val results = JsVoiceResults(this, events) { _, _, _, _ -> error("unexpected translation") }
+            val settings = """{"mode":"flash","platform":"bailian","sampleRate":16000,"taskId":"t-2"}"""
+            runCallback(js, "start", settings)
+            val chunk = encode(ByteArray(96_000) { 1 })
+            suspend fun feed(pcm: String) {
+                val reply = runCallback(js, "audio", """{"sampleRate":16000,"pcm":"$pcm","socket":"flash"}""")
+                assertFalse(results.handle(actions(reply)))
+            }
+            repeat(9) { feed(chunk) }
+            assertEquals(0, events.limits)
+            feed(encode(ByteArray(95_400) { 2 }))
+            feed(encode(ByteArray(600 + extra) { 3 }))
+            assertEquals(1, events.limits)
+            feed(chunk)
+            assertEquals(1, events.limits)
+            assertTrue(results.handle(actions(runCallback(js, "stop", settings))))
+            assertEquals(listOf("final:你好世界", "ended"), events.delivered)
+            val body = harness.posts.single().second
+            val wav = decode(body.substringAfter("data:audio/wav;base64,").substringBefore('"'))
+            assertEquals(44 + 960_000, wav.size)
+            assertEquals(2, wav[wav.lastIndex - 600].toInt())
+            assertEquals(3, wav.last().toInt())
+            harness.posts.clear()
         }
-        assertTrue("超过 30 秒上限必须报错，实际没有", failure != null)
-        assertTrue(
-            "错误文案应说明 30 秒上限，实际：" + failure!!.message,
-            failure.message.orEmpty().contains("30 seconds"),
-        )
     }
 
     @Test
@@ -424,33 +451,96 @@ class JsVoiceBridgeContractTest {
     }
 
     @Test
-    fun qwenTranslatesFinalResultThroughTheSelectedService() = withPlugin { js, harness ->
-        // 翻译由另一个插件声明的 text.translate 服务承担：宿主只把「用户选中的服务方」交给本插件，
-        // 本插件看不到对方密钥，也拿不到对方脚本。
-        runCallback(
-            js, "start",
-            """{"mode":"streaming","platform":"bailian","sampleRate":16000,"taskId":"t-tr",""" +
-                """"translationEnabled":"true","translationProvider":"bilibili-translate",""" +
-                """"translationTarget":"English"}""",
-        )
-        val final = runCallback(
-            js, "onMessage",
-            buildJsonObject {
-                put("socket", "socket-1")
-                put(
-                    "message",
-                    """{"header":{"event":"result-generated"},"payload":{"output":{"sentence":""" +
-                        """{"text":"你好世界。","sentence_end":true}}}}""",
-                )
-            }.toString(),
-        )
-        assertEquals("Hello", fieldValue(final, "final")?.contentOrNull)
-        assertTrue(harness.posts.isEmpty())
-        val call = harness.serviceCalls.single()
-        assertEquals("bilibili-translate", call[0])
-        assertEquals("text.translate", call[1])
-        assertEquals("1", call[2])
-        assertTrue(call[3].contains("你好世界"))
+    fun qwenKeepsStreamingWhileTranslationIsBlockedAndDrainsFinalsInOrder() = withPlugin { js, harness ->
+        withTimeout(15_000) {
+            val events = Events()
+            val translating = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val results = JsVoiceResults(this, events) { provider, service, version, input ->
+                assertEquals("bilibili-translate", provider)
+                assertEquals("text.translate", service)
+                assertEquals("1", version)
+                val request = Json.parseToJsonElement(input).jsonObject
+                assertEquals("English", request.getValue("targetLanguage").jsonPrimitive.content)
+                translating.complete(Unit)
+                release.await()
+                val source = request.getValue("text").jsonPrimitive.content
+                """{"translatedText":"translated-$source"}"""
+            }
+            val settings = """{"mode":"streaming","sampleRate":16000,"taskId":"t-tr","translationEnabled":"true","translationProvider":"bilibili-translate"}"""
+            runCallback(js, "start", settings)
+            suspend fun message(text: String, final: Boolean) {
+                val data = """{"header":{"event":"result-generated"},"payload":{"output":{"sentence":{"text":"$text","sentence_end":$final}}}}"""
+                val reply = runCallback(js, "onMessage", """{"socket":"socket-1","message":""" + quote(data) + "}")
+                assertFalse(results.handle(actions(reply)))
+            }
+            message("第一句 。", true)
+            translating.await()
+            // Four seconds of real aligned PCM pass through the same queue while the
+            // translation service is deliberately blocked. No wall-clock sleep is needed.
+            val queue = JsVoiceCommandQueue(16_000)
+            val aligner = JsVoicePcmAligner()
+            repeat(40) {
+                assertTrue(queue.offer(JsVoiceCommand.Audio(ByteArray(3200))))
+                val pcm = aligner.take((queue.receive() as JsVoiceCommand.Audio).pcm)!!
+                val arg = """{"socket":"socket-1","pcm":""" + quote(encode(pcm)) + "}"
+                results.handle(actions(runCallback(js, "audio", arg)))
+            }
+            queue.close()
+            assertEquals(40, harness.sentBinary.size)
+            assertTrue(harness.serviceCalls.isEmpty())
+            repeat(100) { message("片段$it", false) }
+            message("第二句。", true)
+            assertTrue(events.delivered.isEmpty())
+            release.complete(Unit)
+            val finished = """{"header":{"event":"task-finished"}}"""
+            val end = runCallback(js, "onMessage", """{"message":""" + quote(finished) + "}")
+            assertTrue(results.handle(actions(end)))
+            assertEquals(listOf("final:translated-第一句", "partial:片段99", "final:translated-第二句", "ended"),
+                events.delivered)
+        }
+    }
+
+    private fun translatedFinal(fallback: Boolean) = buildJsonObject {
+        put("final", "原文")
+        put("ended", true)
+        put("translation", buildJsonObject {
+            put("provider", "example")
+            put("targetLanguage", "English")
+            put("fallback", fallback)
+            put("error", "failed: %1")
+        })
+    }
+
+    @Test
+    fun translationFailureHonorsFallbackAndNeverCommitsAnUnrequestedOriginal() = runBlocking {
+        suspend fun failed(events: Events, fallback: Boolean) = coroutineScope {
+            val results = JsVoiceResults(this, events) { _, _, _, _ -> error("unavailable") }
+            results.handle(listOf(translatedFinal(fallback)))
+        }
+        val keep = Events()
+        assertTrue(failed(keep, true))
+        assertEquals(listOf("final:原文", "ended"), keep.delivered)
+        val reject = Events()
+        val failure = runCatching { failed(reject, false) }.exceptionOrNull()
+        assertEquals("failed: unavailable", failure?.message)
+        assertTrue(reject.delivered.isEmpty())
+    }
+
+    @Test
+    fun cancellingASessionDoesNotTriggerTranslationFallback() = runBlocking {
+        val events = Events()
+        val started = CompletableDeferred<Unit>()
+        val session = launch {
+            val results = JsVoiceResults(this, events) { _, _, _, _ ->
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            results.handle(listOf(translatedFinal(true)))
+        }
+        withTimeout(5000) { started.await() }
+        session.cancelAndJoin()
+        assertTrue(events.delivered.isEmpty())
     }
 
     // ---- 豆包（火山引擎）插件：二进制帧协议 ----

@@ -987,6 +987,10 @@ function Check-ResourceManagement {
         throw 'Imported dictionary did not use the Android manifest format'
     }
     Check-SharedAttachment $true
+    $batchBindings = @($catalog.bindings | Where-Object { $_.file -in @($file, $secondFile) })
+    if ($batchBindings.Count -ne 2 -or @($batchBindings | Where-Object { $_.symbol -ne '$wanxiang_english' }).Count -ne 0) {
+        throw 'Batch import attached a selected file to an unrelated resource'
+    }
     $blocked = Start-Process -FilePath $exe -ArgumentList "/resource delete dictionary $file" -Wait -PassThru
     if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $asset)) {
         throw 'A referenced asset was allowed to be deleted'
@@ -1003,7 +1007,16 @@ function Check-ResourceManagement {
         (Test-Path -LiteralPath (Join-Path $user 'resource_imports/.windows-transaction/journal.json'))) {
         throw 'Resource deletion did not finish'
     }
+    Run-Silent $exe ('/resource disable wanxiang dictionary $wanxiang_english ' + $secondFile)
+    $stamp = Join-Path $build '.wanxiang-deployed'
+    $deploymentTime = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
     Run-Silent $exe ('/resource remove wanxiang dictionary $wanxiang_english ' + $secondFile)
+    if ((Get-Item -LiteralPath $stamp).LastWriteTimeUtc -ne $deploymentTime) {
+        throw 'Removing a disabled attachment redeployed the workspace'
+    }
+    if (-not (Test-Path -LiteralPath $secondAsset)) {
+        throw 'Removing a disabled attachment deleted the library asset'
+    }
     Run-Silent $exe "/resource delete dictionary $secondFile"
     if (Test-Path -LiteralPath $secondAsset) { throw 'Second batch dictionary was not removed' }
     Write-Host 'Verified atomic multi-file resource import, shared dictionary attachment, disable, enable, remove and delete.'
@@ -1163,7 +1176,7 @@ function Invoke-InputRequest($pipe, [uint32]$command, [uint32]$parameter = 0,
         Body = [Text.Encoding]::Unicode.GetString($buffer, 4, $read.Result - 4)
     }
 }
-function Test-InputSession([switch]$CommitWord) {
+function Test-InputSession([switch]$CommitWord, [switch]$ReportId) {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName,
         [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
     try {
@@ -1194,6 +1207,7 @@ function Test-InputSession([switch]$CommitWord) {
                 }
                 Write-Host 'Committed a real candidate for the statistics regression.'
             }
+            if ($ReportId) { return $session }
         } finally {
             [void](Invoke-InputRequest $pipe 0x8003 0 $session)
         }
@@ -1327,6 +1341,42 @@ function Check-RegularSettings([uint32]$service) {
     }
 }
 
+function Check-InstallerModelChoices {
+    # Use an existing local model as a guard. The CI smoke test must never
+    # download a model or overwrite a user's file on an upgrade.
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $model = Join-Path (Split-Path -Parent $build) 'wanxiang-lts-zh-hans.dlm'
+    $sentinel = [guid]::NewGuid().ToString()
+    if (Test-Path -LiteralPath $model) { throw 'Fresh runner already contains a user model' }
+    [IO.File]::WriteAllText($model, $sentinel)
+    try {
+        foreach ($choice in @('/download-model', '/install-model')) {
+            $settings = Start-Process -FilePath $exe -ArgumentList $choice -PassThru
+            try {
+                $window = Wait-SettingsWindow $settings
+                if ($choice -eq '/download-model') {
+                    [void](Wait-GuideControl $settings $window 'Static' '万象更新')
+                    [void](Wait-GuideControl $settings $window 'Button' '更新语法模型')
+                    Run-Silent $exe '/install-model'
+                } else {
+                    [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+                    Run-Silent $exe '/download-model'
+                }
+                [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+                if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+                    -not $settings.WaitForExit(5000)) { throw "Unexpected background download for $choice" }
+                if ([IO.File]::ReadAllText($model) -ne $sentinel) { throw 'Installer replaced the user model' }
+            } finally {
+                if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+                $settings.Dispose()
+            }
+        }
+    } finally {
+        if ([IO.File]::ReadAllText($model) -eq $sentinel) { Remove-Item -LiteralPath $model }
+    }
+    Write-Host 'Verified independent guide and model actions, single window activation and existing model preservation.'
+}
+
 function Check-IncompleteGuide([uint32]$service) {
     Check-RegularSettings $service
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -1389,6 +1439,7 @@ function Check-ServiceRestartAndMenuDeploy {
         if (-not $old.WaitForExit(25000)) { throw 'Restart did not stop the old service process' }
         $current = Wait-ServiceReady $first
         if ($current -ne $restart.Id) { throw 'Restart did not activate the new service process' }
+        $retiredSession = Test-InputSession -ReportId
         $stamp = Join-Path $build '.wanxiang-deployed'
         $before = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
         # Send the real TSF menu command over the existing IPC wire protocol.
@@ -1423,7 +1474,10 @@ function Check-ServiceRestartAndMenuDeploy {
         if ((Wait-ServiceReady) -ne $current) {
             throw 'TSF menu deployment unexpectedly restarted the input service'
         }
-        Write-Host 'Verified native service restart and real IPC menu deployment.'
+        if ((Test-InputSession -ReportId) -eq $retiredSession) {
+            throw 'Deployment reissued a retired IPC session ID'
+        }
+        Write-Host 'Verified service restart, IPC menu deployment and fresh session IDs.'
     } finally {
         $old.Dispose()
         $restart.Dispose()
@@ -1488,6 +1542,7 @@ try {
     }
     Write-Host 'Verified fresh installation starts the input service without onboarding.'
     Check-IncompleteGuide $initialService
+    Check-InstallerModelChoices
     Check-FirstRunWizard
     $fontSettings = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -PassThru
     try {
@@ -1502,7 +1557,9 @@ try {
         Click-GuideButton $fontSettings $fontWindow '候选样式'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '候选排列')
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '字体与字号')
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '聪明的输入法懂我心意')
+        $previewSample = '聪明的输入法懂我心意  Hello world  ' +
+            [char]::ConvertFromUtf32(0x1F389) + ' ' + [char]::ConvertFromUtf32(0x1F60A)
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' $previewSample)
         foreach ($role in @('候选文字', '候选序号', '注释文字')) {
             Click-GuideButton $fontSettings $fontWindow $role
             [void](Wait-GuideControl $fontSettings $fontWindow 'Static' "$role · 使用顺序")

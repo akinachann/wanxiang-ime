@@ -4,6 +4,7 @@
 
 import argparse
 from pathlib import Path
+from string import ascii_letters
 
 import pynini
 from pynini.lib import pynutil, utf8
@@ -153,7 +154,31 @@ def build_rule():
     # Decimal notation and spoken times overlap before 分、刻、秒 and 半.
     decimal_right = pynini.difference(boundary, pynini.union("分", "刻", "秒", "半", "整")) | "[EOS]"
     decimal_numbers = pynini.cdrewrite(sign + decimal, left, decimal_right, sigma)
-    return (calendar_year @ short_numbers @ whole_numbers @ decimal_numbers).optimize()
+    # At least two letter-digit groups distinguish a spoken code from ordinary prose.
+    letter = pynini.union(*ascii_letters)
+    code_boundary = pynini.difference(boundary, letter)
+    code_left = code_boundary | "[BOS]"
+    code_right = code_boundary | "[EOS]"
+    gap = pynutil.delete(spaces)
+    group = letter + gap + serial_digit.plus
+    compact_codes = pynini.cdrewrite(group + group.plus, code_left, code_right, sigma)
+
+    # Keep already-compact codes separated. For spoken groups, consume the full run.
+    separator = pynini.closure(" ", 1)
+    next_group = separator + pynini.project(group, "input")
+    end_of_code = pynini.difference(code_boundary + sigma, next_group + sigma)
+    spoken_right = (end_of_code + "[EOS]") | "[EOS]"
+    spoken = group + (pynutil.delete(separator) + group).plus
+    spoken_codes = pynini.cdrewrite(spoken, code_left, spoken_right, sigma)
+
+    # A device name can disambiguate a single group, as in T 三联网卡.
+    device_type = pynini.union("联网卡", "网卡", "上网卡", "路由器", "交换机")
+    device_codes = pynini.cdrewrite(group + gap, code_left, device_type, sigma)
+
+    return (
+        calendar_year @ short_numbers @ whole_numbers @ decimal_numbers @ compact_codes @ spoken_codes
+        @ device_codes
+    ).optimize()
 
 
 if __name__ == "__main__":

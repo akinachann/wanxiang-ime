@@ -7,7 +7,6 @@ package org.fcitx.fcitx5.android.input.clipboard
 import android.graphics.Bitmap
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.util.LruCache
 import android.util.Patterns
 import android.view.Menu
@@ -244,7 +243,7 @@ abstract class ClipboardAdapter(
         menu.item(R.string.delete, R.drawable.ic_baseline_delete_24, iconTint) {
             onDelete(entry)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !DeviceUtil.isSamsungOneUI && !DeviceUtil.isFlyme) {
+        if (!DeviceUtil.isSamsungOneUI && !DeviceUtil.isFlyme) {
             popup.setForceShowIcon(true)
         }
         popup.setOnDismissListener {

@@ -102,6 +102,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSearchController
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardCategory
+import org.fcitx.fcitx5.android.input.cursor.CharacterCursor
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.voice.js.JsAppDialog
 import org.fcitx.fcitx5.android.input.voice.js.JsAppInputConnection
@@ -135,31 +136,6 @@ import kotlin.math.max
  * Android KeyCharacterMap resolves the digit/symbol characters instead of navigation keys.
  */
 private val NUMPAD_KEYCODE_RANGE = KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN
-
-/**
- * How long a synthesized standalone modifier key is held down.
- *
- * Only an *upper* bound matters, and this value is far below every one of them:
- * - librime's `AsciiComposer` only toggles `ascii_mode` when the modifier is released within
- *   500ms of its press (`toggle_duration_limit`);
- * - fcitx5 core's modifier-only hotkeys require release within `ModifierOnlyKeyTimeout`
- *   (default 250ms), for the branches that pass `Instance::canTrigger()`.
- *
- * There is no lower bound. What distinguishes a standalone modifier tap from a
- * "modifier + letter" combo is event *order*, not elapsed time: `AsciiComposer` clears
- * `shift_key_pressed_` as soon as any non-modifier key arrives, so a combo can never toggle.
- * Ordering is already guaranteed independently of wall-clock time — `forwardKeyEvent` tags each
- * event with a self-incrementing index precisely because down/up can share a timestamp, and
- * `postFcitxJob` drains its queue sequentially.
- *
- * So this hold is kept short: it is pure added latency on the language key (the toggle only fires
- * on release), and it is also the window in which a letter typed right after the tap could pick up
- * the shared simulated-Shift state. This value is not a safety margin against the engine — it is
- * only kept at the low end of the typical human key-hold range so the pair still looks like a real
- * keystroke to apps that receive the forwarded events. Same value as `keyHoldDelayMs` in
- * `BaseKeyboard.sendFcitxKeyTap`, which no longer holds modifiers longer than ordinary keys either.
- */
-private const val STANDALONE_MODIFIER_HOLD_MS = 50L
 
 /**
  * A service queue owns the start of every lazy job it still contains. If the queue can no
@@ -202,8 +178,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private var voiceWarmup: Job? = null
 
-    private fun prepareVoiceInput() {
-        voiceWarmup?.cancel()
+    internal fun prepareVoiceInput() {
+        // onWindowShown and onStartInputView often belong to the same editor.
+        // Changing editors already cancels pending work in endEditorWork().
+        if (voiceWarmup?.isActive == true) return
         val editor = editorSession.capture() ?: return
         voiceWarmup = lifecycleScope.launch {
             // Let the first keyboard frames draw. Ignore transient focus changes and hidden windows.
@@ -458,11 +436,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
-    private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
-        editorContext?.takeIf { it.generation == generation }?.let { return it }
-        val privateEditor = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
+    private val isPrivateEditor: Boolean
+        get() = capabilityFlags.flags and CapabilityFlag.PasswordOrSensitive.flag != 0UL ||
             org.fcitx.fcitx5.android.FcitxApplication.getInstance().isDirectBootMode ||
             jsAppInputConnection != null
+
+    private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
+        editorContext?.takeIf { it.generation == generation }?.let { return it }
+        val privateEditor = isPrivateEditor
         val (start, end) = selection.latest
         val kind = when {
             privateEditor || start < 0 || end < 0 -> InputEditorContext.Selection.Unknown
@@ -657,7 +638,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      * subsequent operations can start if the prior operation is not finished (suspended),
      * [postFcitxJob] ensures that operations are executed sequentially.
      */
-    private fun postFcitxJob(
+    internal fun postFcitxJob(
         category: String,
         dispatcher: CoroutineDispatcher? = null,
         block: suspend FcitxAPI.() -> Unit
@@ -779,8 +760,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (!dispatched) postFcitxKeyJob { sendKey(sym, states, code, up) }
     }
 
-    internal fun commitKeyboardTextDuringDeployment(text: String): Boolean =
-        dispatchDuringDeployment { commitText(text) }
+    internal fun commitKeyboardTextDuringDeployment(
+        text: String,
+        onResult: ((Boolean) -> Unit)? = null
+    ): Boolean {
+        var accepted = false
+        val handled = dispatchDuringDeployment { accepted = requestKeyboardTextCommit(text) }
+        if (handled) onResult?.invoke(accepted)
+        return handled
+    }
 
     /** Editor operations stay on main, outside the queue occupied by deployment. */
     private inline fun dispatchDuringDeployment(action: () -> Unit): Boolean {
@@ -1345,10 +1333,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     sendDownUpKeyEvents(keyCode)
                     return
                 }
-                // 有选区时折叠到选区边界，无选区时移动一格
-                val offset = if (start == end) 1 else 0
-                val target =
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) start - offset else end + offset
+                val left = keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                val target = if (start != end) {
+                    // 有选区时折叠到选区边界
+                    if (left) start else end
+                } else {
+                    // 无选区时移动一个完整字符，不拆开表情；读不到文字时退回一个 UTF-16 单位
+                    val offset = if (left) -1 else 1
+                    val text = if (isPrivateEditor) null else CharacterCursor.read(ic, start, end, offset)
+                    text?.move(start, offset) ?: (start + offset)
+                }
                 if (target >= 0) {
                     // predict 让同一次手势内的连续按键立即读到最新预测位置，
                     // 否则 onUpdateSelection 回报前会重复计算同一目标导致丢步
@@ -1374,6 +1368,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun commitText(text: String, cursor: Int = -1) {
         dispatchCommitText(text, cursor)
     }
+
+    internal fun requestKeyboardTextCommit(text: String): Boolean =
+        dispatchCommitText(text, -1) == CommitRequestResult.REQUEST_ACCEPTED
 
     // A true InputConnection return value acknowledges the request, not that a
     // remote editor displayed it. Never replay uncertain commits into a new
@@ -1580,9 +1577,17 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             return
         }
         val lastSelection = selection.latest
+        // 编辑器尚未上报光标位置，无法计算目标
+        if (lastSelection.start < 0 || lastSelection.end < 0) return
         currentInputConnection?.also {
-            val start = max(lastSelection.start + offsetStart, 0)
-            val end = max(lastSelection.end + offsetEnd, 0)
+            // 偏移量以完整字符计；读不到文字时退回 UTF-16 单位
+            val text = if (isPrivateEditor) null else CharacterCursor.read(
+                it, lastSelection.start, lastSelection.end, offsetStart, offsetEnd
+            )
+            val start = text?.move(lastSelection.start, offsetStart)
+                ?: max(lastSelection.start + offsetStart, 0)
+            val end = text?.move(lastSelection.end, offsetEnd)
+                ?: max(lastSelection.end + offsetEnd, 0)
             if (start > end) return
             invalidateEditorContext()
             selection.predict(start, end)
@@ -2113,12 +2118,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
         // A real hardware character is input demand even for TYPE_NULL terminals.
         // Promote before capturing the key, while keeping silent focus cheap.
-        if (event.unicodeChar != 0 && FcitxDaemon.requireInputSession()) {
+        val hasCharacter = event.unicodeChar != 0
+        if (hasCharacter && FcitxDaemon.requireInputSession()) {
             postFcitxSessionJob(inputSessionGeneration) { focus(true) }
         }
         onHardwareTypingModeEnter(event)
         // request to show floating CandidatesView when pressing physical keyboard
-        if (inputDeviceManager.evaluateOnKeyDown(event)) {
+        if (inputDeviceManager.evaluateOnKeyDown(hasCharacter)) {
             postFcitxJob {
                 focus(true)
             }
@@ -2156,40 +2162,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_UP, fromMacro = true)
     }
 
-    /**
-     * Serializes [sendStandaloneShiftTap] so a fast double tap produces two separate taps
-     * instead of a nested down-down-up-up sequence (which the engine would see as one).
-     */
-    private var standaloneShiftTapJob: Job? = null
-
-    /**
-     * Send one standalone Shift tap (press, short hold, release).
-     *
-     * This is what the language key does: instead of switching input method itself, it hands a
-     * lone Shift to the engine and lets the engine decide. For Rime that is
-     * `ascii_composer/switch_key`, i.e. the Chinese/Latin (`ascii_mode`) toggle configured in
-     * the user's `default.custom.yaml`.
-     *
-     * Two details are load-bearing:
-     * - it goes through [sendSimulatedKeyEvent], never [sendSimulatedKeyEventOrFallback]: the
-     *   latter only reaches the application's InputConnection, so fcitx would never see the key;
-     * - the key is held for [STANDALONE_MODIFIER_HOLD_MS], comfortably inside librime's 500ms
-     *   `toggle_duration_limit`, so the release still counts as a standalone modifier tap.
-     */
-    fun sendStandaloneShiftTap() {
-        val keyCode = KeyEvent.KEYCODE_SHIFT_LEFT
-        val scanCode = getCachedScancode(keyCode)
-        val previous = standaloneShiftTapJob
-        standaloneShiftTapJob = lifecycleScope.launch {
-            previous?.join()
-            sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_DOWN)
-            try {
-                delay(STANDALONE_MODIFIER_HOLD_MS)
-            } finally {
-                // Never leave Shift held: the modifier hold state is shared with macros and
-                // shortcuts, so a missing release would silently add Shift to later keys.
-                sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_UP)
-            }
+    internal fun toggleKeyboardLanguage() {
+        postFcitxSessionJob(inputSessionGeneration) {
+            toggleIme()
         }
     }
 
@@ -2198,13 +2173,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onViewClicked(focusChanged: Boolean) {
         super.onViewClicked(focusChanged)
-        inputDeviceManager.evaluateOnViewClicked(this)
+        inputDeviceManager.evaluateOnViewClicked(::superEvaluateInputViewShown)
     }
 
     @RequiresApi(34)
     override fun onUpdateEditorToolType(toolType: Int) {
         super.onUpdateEditorToolType(toolType)
-        inputDeviceManager.evaluateOnUpdateEditorToolType(toolType, this)
+        inputDeviceManager.evaluateOnUpdateEditorToolType(toolType, ::superEvaluateInputViewShown)
     }
 
     private var firstBindInput = true
@@ -2277,7 +2252,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             val flags = CapabilityFlags.fromEditorInfo(attribute)
             capabilityFlags = flags
             captureEditorContext(engineGeneration, attribute)
-            inputDeviceManager.notifyOnStartInput(attribute)
+            inputDeviceManager.notifyOnStartInput(attribute, restarting)
             Timber.d("onStartInput: initialSel=${selection.current}, restarting=$restarting")
             val isNullType = attribute.isTypeNull()
             FcitxDaemon.prepareInputSession(engineGeneration, attribute.packageName.orEmpty(), flags, !isNullType)
@@ -2315,9 +2290,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // Keep paged candidate mode enabled so candidate cursor/highlight is available.
                 applyCandidatePagingModeIfNeeded(1)
             }
-            if (inputDeviceManager.evaluateOnStartInputView(info, this) ||
-                inputDeviceManager.isPhysicalCandidateBarMode
-            ) {
+            val usesVirtualKeyboard = inputDeviceManager.evaluateOnStartInputView(
+                info, ::superEvaluateInputViewShown
+            )
+            val floatingMode = prefs.candidates.mode.getValue()
+            if (floatingMode == FloatingCandidatesMode.Always) {
+                updateCandidatesViewPagingAndBounds()
+            }
+            if (usesVirtualKeyboard || inputDeviceManager.isPhysicalCandidateBarMode) {
                 // startInput -> KeyboardWindow.checkAndApplyFontRefresh() consumes the font
                 // refresh flag and rebuilds only the key rows. There used to be an extra
                 // whole-tree replacement above this branch; it read the flag without clearing
@@ -2327,10 +2307,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 inputView?.startInput(info, capabilityFlags, restarting)
             } else {
                 // Always mode already requested updates and positioned against the keyboard.
-                val mode = prefs.candidates.mode.getValue()
-                if (mode != FloatingCandidatesMode.Always) {
+                if (floatingMode != FloatingCandidatesMode.Always) {
                     currentInputConnection?.monitorCursorAnchor()
-                    updatePhysicalCandidatesAnchor(mode)
+                    updatePhysicalCandidatesAnchor(floatingMode)
                 }
                 // This path never calls startInput, so nothing consumes the font refresh flag
                 // here. Queue a theme-style replacement instead of doing it inline: the finally
@@ -2475,6 +2454,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else {
             // cursor update can't match any prediction: it's treated as a user input
             selection.resetTo(newSelStart, newSelEnd)
+            // A user move accepts the visible voice preview at its original position.
+            // Detach it before stopping so cancellation cannot erase the text, and
+            // invalidate the session before any later partial/final can write again.
+            if (composing.isNotEmpty() && composingText === voiceComposingText) {
+                resetComposingState()
+                invalidateEditorContext()
+                finishVoiceInput()
+                currentInputConnection?.finishComposingText()
+                return
+            }
             if (newSelStart != newSelEnd || composing.isEmpty() || !composing.contains(newSelStart)) {
                 invalidateEditorContext()
             }
@@ -2597,7 +2586,6 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     @SuppressLint("RestrictedApi")
-    @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         // ignore inline suggestion when disabled by user || using physical keyboard with floating candidates view
         if (!inlineSuggestions || !inputDeviceManager.isVirtualKeyboard) return null
@@ -2654,7 +2642,6 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             .build()
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
         if (!inlineSuggestions || !inputDeviceManager.isVirtualKeyboard) return false
         return inputView?.handleInlineSuggestions(response) == true

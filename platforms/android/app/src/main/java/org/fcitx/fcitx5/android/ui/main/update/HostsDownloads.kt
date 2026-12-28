@@ -2,7 +2,6 @@
 package org.fcitx.fcitx5.android.ui.main.update
 
 import android.content.Context
-import android.os.Build
 import androidx.work.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -70,7 +69,6 @@ internal object HostsDownloads {
     }
 
     fun cleanup(context: Context, id: UUID) {
-        if (Build.VERSION.SDK_INT < 29) return
         val files = HostsDownloadWorker.files(context.applicationContext, id)
         runCatching {
             if (files.tryLocked { DownloadPublisher(context.applicationContext).removePending(files); files.removePrivateContent() })

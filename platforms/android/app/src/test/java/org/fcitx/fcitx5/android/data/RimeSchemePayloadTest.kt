@@ -21,7 +21,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK, 35], application = Application::class)
 class RimeSchemePayloadTest {
     private fun root() = File(RuntimeEnvironment.getApplication().cacheDir, UUID.randomUUID().toString()).apply { check(mkdirs()) }
     private fun task() = RimeSchemeTask(name = "方案", source = "https://example.test/release?id=1", fileName = "scheme.zip")

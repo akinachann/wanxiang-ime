@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -390,7 +391,7 @@ class TextKeyboardLayoutProfileManagerActivity : SettingsUiActivity() {
     }
 
     private fun importLegacy(profiles: List<String>) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.keyboard_library_import_legacy)
+        SettingsEditorPageBuilder(this).setTitle(R.string.keyboard_library_import_legacy)
             .setItems(profiles.toTypedArray()) { _, index ->
                 val name = profiles[index]
                 work {

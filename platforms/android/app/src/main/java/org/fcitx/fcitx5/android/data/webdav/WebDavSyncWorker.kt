@@ -3,7 +3,6 @@ package org.fcitx.fcitx5.android.data.webdav
 
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -227,15 +226,11 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
         )
 
     private fun wrapForeground(notification: android.app.Notification): ForegroundInfo =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(
-                WebDavNotifications.PROGRESS_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            ForegroundInfo(WebDavNotifications.PROGRESS_NOTIFICATION_ID, notification)
-        }
+        ForegroundInfo(
+            WebDavNotifications.PROGRESS_NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
 
     /** After a run the periodic job is due again one period later. */
     private fun refreshNextSync(preferences: WebDavSyncPreferences) {

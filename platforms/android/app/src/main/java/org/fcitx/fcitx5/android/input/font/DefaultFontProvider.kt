@@ -314,7 +314,7 @@ class DefaultFontProvider : FontProviderApi {
         val loaded = runCatching {
             when {
                 validPaths.isEmpty() -> null
-                validPaths.size == 1 || android.os.Build.VERSION.SDK_INT < 29 ->
+                validPaths.size == 1 ->
                     Typeface.createFromFile(validPaths.first())
                 else -> buildCustomFallbackTypeface(validPaths)
             }

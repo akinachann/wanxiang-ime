@@ -4,7 +4,6 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.behavior
 
-import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -324,13 +323,13 @@ class DataBackupFragment : PaddingPreferenceFragment() {
                         ctx.toast(e)
                     }
                 },
-                onLongClick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ({
+                onLongClick = {
                     try {
                         ctx.startActivity(buildPrimaryStorageIntent())
                     } catch (e: Exception) {
                         ctx.toast(e)
                     }
-                }) else null
+                }
             )
             addPreference(R.string.export_user_data, icon = R.drawable.ic_settings_upload) {
                 beginExport()

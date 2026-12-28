@@ -6,7 +6,7 @@ Debug CI 在每次运行开始时解析 librime-evo、librime-evo-lua、librime-
 
 目前 `rime-sdk.lock.json` 仅作为过渡期依赖种子：`prepareRimeSdk` 下载并校验归档。EVO 构建仅复用与其 gitlink 一致且通过 SHA-256 校验的 LevelDB、Marisa、yaml-cpp及对应许可证，不链接归档中的旧 librime、Lua 或 OpenCC 静态库。正式 APK 内置引擎必须是 EVO。后续可迁移到独立的万象 Android 依赖 SDK。
 
-应用和诊断包要求 Android 9（API 28）及以上。EVO 源码编译、LuaJIT 目标编译器和链接探针共用 `Versions.minSdk`。
+应用和诊断包要求 Android 11（API 30）及以上。EVO 源码编译、LuaJIT 目标编译器和链接探针共用 `Versions.minSdk`。
 
 构建步骤见 `.github/workflows/release.yml`，源码构建脚本为 `tools/build-evo-sdk.py`。审计工具 `tools/verify-direct-rime-apk.py` 与 `tools/audit-direct-rime-link.py` 校验 APK 与真实静态链接输入。APK 内的 `assets/bundled/rime-sdk-manifest.json` 记录内核来源。
 

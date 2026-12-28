@@ -195,6 +195,40 @@ class LayoutJsonUtilsTest {
     }
 
     @Test
+    fun languageKeyUsesItsOwnTapEvenWhenLayoutContainsClickMacros() {
+        val key = LayoutJsonUtils.parseKeyJsonArray(row("""
+            [{"type":"LanguageKey",
+              "tap":{"macro":[{"type":"text","text":"/"}]},
+              "swipeUp":{"macro":[{"type":"text","text":"?"}]},
+              "composeOverride":{"type":"LanguageKey","independentColor":true,
+                "tap":{"macro":[{"type":"text","text":"/"}]}}}]
+        """.trimIndent())).single()
+        val normal = requireNotNull(LayoutJsonUtils.createKeyDef(key))
+        val composing = requireNotNull(normal.composeOverride)
+
+        for (definition in listOf(normal, composing)) {
+            assertEquals(KeyAction.LangSwitchAction,
+                definition.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)
+            assertFalse("tap" in LayoutJsonUtils.keyDefToJson(definition))
+        }
+        assertTrue(composing.independentColor)
+        assertEquals(key.swipeUp, normal.layoutMacros?.swipeUp)
+    }
+
+    @Test
+    fun languageKeyIgnoresAnOldSymbolOverrideAfterTapIsRemoved() {
+        val key = LayoutJsonUtils.parseKeyJsonArray(row("""
+            [{"type":"LanguageKey",
+              "composeOverride":{"type":"SymbolKey","label":"/"}}]
+        """.trimIndent())).single()
+        val definition = requireNotNull(LayoutJsonUtils.createKeyDef(key))
+
+        assertEquals(KeyAction.LangSwitchAction,
+            definition.behaviors.filterIsInstance<KeyDef.Behavior.Press>().single().action)
+        assertNull(definition.composeOverride)
+    }
+
+    @Test
     fun alphabetKeysKeepLegacyAndDirectionalSwipeActionsWithoutReplacingTheirTap() {
         val entries = LayoutJsonUtils.parseKeyJsonArray(row("""
             [{"type":"AlphabetKey","main":"z","alt":"全",

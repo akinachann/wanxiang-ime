@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 
 /** Restoring app data must not acquire preference state merely to display its UI. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class RestoreUiThemeTest {
     @Test fun recoveryDialogsUseMaterialResourcesWithoutOpeningPreferences() {
         val base = object : ContextWrapper(RuntimeEnvironment.getApplication()) {

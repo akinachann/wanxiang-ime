@@ -25,7 +25,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ClipboardUrlHistoryTest {
     private suspend fun search(query: String): List<ClipboardEntry> =

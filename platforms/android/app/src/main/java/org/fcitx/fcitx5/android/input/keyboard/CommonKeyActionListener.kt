@@ -6,10 +6,12 @@
 package org.fcitx.fcitx5.android.input.keyboard
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
@@ -78,6 +80,29 @@ class CommonKeyActionListener :
         reset()
     }
 
+    /** Picker acceptance drives recent history and the unlocked symbol panel's return. */
+    internal fun commitPickerText(
+        text: String,
+        editor: EditorSessionTracker.Token,
+        onResult: (Boolean) -> Unit
+    ) {
+        if (!editor.isCurrent()) {
+            onResult(false)
+            return
+        }
+        service.backspaceBoundaryGuard.onUserKeyAction()
+        if (service.commitKeyboardTextDuringDeployment(text, onResult)) return
+
+        var accepted = false
+        service.postFcitxJob("picker-commit", Dispatchers.Main.immediate) {
+            if (!editor.isCurrent()) return@postFcitxJob
+            commitAndReset()
+            accepted = editor.isCurrent() && service.requestKeyboardTextCommit(text)
+        }.invokeOnCompletion {
+            service.lifecycleScope.launch { onResult(accepted) }
+        }
+    }
+
     val listener by lazy {
         KeyActionListener { action, _ ->
             // 退格边界保护：任何"非退格按键"的用户动作都表示当前退格按住序列已经结束。
@@ -105,12 +130,7 @@ class CommonKeyActionListener :
                         service.lifecycleScope.launch { service.commitText(action.text) }
                     }
                 }
-                is LangSwitchAction -> {
-                    // Rime edition: the language key no longer rotates input methods. It sends
-                    // one standalone Shift tap and lets the engine act on it — for Rime that is
-                    // ascii_composer's ascii_mode (Chinese/Latin) toggle.
-                    service.sendStandaloneShiftTap()
-                }
+                is LangSwitchAction -> service.toggleKeyboardLanguage()
                 is ShowInputMethodPickerAction -> InputMethodUtil.showPicker()
                 is MoveSelectionAction -> {
                     when (backspaceSwipeState) {

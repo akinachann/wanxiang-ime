@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class LegacySwipeEditorRoundTripTest {
     private val action = mapOf("macro" to listOf(mapOf("type" to "text", "text" to "swiped")))
     private fun form(activity: Activity, key: Map<String, Any?>) = KeyEditorForm(activity,

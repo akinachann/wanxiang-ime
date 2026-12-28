@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppSelectionTest {
     private val firstId = "selection-first"
     private val secondId = "selection-second"

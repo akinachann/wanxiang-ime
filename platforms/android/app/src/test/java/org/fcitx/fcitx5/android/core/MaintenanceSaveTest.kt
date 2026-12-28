@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class, NativeTestShadow::class])
 class MaintenanceSaveTest {
     private lateinit var backend: DirectRimeBackend

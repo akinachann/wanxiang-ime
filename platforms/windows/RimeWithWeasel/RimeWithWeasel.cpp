@@ -23,11 +23,6 @@
 using namespace weasel;
 
 static RimeApi* rime_api;
-WeaselSessionId _GenerateNewWeaselSessionId(SessionStatusMap sm, DWORD pid) {
-  if (sm.empty())
-    return (WeaselSessionId)(pid + 1);
-  return (WeaselSessionId)(sm.rbegin()->first + 1);
-}
 
 int expand_ibus_modifier(int m) {
   return (m & 0xff) | ((m & 0xff00) << 16);
@@ -44,15 +39,15 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
   m_ui->InServer() = true;
   rime_api = rime_get_api();
   assert(rime_api);
-  m_pid = GetCurrentProcessId();
+  m_last_session_id = GetCurrentProcessId();
   uint16_t msbit = 0;
   for (auto i = 31; i >= 0; i--) {
-    if (m_pid & (1 << i)) {
+    if (m_last_session_id & (DWORD{1} << i)) {
       msbit = i;
       break;
     }
   }
-  m_pid = (m_pid << (31 - msbit));
+  m_last_session_id <<= 31 - msbit;
   LOG(INFO) << "setting up Rime traits";
   _Setup();
   LOG(INFO) << "RimeWithWeaselHandler constructed";
@@ -346,8 +341,11 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
     LOG(ERROR) << "Rime could not create an input session.";
     return 0;
   }
-  WeaselSessionId ipc_id =
-      _GenerateNewWeaselSessionId(m_session_status_map, m_pid);
+  // Clients can retain their IDs after maintenance clears the session map.
+  do {
+    ++m_last_session_id;
+  } while (!m_last_session_id || m_session_status_map.count(m_last_session_id));
+  const WeaselSessionId ipc_id = m_last_session_id;
   DLOG(INFO) << "Add session: created session_id = " << session_id
              << ", ipc_id = " << ipc_id;
   SessionStatus& session_status = new_session_status(ipc_id);
@@ -1205,6 +1203,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   body.append(L"config.inline_preedit=")
       .append(std::to_wstring((int)session_status.style.inline_preedit))
       .append(L"\n");
+  body.append(L"config.inline_candidate_anchor=")
+      .push_back(InlineCandidateAnchorWireValue(
+          session_status.style.inline_candidate_anchor));
+  body.push_back(L'\n');
 
   // style
   if (!session_status.__synced) {
@@ -1472,6 +1474,11 @@ void LoadWeaselUIStyle(RimeConfig* config,
                  style.candidate_abbreviate_length, 0, 0, _abs);
   _RimeGetBool(config, "style/inline_preedit", initialize,
                style.inline_preedit);
+  if (const auto* anchor = rime_api->config_get_cstring(
+          config, "style/inline_candidate_anchor")) {
+    if (const auto parsed = ParseInlineCandidateAnchor(anchor))
+      style.inline_candidate_anchor = *parsed;
+  }
   _RimeGetBool(config, "style/vertical_auto_reverse", initialize,
                style.vertical_auto_reverse);
   static constexpr Array<UIStyle::PreeditType, 3> _preeditArr = {

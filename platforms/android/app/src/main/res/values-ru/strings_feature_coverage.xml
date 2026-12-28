@@ -137,7 +137,7 @@
     <string name="open_link">Открыть</string>
     <string name="dial">Позвонить</string>
     <string name="upload">Загрузить</string>
-    <string name="symbol_panel_style">Стиль панели символов</string>
+    <string name="symbol_panel_style">Расположение панели категорий</string>
     <string name="symbol_panel_style_sidebar">Слева</string>
     <string name="symbol_panel_style_bottom_bar">Нижняя панель</string>
     <string name="web_editor_bridge_pairing_code">Код сопряжения: %1$s\nОткройте адрес редактора на ПК и введите этот шестизначный код.</string>
@@ -216,7 +216,6 @@
     <string name="symbol_catalog_import">Импорт</string>
     <string name="symbol_catalog_import_ok">Импортировано и выбрано: %1$s</string>
     <string name="symbol_catalog_import_failed">Ошибка импорта: неверный каталог символов</string>
-    <string name="symbol_catalog_dir_hint">Свои каталоги сохраняются в:\n%1$s</string>
     <string name="text_keyboard_layout_add_child_layout">Добавить дочернюю раскладку</string>
     <string name="text_keyboard_layout_child_layout_name_hint">Имя дочерней раскладки</string>
     <string name="text_keyboard_layout_child_layout_name_empty">Имя дочерней раскладки не может быть пустым</string>
@@ -288,7 +287,7 @@
     <string name="settings_group_appearance">Оформление</string>
     <string name="settings_group_appearance_summary">Темы, значки и шрифты</string>
     <string name="settings_group_convenience">Дополнительные функции</string>
-    <string name="settings_group_convenience_summary">Буфер обмена, редактирование текста, эмодзи и символы</string>
+    <string name="settings_group_convenience_summary">Буфер обмена, редактирование текста и плагины</string>
     <string name="settings_group_data">Данные и резервные копии</string>
     <string name="settings_group_data_summary">Импорт, экспорт и каталог пользовательских данных</string>
     <string name="settings_group_advanced">Дополнительно</string>

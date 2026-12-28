@@ -6,13 +6,6 @@ package org.fcitx.fcitx5.android.utils
 
 object ExternalRimeStorage {
     private val volumeId = Regex("[0-9A-Fa-f]+(?:-[0-9A-Fa-f]+)+")
-    enum class Access { LegacyPermission, Unsupported, AllFilesPermission }
-
-    fun accessForSdk(sdk: Int): Access = when {
-        sdk < 29 -> Access.LegacyPermission
-        sdk == 29 -> Access.Unsupported
-        else -> Access.AllFilesPermission
-    }
 
     /** SAF document IDs are provider-specific. Only local external-storage IDs map to paths. */
     fun absolutePath(authority: String?, documentId: String, primaryRoot: String): String? {

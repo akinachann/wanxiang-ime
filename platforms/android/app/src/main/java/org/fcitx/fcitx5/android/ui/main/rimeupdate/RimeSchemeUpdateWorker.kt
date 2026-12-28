@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.work.*
@@ -220,8 +219,7 @@ class RimeSchemeUpdateWorker internal constructor(context: Context, parameters: 
             }.build()
     }
     private fun foreground(title: String, name: String, percent: Int?, installing: Boolean): ForegroundInfo =
-        if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(notificationId, notification(title, name, percent, installing), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else ForegroundInfo(notificationId, notification(title, name, percent, installing))
+        ForegroundInfo(notificationId, notification(title, name, percent, installing), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
     internal companion object {
         const val TARGET = "target"

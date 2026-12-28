@@ -26,7 +26,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 32, 33], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK, 32, 33], application = Application::class)
 class RimeEnginePluginsTest {
     @get:Rule val temporary = TemporaryFolder()
 

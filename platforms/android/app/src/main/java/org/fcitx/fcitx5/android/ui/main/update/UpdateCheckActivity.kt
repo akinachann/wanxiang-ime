@@ -7,20 +7,17 @@ package org.fcitx.fcitx5.android.ui.main.update
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 import android.app.DownloadManager
-import android.Manifest
 import android.content.ContentUris
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor.AutoCloseInputStream
-import android.text.TextUtils
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
@@ -35,9 +32,6 @@ import android.provider.MediaStore
 import androidx.activity.result.contract.ActivityResultContracts
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import com.google.android.material.appbar.MaterialToolbar as Toolbar
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -56,16 +50,13 @@ import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.utils.Const
-import splitties.dimensions.dp
 import org.fcitx.fcitx5.android.utils.settingsColor
 import splitties.views.backgroundColor
 import timber.log.Timber
-import java.io.FileInputStream
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
-import kotlin.coroutines.coroutineContext
 
 private const val STATE_SHOW_ALL_APKS = "show_all_apks"
 
@@ -115,30 +106,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
             reloadMirrors()
         }
 
-    private val sharedReadPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                refreshLatestRelease()
-            }
-        }
-
-    private var pendingLegacyDownloadState: AssetUiState? = null
-
-    private val legacyStoragePermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val pending = pendingLegacyDownloadState
-            pendingLegacyDownloadState = null
-            if (granted && pending != null) {
-                beginDownload(pending)
-            } else if (pending != null) {
-                Toast.makeText(
-                    this,
-                    getString(R.string.update_storage_permission_denied),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-
     private val pollRunnable = object : Runnable {
         override fun run() {
             pollDownloadProgress()
@@ -183,11 +150,8 @@ class UpdateCheckActivity : SettingsUiActivity() {
         (assetsView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         assetsView.adapter = adapter
 
-        if (requiresSharedReadPermission() && !hasSharedReadPermission()) {
-            sharedReadPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
         reloadMirrors()
-        if (Build.VERSION.SDK_INT >= 29) HostsDownloads.prune(applicationContext)
+        HostsDownloads.prune(applicationContext)
         refreshLatestRelease()
     }
 
@@ -404,7 +368,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
         if (asset.sha256.isNullOrBlank()) return null
         val hit = runCatching { findLatestSuccessfulDownload(asset) }.getOrNull()
             ?: runCatching { findLatestMediaStoreDownload(asset) }.getOrNull()
-            ?: runCatching { findLatestLegacyDownloadFile(asset) }.getOrNull()
             ?: return null
         return AssetUiState(
             asset = asset,
@@ -468,28 +431,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
         }
     }
 
-    private fun findLatestLegacyDownloadFile(asset: ReleaseAsset): DownloadHit? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return null
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val candidates = downloadsDir.listFiles()?.asSequence().orEmpty()
-            .filter { it.isFile && nameMatchesAsset(it.name, asset.name) }
-            .sortedByDescending { it.lastModified() }
-        for (file in candidates) {
-            val uri = Uri.fromFile(file)
-            val size = file.length()
-            if (asset.sizeBytes > 0 && size != asset.sizeBytes) continue
-            if (!hashMatchesAsset(null, uri, asset)) continue
-            return DownloadHit(
-                id = null,
-                uri = uri,
-                localUri = uri,
-                sizeBytes = size,
-                lastModified = file.lastModified()
-            )
-        }
-        return null
-    }
-
     /**
      * Find the newest MediaStore download matching [asset].
      *
@@ -499,7 +440,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
      * the exact `name(1).ext` duplicate form.
      */
     private fun findLatestMediaStoreDownload(asset: ReleaseAsset): DownloadHit? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val base = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Downloads._ID,
@@ -556,7 +496,7 @@ class UpdateCheckActivity : SettingsUiActivity() {
 
     private fun onAssetClicked(state: AssetUiState) {
         when (state.status) {
-            AssetStatus.IDLE, AssetStatus.FAILED, AssetStatus.CANCELED -> startDownload(state)
+            AssetStatus.IDLE, AssetStatus.FAILED, AssetStatus.CANCELED -> beginDownload(state)
             AssetStatus.FINISHED -> launchInstall(state)
             AssetStatus.DOWNLOADING -> Unit
         }
@@ -568,15 +508,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
             AssetStatus.FINISHED -> launchInstall(state)
             else -> Unit
         }
-    }
-
-    private fun startDownload(state: AssetUiState) {
-        if (requiresLegacyWritePermission() && !hasLegacyWritePermission()) {
-            pendingLegacyDownloadState = state
-            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            return
-        }
-        beginDownload(state)
     }
 
     private fun showUrlDialog(title: String, url: String) {
@@ -663,28 +594,8 @@ class UpdateCheckActivity : SettingsUiActivity() {
         }
     }
 
-    private fun requiresLegacyWritePermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-    }
-
-    private fun hasLegacyWritePermission(): Boolean {
-        return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun requiresSharedReadPermission(): Boolean {
-        return Build.VERSION.SDK_INT in Build.VERSION_CODES.Q..32
-    }
-
-    private fun hasSharedReadPermission(): Boolean {
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-
     private fun shouldUseHostsMappedDirectDownload(mirror: MirrorRule?): Boolean {
-        return mirror == null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            UpdateRepository.isHostsEnabled(this)
+        return mirror == null && UpdateRepository.isHostsEnabled(this)
     }
 
     private fun startHostsMappedDirectDownload(state: AssetUiState, downloadUrl: String) {
@@ -712,7 +623,6 @@ class UpdateCheckActivity : SettingsUiActivity() {
     }
 
     private fun observeHostsDownloads() {
-        if (Build.VERSION.SDK_INT < 29) return
         downloadObservers.values.forEach { it.cancel() }
         downloadObservers.clear()
         downloadStates.values.toList().forEach { initial ->

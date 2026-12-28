@@ -88,14 +88,14 @@ class SchemeSettingsListTest {
     }
 
     @Test fun multipleSelectionPreservesDeclaredOrderAndAllowsEmptyList() {
-        assertEquals(listOf("z", "a"), setting.withChecked("z", true))
-        assertEquals(listOf("a", "b"), setting.withChecked("b", true))
-        assertEquals(emptyList<String>(), setting.withChecked("a", false))
+        assertEquals(listOf("z", "a"), setting.selectedValues(booleanArrayOf(true, true, false)))
+        assertEquals(listOf("a", "b"), setting.selectedValues(booleanArrayOf(false, true, true)))
+        assertEquals(emptyList<String>(), setting.selectedValues(booleanArrayOf(false, false, false)))
     }
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SchemeSettingsLoadingTest {
     @Test fun failedLoadCanRetryAndAnEmptySuccessIsFinal() {
         val context = ContextThemeWrapper(
@@ -105,7 +105,7 @@ class SchemeSettingsLoadingTest {
         val requests = mutableListOf<String>()
         val list = SchemeSettingsList(
             context, listOf(MultiItem(true, id, "Scheme", keyboardBindingAvailable = true)),
-            minimum = 1, restoredSchemes = setOf(id), restoredGroups = null,
+            minimum = 1, restoredSchemes = setOf(id),
             onSelectionChanged = {}, onMinimumReached = {}, onSettingChanged = { _, _ -> },
             onLoadSettings = { requests += it.id },
         )

@@ -1,24 +1,19 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.ui.main.settings.im
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.Settings
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar as Toolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +28,7 @@ import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import org.fcitx.fcitx5.android.ui.common.OperationStatusView
 import org.fcitx.fcitx5.android.ui.common.OperationStatusView.State
 import org.fcitx.fcitx5.android.utils.ExternalRimeStorage
+import org.fcitx.fcitx5.android.utils.launchAllFilesAccess
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -80,22 +76,12 @@ class RimeImportActivity : SettingsUiActivity() {
     private val allFilesAccessLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        if (hasExternalStorageAccess()) {
+        if (Environment.isExternalStorageManager()) {
             pendingDestinationPath?.let { importPendingArchive(it) }
                 ?: failPendingImport(getString(R.string.addon_dir_profile_external_dir_invalid))
         } else {
             offerAppDirectoryFallback(getString(R.string.addon_dir_profile_all_files_permission_required))
         }
-    }
-
-    private val legacyStoragePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            pendingDestinationPath?.let { importPendingArchive(it) }
-                ?: failPendingImport(getString(R.string.addon_dir_profile_external_dir_invalid))
-        }
-        else offerAppDirectoryFallback(getString(R.string.addon_dir_profile_storage_permission_required))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,7 +160,7 @@ class RimeImportActivity : SettingsUiActivity() {
     }
 
     private fun chooseBundledInstallMode() {
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(R.string.bundled_wanxiang_restore)
             .setItems(arrayOf(
                 getString(R.string.bundled_wanxiang_overwrite),
@@ -236,7 +222,7 @@ class RimeImportActivity : SettingsUiActivity() {
             setPadding(margin, margin / 2, margin, 0)
             addView(field, LinearLayout.LayoutParams(-1, -2))
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = SettingsEditorPageBuilder(this)
             .setTitle(R.string.bundled_wanxiang_new_directory)
             .setView(content)
             .setNegativeButton(android.R.string.cancel, null)
@@ -356,7 +342,7 @@ class RimeImportActivity : SettingsUiActivity() {
     private fun showDestinationChoice() {
         pendingSelectionStep = STEP_DESTINATION_CHOICE
         showStatus(R.string.direct_rime_choose_destination)
-        MaterialAlertDialogBuilder(this)
+        SettingsEditorPageBuilder(this)
             .setTitle(R.string.direct_rime_choose_destination)
             .setItems(arrayOf(
                 getString(R.string.direct_rime_app_directory),
@@ -403,17 +389,14 @@ class RimeImportActivity : SettingsUiActivity() {
     private fun requestStorageAccess(destination: String) {
         pendingDestinationPath = destination
         pendingSelectionStep = STEP_EXTERNAL_PERMISSION
-        when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-            ExternalRimeStorage.Access.LegacyPermission -> {
-                if (hasExternalStorageAccess()) importPendingArchive(destination)
-                else legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            }
-            ExternalRimeStorage.Access.Unsupported ->
-                offerAppDirectoryFallback(getString(R.string.addon_dir_profile_android10_unsupported))
-            ExternalRimeStorage.Access.AllFilesPermission -> {
-                if (hasExternalStorageAccess()) importPendingArchive(destination)
-                else requestAllFilesAccess()
-            }
+        if (Environment.isExternalStorageManager()) {
+            importPendingArchive(destination)
+            return
+        }
+        try {
+            allFilesAccessLauncher.launchAllFilesAccess()
+        } catch (e: Exception) {
+            offerAppDirectoryFallback(e.message ?: getString(R.string.addon_dir_profile_all_files_permission_required))
         }
     }
 
@@ -437,35 +420,6 @@ class RimeImportActivity : SettingsUiActivity() {
                 cancelPendingImport()
             }
             .show()
-    }
-
-    private fun requestAllFilesAccess() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            failPendingImport(getString(R.string.addon_dir_profile_all_files_permission_required))
-            return
-        }
-        val intent = Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:$packageName")
-        )
-        try {
-            allFilesAccessLauncher.launch(intent)
-        } catch (_: Exception) {
-            try {
-                allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            } catch (e: Exception) {
-                offerAppDirectoryFallback(e.message ?: getString(R.string.addon_dir_profile_all_files_permission_required))
-            }
-        }
-    }
-
-    private fun hasExternalStorageAccess(): Boolean = when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-        ExternalRimeStorage.Access.LegacyPermission -> ContextCompat.checkSelfPermission(
-            this, Manifest.permission.WRITE_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
-        ExternalRimeStorage.Access.Unsupported -> false
-        ExternalRimeStorage.Access.AllFilesPermission ->
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
     }
 
     private fun resolveDestination(uri: Uri): String? = runCatching {

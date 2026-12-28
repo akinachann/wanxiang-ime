@@ -1,0 +1,63 @@
+# Maintainer: amzxyz
+pkgname=fcitx5-wanxiang
+source "$startdir/build-common.sh"
+pkgver=$linux_version
+pkgrel=$linux_release
+pkgdesc='Wanxiang Pinyin addon for Fcitx 5 with bundled librime-evo'
+arch=('x86_64')
+url='https://github.com/amzxyz/wanxiang-ime'
+license=('LGPL-2.1-or-later' 'GPL-2.0-or-later' 'BSD-3-Clause' 'MIT' 'CC-BY-4.0')
+depends=('fcitx5>=5.1.22' 'glibc' 'gcc-libs' 'leveldb' 'marisa' 'yaml-cpp' 'qt6-base' 'qt6-svg' 'curl' 'libxml2' 'libsecret')
+makedepends=('boost' 'cmake' 'gettext' 'ninja' 'python-yaml')
+options=('!debug' '!lto')
+
+source=("${linux_sources[@]}"
+    'build-common.sh'
+    'CMakeLists.txt'
+    'packaging.cmake'
+    'fcitx5-wanxiang.patch'
+    'wanxiang-ime.conf'
+    'wanxiang-ime-addon.conf.in'
+    'wanxiang-ime-zh-symbolic.svg'
+    'wanxiang-ime-en-symbolic.svg'
+    'wanxiang-ime-en-upper-symbolic.svg'
+    'wanxiang-management.cpp'
+    'wanxiang-secrets.cpp'
+    'wanxiang-data-pages.h'
+    'wanxiang-scheme-import.h'
+    'wanxiang-runtime-settings.cpp'
+    'wanxiang-settings.cpp'
+    'wanxiang-settings.qss'
+    'org.wanxiang.IME.Settings.desktop'
+)
+sha256sums=("${linux_source_sha256[@]}"
+    '40cccb3f40dd105325e574b913f3ca5da3d4b070c0c17aba02662c9ca2a55b78'
+    '3bfabd1a59e4d4a204c3adc24f3c6e83954350054755616d14dd5d29fcf581ca'
+    '1a8148b6e7a9db3ac58dcfbfcee03191ff2a730e4676364a602fee150fd124eb'
+    'de4ae9959fb310292669597d75ec19c665f809c1ddf42bf4ba76e32c57827f93'
+    'b7b308fe5bd62713d527cbf0184ac1cab278ce6b49bf0764d03618a7ccea620d'
+    'e77c3f69ce5efd3b60fb8d0932f29932c295ddba006b36b6edff1c5115e8a4f9'
+    'c1fda35281465801308ff967c70688a198ea694652206b6b1978edaa4b01c06a'
+    '1c904fb1baaece417f7b5a715324b19f096ff2dd710ee40ea57c9b6be8247ccb'
+    '03cc164f80bdf4448617826b7fe3016f1bb38ab2253eb981c1d0fc7602eaf91e'
+    '26a3210b29374d463a11eb3296b3934cd9c83e9e221b5385291560a0e9bf658a'
+    '4812cbdd380757ea5ec5f32cb782c5973df07e7ac1599e5407d6ab4f6de19cd2'
+    '227c36dbc57b6ff6485df23cf781dc3d9ef311093cae45a00d64b82747732fca'
+    '9cfd9d9b218c2a34f8ef255908ac3a4e37aacc0c21824769e3bab48e0c15e7dc'
+    '402391b417bbf19316a6ddc12a71ff99064f94b31b519eafd572b1752ce5a949'
+    '2b037268cbdb81c3bb7d10ee2243b0b050a2321c749a8b7c37af4edc34226df0'
+    'e4bef86117701ef1b990beb1b3e3a412a2a6a33fa32e7f78ed9bc40cee43ae23'
+    '80baf94e284410d74a3bf7d1f0077266d25ce37c4779e05c9ceb2f958d2b4266'
+)
+
+prepare() {
+    prepare_linux_sources "$srcdir"
+}
+
+build() {
+    build_linux "$srcdir" "$srcdir" "$srcdir/build"
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

@@ -41,32 +41,26 @@ class NavigationBarManager {
         navigationBarColor = color
     }
 
-    private fun Window.enforceNavbarContrast(enforced: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            isNavigationBarContrastEnforced = enforced
-        }
-    }
-
     private fun evaluateWithVirtualKeyboard(window: Window) {
         when (navbarBackground) {
             NavbarBackground.None -> {
                 shouldUpdateNavbarForeground = false
                 shouldUpdateNavbarBackground = false
                 window.useSystemNavbarBackground(true)
-                window.enforceNavbarContrast(true)
+                window.isNavigationBarContrastEnforced = true
             }
             NavbarBackground.ColorOnly -> {
                 shouldUpdateNavbarForeground = true
                 shouldUpdateNavbarBackground = true
                 window.useSystemNavbarBackground(true)
-                window.enforceNavbarContrast(false)
+                window.isNavigationBarContrastEnforced = false
             }
             NavbarBackground.Full -> {
                 shouldUpdateNavbarForeground = true
                 shouldUpdateNavbarBackground = false
                 window.useSystemNavbarBackground(false)
                 window.setNavbarBackgroundColor(Color.TRANSPARENT)
-                window.enforceNavbarContrast(false)
+                window.isNavigationBarContrastEnforced = false
                 // it seems One UI 7.0 (Android 15) does not allow drawing behind navbar
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && DeviceUtil.isSamsungOneUI) {
                     shouldUpdateNavbarBackground = true
@@ -83,7 +77,7 @@ class NavigationBarManager {
             shouldUpdateNavbarForeground = true
             shouldUpdateNavbarBackground = true
             window.useSystemNavbarBackground(true)
-            window.enforceNavbarContrast(false)
+            window.isNavigationBarContrastEnforced = false
         }
         update(window)
     }

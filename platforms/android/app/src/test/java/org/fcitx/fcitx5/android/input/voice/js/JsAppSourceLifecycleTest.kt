@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppSourceLifecycleTest {
     @Test fun sourceChangeRejectsOldCallbacksImmediatelyAndRestoresPreviewOnMainThread() = withSession { session, editor, connection ->
         editor.call("setComposition", "temporary")

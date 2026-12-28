@@ -8,7 +8,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentManager
 import androidx.preference.DialogPreference
@@ -133,11 +132,8 @@ object PreferenceScreenFactory {
                 true
             }
 
-            // make it a hidden option, because of compatibility issues
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                setOnPreferenceLongClickListener {
-                    openCurrentRimeDataDir(context)
-                }
+            setOnPreferenceLongClickListener {
+                openCurrentRimeDataDir(context)
             }
         }
 

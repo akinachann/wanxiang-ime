@@ -162,20 +162,17 @@ class ScreenshotClipboardWatcher(
 
     private fun queryLatestScreenshot(): ScreenshotCandidate? {
         if (!hasImageReadPermission()) return null
-        val projection = mutableListOf(
+        val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_ADDED,
             MediaStore.Images.Media.DATE_MODIFIED,
             MediaStore.Images.Media.DATE_TAKEN,
             MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME
-        ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.Images.Media.RELATIVE_PATH)
-                add(MediaStore.Images.Media.IS_PENDING)
-            }
-        }.toTypedArray()
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH,
+            MediaStore.Images.Media.IS_PENDING
+        )
         val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
 
         return runCatching {
@@ -193,16 +190,8 @@ class ScreenshotClipboardWatcher(
                 val takenIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
                 val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
                 val bucketIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-                val pathIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
-                } else {
-                    -1
-                }
-                val pendingIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Images.Media.IS_PENDING)
-                } else {
-                    -1
-                }
+                val pathIndex = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                val pendingIndex = cursor.getColumnIndex(MediaStore.Images.Media.IS_PENDING)
 
                 var checked = 0
                 while (cursor.moveToNext() && checked < QUERY_LIMIT) {

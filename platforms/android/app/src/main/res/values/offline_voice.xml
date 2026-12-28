@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="show_voice_input_button">Show voice input button</string>
+    <string name="voice_input_finish">Finish recording</string>
+    <string name="show_voice_input_button_summary">Tap the toolbar microphone to start or stop recording.</string>
     <string name="offline_voice_settings_summary">Hold Space to speak, choose a service or manage the offline model</string>
     <string name="offline_voice_name">Wanxiang offline voice</string>
     <string name="offline_voice_source">On-device recognition</string>
     <string name="offline_voice_download_message">Download the Chinese–English model (about %1$s). Voice audio stays on this device.</string>
+    <string name="offline_voice_mode_title">Offline recognition mode</string>
+    <string name="offline_voice_streaming">Streaming (480 ms)</string>
+    <string name="offline_voice_utterance">Whole recording (up to 30 seconds)</string>
     <string name="offline_voice_model_title">Offline voice model</string>
     <string name="offline_voice_model_available">Download · about %1$s</string>
     <string name="offline_voice_model_installed">Installed · about %1$s</string>
@@ -15,7 +21,7 @@
     <string name="offline_voice_download">Download model</string>
     <string name="offline_voice_download_progress">Downloading model… %1$d%%</string>
     <string name="offline_voice_unpacking">Checking and installing the model…</string>
-    <string name="offline_voice_download_done">Model ready. Hold Space to speak.</string>
+    <string name="offline_voice_download_done">Model ready. You can now use voice input.</string>
     <string name="offline_voice_download_failed">Unable to download the voice model. Try again.</string>
     <string name="offline_voice_storage">Free some storage and try the model download again.</string>
     <string name="offline_voice_unlock_required">Unlock the device to use voice input.</string>

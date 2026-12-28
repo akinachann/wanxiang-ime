@@ -45,7 +45,7 @@ import org.robolectric.shadows.ShadowDialog
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [28], qualifiers = "zh-rCN-w360dp-h640dp-mdpi", application = FcitxApplication::class,
+    sdk = [Config.OLDEST_SDK], qualifiers = "zh-rCN-w360dp-h640dp-mdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class]
 )
 class SettingsUiAppearanceImmediateTest {
@@ -210,12 +210,13 @@ class SettingsUiAppearanceImmediateTest {
         assertEquals(SettingsUiPreferences.PALETTE_MORANDI, back.palette)
     }
 
-    @Test fun unavailableSourcesRemainVisibleAndCannotBeSelected() {
+    @Test fun android11CanFollowTheKeyboardButNotSystemDynamicColors() {
         SettingsUiPreferences.save(context, SettingsUiPreferences.defaultSelection())
         attachFreshFragment()
         val source = find<Preference>("settings_ui_color_source")
         assertTrue(source.isVisible)
-        assertFalse(source.callChangeListener(SettingsUiPreferences.COLOR_SOURCE_KEYBOARD))
+        assertTrue(source.callChangeListener(SettingsUiPreferences.COLOR_SOURCE_KEYBOARD))
+        assertTrue(stored().followKeyboardTheme)
         assertFalse(source.callChangeListener(SettingsUiPreferences.COLOR_SOURCE_SYSTEM))
         assertTrue(source.callChangeListener(SettingsUiPreferences.COLOR_SOURCE_MANUAL))
         assertTrue(find<Preference>("settings_ui_palette").isVisible)

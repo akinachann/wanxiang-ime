@@ -168,6 +168,13 @@ RimeApi api() {
         s->schema_id = f.schema.data(); s->schema_name = f.schemaName.data(); s->is_ascii_mode = f.ascii; return true;
     };
     a.free_status = [](RimeStatus*) -> Bool { ++f.freedStatus; return true; };
+    a.commit_composition = [](RimeSessionId) -> Bool {
+        if (f.preedit.empty()) return false;
+        f.commit = f.ascii ? f.preedit : "你😀";
+        f.rawInput.clear();
+        f.preedit.clear();
+        return true;
+    };
     a.clear_composition = [](RimeSessionId) { ++f.cleared; f.preedit.clear(); };
     a.select_candidate_on_current_page = [](RimeSessionId, size_t i) -> Bool { f.selected = static_cast<int>(i); return true; };
     a.select_candidate = [](RimeSessionId, size_t i) -> Bool { f.selectedGlobal = i; return true; };
@@ -1119,14 +1126,18 @@ void testAsciiToggleSharesSavedOptionRule() {
     f = {}; f.saveOptions = {"ascii_mode"};
     auto a = api(); Engine engine(&a); engine.start("shared", "user");
     auto value = engine.begin(1, "editor.one");
+    value = engine.key(1, 'n', 0, false);
+    CHECK(!value.preedit.empty());
     value = engine.action(1, value.revision, 6, 0, "");
     CHECK(value.ascii && f.savedOptions.size() == 1);
+    CHECK(value.preedit.empty() && value.commit == "你😀");
     CHECK(f.savedOptions["var/option/ascii_mode"] && f.userConfigOpens == 1);
     // A stale menu request must neither toggle the current session nor save a preference.
     CHECK(engine.action(1, value.revision - 1, 6, 0, "").gate == Stale);
     CHECK(f.ascii && f.userConfigOpens == 1);
     value = engine.action(1, value.revision, 6, 0, "");
     CHECK(!value.ascii && !f.savedOptions["var/option/ascii_mode"] && f.userConfigOpens == 2);
+    CHECK(value.preedit.empty() && value.commit.empty());
     // Both frontend entry points write the same preference, in both directions.
     value = engine.action(1, value.revision, 8, 1, "ascii_mode");
     CHECK(value.ascii && f.savedOptions["var/option/ascii_mode"] && f.userConfigOpens == 3);

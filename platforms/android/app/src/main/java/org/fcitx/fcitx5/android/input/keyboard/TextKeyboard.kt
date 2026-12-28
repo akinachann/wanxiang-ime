@@ -1532,7 +1532,10 @@ class TextKeyboard private constructor(
                         ?: parseAuxBarConfig(rowsElement)
                     state.auxBarKeys = parseAuxBarKeys(layout.content)
                         .ifEmpty { parseAuxBarKeys(rowsElement) }
-                    val key = "${cachePrefix}layout:${layout.id}:${variant.name}:$showLangSwitch:${layoutDisplayContextKey(rows)}:legacyUp=$legacyTargetIsUp"
+                    // The deployment fallback uses the bundled English keys even when the
+                    // library has a customized layout with the same ID.
+                    val source = if (ime?.subMode == DEPLOYMENT_INPUT_SUB_MODE) "deployment-input" else "layout"
+                    val key = "$cachePrefix$source:${layout.id}:${variant.name}:$showLangSwitch:${layoutDisplayContextKey(rows)}:legacyUp=$legacyTargetIsUp"
                     state.rowCacheKey = key
                     return cache.getOrPut(key) { parseMainKeyRows(rows, layout.id) }
                 }

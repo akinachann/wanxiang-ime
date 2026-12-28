@@ -36,7 +36,7 @@ import java.io.File
 
 /** Go through the actual settings add controls, not only the runtime action registry. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], qualifiers = "zh-rCN", application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK, 35], qualifiers = "zh-rCN", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class ButtonsCustomizerAiButtonTest {
     private val translationButtonId = requireNotNull(

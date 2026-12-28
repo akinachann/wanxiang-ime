@@ -9,7 +9,7 @@ object Versions {
 
     val java = JavaVersion.VERSION_17
     const val compileSdk = 36
-    const val minSdk = 28
+    const val minSdk = 30
     const val targetSdk = 36
 
     const val defaultCMake = "3.31.6"

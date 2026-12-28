@@ -20,7 +20,7 @@ import java.util.Locale
  * 会让整批日志解析不出级别。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [Config.OLDEST_SDK])
 class LogSinkLinesTest {
 
     private companion object {

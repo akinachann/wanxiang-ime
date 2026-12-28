@@ -1,0 +1,179 @@
+QWidget#settingsWindow, QWidget#settingsPane,
+QScrollArea#settingsScroll, QScrollArea#generalSettingsScroll {
+    background: @canvas@;
+}
+
+QFrame#brandTile, QFrame[settingCard="true"] {
+    background: @surface@;
+    border: 1px solid @border@;
+    border-radius: 12px;
+}
+
+QLabel {
+    background: transparent;
+    color: @ink@;
+    font-size: 14px;
+}
+
+QLabel#settingsTitle {
+    font-size: 24px;
+    font-weight: 700;
+}
+
+QLabel[sectionTitle="true"] {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+QLabel[secondaryText="true"], QLabel#settingsStatus {
+    color: @muted@;
+    font-size: 12px;
+}
+
+QLabel#settingsStatus[success="true"] {
+    color: @success@;
+}
+
+QFrame[settingDivider="true"] {
+    border: none;
+    background: @divider@;
+}
+
+QLineEdit, QSpinBox, QTimeEdit, QComboBox, QPushButton {
+    background: @field@;
+    color: @ink@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    font-size: 14px;
+    min-height: 24px;
+    padding: 5px 12px;
+}
+
+QComboBox {
+    padding-right: 30px;
+}
+
+QComboBox::drop-down {
+    subcontrol-origin: border;
+    subcontrol-position: right center;
+    width: 29px;
+    border: none;
+}
+
+QComboBox::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
+
+QLineEdit:hover, QSpinBox:hover, QTimeEdit:hover, QComboBox:hover, QPushButton:hover {
+    background: @hover@;
+    border-color: @outline@;
+}
+
+QLineEdit:focus, QSpinBox:focus, QTimeEdit:focus, QComboBox:focus, QPushButton:focus {
+    border-color: @focus@;
+}
+
+QComboBox:disabled, QPushButton:disabled {
+    color: @muted@;
+    background: @disabled@;
+    border-color: @divider@;
+}
+
+QComboBox QAbstractItemView {
+    background: @surface@;
+    color: @ink@;
+    border: 1px solid @border@;
+    padding: 4px;
+    selection-background-color: @hover@;
+    selection-color: @ink@;
+    outline: 0;
+}
+
+QPushButton[settingChoice="true"] {
+    min-height: 22px;
+    padding: 4px 8px;
+}
+
+QPushButton[settingChoice="true"]:checked {
+    background: @accent@;
+    color: @onAccent@;
+    border-color: @accent@;
+}
+
+QPushButton[settingChoice="true"]:checked:focus {
+    border-color: @focus@;
+}
+
+QPushButton[settingChoice="true"]:checked:disabled {
+    background: @disabled@;
+    color: @muted@;
+    border-color: @outline@;
+}
+
+QScrollArea#settingsScroll, QScrollArea#generalSettingsScroll {
+    border: none;
+}
+
+QTabBar#settingsTabs::tab {
+    background: transparent;
+    color: @muted@;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 7px 16px;
+    margin-right: 5px;
+    font-size: 14px;
+}
+
+QTabBar#settingsTabs::tab:hover {
+    background: @hover@;
+    color: @ink@;
+}
+
+QTabBar#settingsTabs::tab:selected {
+    background: @surface@;
+    color: @ink@;
+    border-color: @border@;
+    font-weight: 600;
+}
+
+QPushButton[settingsPrimary="true"]:enabled {
+    background: @accent@;
+    color: @onAccent@;
+}
+
+QPushButton[settingsPrimary="true"]:focus {
+    border-color: @focus@;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 9px;
+    margin: 3px 1px;
+}
+
+QScrollBar::handle:vertical {
+    background: @outline@;
+    border-radius: 3px;
+    min-height: 26px;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+
+QScrollArea#dictionaryScroll {
+    background: @canvas@;
+}
+
+QCheckBox[schemaCheck="true"] {
+    color: @ink@;
+    font-size: 15px;
+    font-weight: 600;
+    spacing: 8px;
+}

@@ -16,6 +16,9 @@ class FullScreenLayout : public StandardLayout {
         m_layout(std::move(layout)) {}
 
   virtual void DoLayout();
+  const CandidateTextLayouts* GetCandidateTextLayouts(int id) const override {
+    return m_layout->GetCandidateTextLayouts(id);
+  }
 
  private:
   bool AdjustFontPoint(const CRect& workArea, int& step);

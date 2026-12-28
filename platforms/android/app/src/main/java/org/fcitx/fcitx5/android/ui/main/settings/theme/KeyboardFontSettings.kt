@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
-import android.os.Build
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,7 +16,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.checkbox.MaterialCheckBox
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
 import org.fcitx.fcitx5.android.input.font.FontProviders
@@ -369,7 +368,7 @@ internal class KeyboardFontSettings(private val ctx: Context, private val onChan
         }
         // Keep both edits as a draft. One confirmation writes a single
         // merged snapshot; cancel never touches the existing fontset.
-        val dialog = MaterialAlertDialogBuilder(ctx)
+        val dialog = SettingsEditorPageBuilder(ctx)
             .setTitle(entry.titleRes)
             .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)
@@ -412,19 +411,15 @@ internal class KeyboardFontSettings(private val ctx: Context, private val onChan
         if (files.isEmpty()) return null
 
         return runCatching {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val firstFont = Font.Builder(files.first()).build()
-                var builder = Typeface.CustomFallbackBuilder(
-                    FontFamily.Builder(firstFont).build()
-                )
-                files.drop(1).forEach { file ->
-                    val family = FontFamily.Builder(Font.Builder(file).build()).build()
-                    builder = builder.addCustomFallback(family)
-                }
-                builder.build()
-            } else {
-                Typeface.createFromFile(files.first())
+            val firstFont = Font.Builder(files.first()).build()
+            var builder = Typeface.CustomFallbackBuilder(
+                FontFamily.Builder(firstFont).build()
+            )
+            files.drop(1).forEach { file ->
+                val family = FontFamily.Builder(Font.Builder(file).build()).build()
+                builder = builder.addCustomFallback(family)
             }
+            builder.build()
         }.getOrNull()
     }
 

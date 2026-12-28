@@ -98,6 +98,32 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
                 self.assertEqual(expected, self.normalizer.normalize(text))
                 self.assertEqual(expected, self.normalizer.normalize(expected))
 
+    def test_alphanumeric_codes(self):
+        for text, expected in (
+            ("T 九 S 三", "T9S3"),
+            ("t九s三", "t9s3"),
+            ("机型 T 九 S 三，", "机型 T9S3，"),
+            ("T9 S三", "T9S3"),
+            ("T 9 S 3", "T9S3"),
+            ("T 九S 三", "T9S3"),
+            ("A 一 B 二 C 三", "A1B2C3"),
+            ("T 九零 S 三四", "T90S34"),
+            ("型号 X 幺 Y 〇", "型号 X1Y0"),
+            ("T九S三 A四B二", "T9S3 A4B2"),
+            ("T 三联网卡", "T3联网卡"),
+            ("t三联网卡", "t3联网卡"),
+            ("T 三 联网卡WiFi断了", "T3联网卡WiFi断了"),
+            ("T 3 联网卡", "T3联网卡"),
+            ("我用的是 A 二网卡", "我用的是 A2网卡"),
+            ("T 九 S 三联网卡", "T9S3联网卡"),
+            ("选择A一会儿再说", "选择A一会儿再说"),
+            ("切到 B 三秒后再说", "切到 B 三秒后再说"),
+            ("press T 九 and S 三", "press T 九 and S 三"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.normalizer.normalize(text))
+                self.assertEqual(expected, self.normalizer.normalize(expected))
+
     def test_preserves_ambiguous_spans(self):
         for text in (
             "二百五",

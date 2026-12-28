@@ -42,7 +42,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsAppShortcutIntegrationTest {
     private inner class Harness(inputType: Int = InputType.TYPE_CLASS_TEXT) : AutoCloseable {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()

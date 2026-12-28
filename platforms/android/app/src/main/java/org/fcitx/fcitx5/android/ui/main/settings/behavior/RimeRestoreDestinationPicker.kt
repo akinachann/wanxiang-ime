@@ -9,16 +9,10 @@ import org.fcitx.fcitx5.android.ui.common.setSettingsChoices
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -26,6 +20,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.RimeProfileBackup
 import org.fcitx.fcitx5.android.data.RimeProfileRestorePlan
 import org.fcitx.fcitx5.android.utils.ExternalRimeStorage
+import org.fcitx.fcitx5.android.utils.launchAllFilesAccess
 import java.io.File
 import kotlin.coroutines.resume
 
@@ -37,11 +32,8 @@ internal class RimeRestoreDestinationPicker(private val fragment: Fragment) {
     private val directoryLauncher = fragment.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         pendingDirectory?.complete(it)
     }
-    private val permissionLauncher = fragment.registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        pendingPermission?.complete(it)
-    }
     private val settingsLauncher = fragment.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        pendingPermission?.complete(fragment.isAdded && hasStorageAccess())
+        pendingPermission?.complete(fragment.isAdded && Environment.isExternalStorageManager())
     }
 
     suspend fun choose(manifest: RimeProfileBackup.Manifest,
@@ -133,30 +125,12 @@ internal class RimeRestoreDestinationPicker(private val fragment: Fragment) {
         continuation.invokeOnCancellation { dialog.dismiss() }
     }
 
-    private fun hasStorageAccess(): Boolean = when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-        ExternalRimeStorage.Access.LegacyPermission -> ContextCompat.checkSelfPermission(fragment.requireContext(),
-            Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        ExternalRimeStorage.Access.Unsupported -> false
-        ExternalRimeStorage.Access.AllFilesPermission -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            Environment.isExternalStorageManager()
-    }
-
     private suspend fun requestStorageAccess(): Boolean {
-        if (hasStorageAccess()) return true
+        if (Environment.isExternalStorageManager()) return true
         val pending = CompletableDeferred<Boolean>()
         pendingPermission = pending
         try {
-            when (ExternalRimeStorage.accessForSdk(Build.VERSION.SDK_INT)) {
-                ExternalRimeStorage.Access.LegacyPermission -> permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                ExternalRimeStorage.Access.Unsupported -> return false
-                ExternalRimeStorage.Access.AllFilesPermission -> {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:${fragment.requireContext().packageName}"))
-                    try { settingsLauncher.launch(intent) }
-                    catch (_: Exception) { settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                }
-            }
+            settingsLauncher.launchAllFilesAccess()
             return pending.await()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

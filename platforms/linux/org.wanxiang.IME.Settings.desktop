@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=万象设置
+Name[en]=Wanxiang Settings
+Comment=配置万象拼音的输入方案
+Comment[en]=Configure Wanxiang Pinyin
+Exec=wanxiang-settings
+Icon=wanxiang-ime
+Terminal=false
+Categories=Settings;

@@ -1,0 +1,19 @@
+[Addon]
+Name=Wanxiang IME
+Name[zh_CN]=万象拼音
+Name[zh_TW]=萬象拼音
+Comment=Wanxiang input method powered by librime-evo
+Comment[zh_CN]=内置 EVO 内核的万象拼音
+Category=InputMethod
+Version=@WANXIANG_VERSION@
+Library=libwanxiang-ime
+Type=SharedLibrary
+OnDemand=True
+Configurable=True
+
+[Addon/Dependencies]
+0=core:@WANXIANG_FCITX_RUNTIME_VERSION@
+
+[Addon/OptionalDependencies]
+0=notifications
+1=dbus

@@ -27,7 +27,7 @@ import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class DirectRimeMaintenanceFilesTest {
     @get:Rule val temporary = TemporaryFolder()
 

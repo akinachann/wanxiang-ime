@@ -83,6 +83,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.RealSiz
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.picker.pickerBackgroundColor
 import org.fcitx.fcitx5.android.input.picker.emojiPicker
 import org.fcitx.fcitx5.android.input.picker.kaomojiPicker
 import org.fcitx.fcitx5.android.input.picker.symbolPicker
@@ -244,7 +245,7 @@ class InputView(
                     discardBlurNode()
                 }
             }
-            visibility = if (bitmap == null) GONE else VISIBLE
+            updateVisibility()
             keyRegionsDirty = true
             keyHierarchyDirty = true
             retriedTargetCollection = false
@@ -257,6 +258,10 @@ class InputView(
             if (hierarchyChanged) {
                 keyHierarchyDirty = true
             }
+        }
+
+        fun updateVisibility() {
+            visibility = if (blurBitmap != null && customBackground.visibility == VISIBLE) VISIBLE else GONE
         }
 
         fun hasBlurBitmap() = blurBitmap != null
@@ -274,14 +279,6 @@ class InputView(
             }
 
             val currentWindow = windowManager.currentWindowOrNull()
-            if (currentWindow is PickerWindow) {
-                // 三个符号面板都是「左侧分组栏 + 右侧网格」布局，含大片非按键区域
-                // （分组栏背景、网格行间空白）；按按键区域裁剪会在这些地方留下
-                // 未模糊的透明缺口，故整层模糊。
-                drawFullScreenBlur(canvas, bitmap)
-                return
-            }
-
             if (keyRegionsDirty) {
                 rebuildKeyRegions()
             }
@@ -1771,19 +1768,12 @@ class InputView(
                     ContinuousCornerGeometry.clampRadius(topRadius, width.toFloat(), height.toFloat())
                 )
             } else {
-                // 上下圆角不同：只有路径能表达。API 分级（30+ 用 setPath、更低退化成
-                // 四角同半径的圆角矩形）统一收在 applyCardOutline 里，别在这里再判一次——
-                // setPath 是 API 30 才加入的方法（守卫写成 >= Q 会让 Android 10 抛
-                // NoSuchMethodError），而旧系统唯一可用的 setConvexPath 在 R 之前会真的
-                // 校验凸性、把卡片路径误判成凹的并抛 IllegalArgumentException。
-                cardOutlinePath.reset()
+                // 上下圆角半径不同时，按卡片路径裁剪。
                 cardOutlineBounds.set(0f, 0f, width.toFloat(), height.toFloat())
                 ContinuousCornerGeometry.addCardPath(
                     cardOutlinePath, cardOutlineBounds, topRadius, bottomRadius
                 )
-                ContinuousCornerGeometry.applyCardOutline(
-                    outline, width, height, topRadius, bottomRadius, cardOutlinePath
-                )
+                outline.setPath(cardOutlinePath)
             }
         }
     }
@@ -2499,8 +2489,12 @@ class InputView(
         }
     }
 
-    private fun updateSplitBackgroundVisibility() {
-        customBackground.visibility = VISIBLE
+    // Cover the entire keyboard, including the toolbar space and one-handed margins.
+    private fun updateKeyboardBackground(picker: Boolean) {
+        if (picker == (customBackground.visibility == INVISIBLE)) return
+        customBackground.visibility = if (picker) INVISIBLE else VISIBLE
+        keyBlurMaskView.updateVisibility()
+        keyboardView.background = if (picker) ColorDrawable(theme.pickerBackgroundColor(keyBorder)) else null
     }
 
     private fun applyDockedKeyboardState() {
@@ -3127,7 +3121,6 @@ class InputView(
         updateHandlePosition()
         keyboardView.layoutParams = params
         updateOneHandHandleVisibility()
-        updateSplitBackgroundVisibility()
         // Request layout to apply changes to self and children
         keyboardView.invalidateOutline()
         requestLayout()
@@ -3141,11 +3134,7 @@ class InputView(
                 DisplayMetrics -> resources.displayMetrics.heightPixels
                 RealSize -> Point().also {
                     @Suppress("DEPRECATION")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        context.display
-                    } else {
-                        context.windowManager.defaultDisplay
-                    }.getRealSize(it)
+                    context.display.getRealSize(it)
                 }.y
             }
             val percent = resolveEffectiveKeyboardHeightPercent()
@@ -3275,6 +3264,7 @@ class InputView(
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
         windowManager.onWindowChanged = {
+            updateKeyboardBackground(it is PickerWindow)
             if (isPhysicalCandidateBarMode) {
                 syncPhysicalCandidateBarLayout()
             } else {
@@ -3456,7 +3446,6 @@ class InputView(
         updateFloatingState()
         updateFloatingHandlesVisibility()
         updateOneHandHandleVisibility()
-        updateSplitBackgroundVisibility()
         kawaiiBar.setFloatingState(isEffectiveFloating)
         kawaiiBar.setOneHandKeyboardState(isOneHanded)
         // Re-broadcast IME once InputView is fully initialized so layout-specific
@@ -3524,8 +3513,7 @@ class InputView(
      * `windowManager.view` 的约束（`topToBottom = kawaiiBar.view.id`）不需要动：
      * ConstraintLayout 会在下一趟布局里按新高度重算它的可用空间。
      */
-    private fun applyToolbarHeight() {
-        val target = KawaiiBarComponent.resolveHeightPx(context)
+    private fun applyToolbarHeight(target: Int) {
         val lp = kawaiiBar.view.layoutParams as? ConstraintLayout.LayoutParams ?: return
         if (lp.height == target) return
         lp.height = target
@@ -3535,16 +3523,16 @@ class InputView(
     private fun updateKeyboardSize() {
         applyStoredOneHandSideIfNeeded()
 
+        val currentWindow = windowManager.currentWindowOrNull()
+        val pickerOpen = currentWindow is PickerWindow
+        val toolbarHeight = KawaiiBarComponent.resolveHeightPx(context)
+        kawaiiBar.view.visibility = if (pickerOpen) GONE else VISIBLE
         updateKeyboardTopBarPosition()
-        // 工具栏高度由「工具栏大小」决定；窗口模式下它不再随键盘高度变化而自动重算，
-        // 因此每次尺寸刷新都显式重设一次，并让三个页面重放各自的缩放值。
-        applyToolbarHeight()
-        kawaiiBar.refreshButtonsLayout()
+        applyToolbarHeight(toolbarHeight)
+        if (!pickerOpen) kawaiiBar.refreshButtonsLayout()
 
         val collapseKeyboardWindow =
-            isPhysicalCandidateBarMode &&
-                windowManager.currentWindowOrNull() is KeyboardWindow &&
-                !isAdjustingMode
+            isPhysicalCandidateBarMode && currentWindow is KeyboardWindow && !isAdjustingMode
         val targetHeight = when {
             collapseKeyboardWindow -> 1
             isEffectiveFloating -> resolveFloatingHeight()
@@ -3552,7 +3540,8 @@ class InputView(
         }
         windowManager.view.visibility = if (collapseKeyboardWindow) INVISIBLE else VISIBLE
         windowManager.view.updateLayoutParams {
-            height = targetHeight
+            // The picker takes the bar's space while keeping the total IME height.
+            height = targetHeight + if (pickerOpen) toolbarHeight else 0
         }
         bottomPaddingSpace.updateLayoutParams {
             height = keyboardBottomPaddingPx
@@ -3728,9 +3717,9 @@ class InputView(
         keyboardWindow.checkAndApplyFontRefresh()
         broadcaster.onStartInput(info, capFlags, restarting)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
-        val keepingSymbolPicker = !TextKeyboard.isPasswordDefaultLayout() &&
-            (windowManager.currentWindowOrNull() as? PickerWindow)?.isSymbolPickerForCurrentEditor() == true
-        if (!restarting || (focusChangeResetKeyboard && !keepingSymbolPicker)) {
+        val keepingPicker = !TextKeyboard.isPasswordDefaultLayout() &&
+            (windowManager.currentWindowOrNull() as? PickerWindow)?.isForCurrentEditor() == true
+        if (!restarting || (focusChangeResetKeyboard && !keepingPicker)) {
             windowManager.attachWindow(KeyboardWindow)
         }
     }
@@ -3802,6 +3791,7 @@ class InputView(
         }
         isPhysicalCandidateBarMode = enabled
         syncPhysicalCandidateBarLayout()
+        kawaiiBar.updateCandidateBar()
     }
 
     private fun syncPhysicalCandidateBarLayout() {
@@ -3921,7 +3911,6 @@ class InputView(
         syncKeyboardBoundsAfterLayout()
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
         return kawaiiBar.handleInlineSuggestions(response)
     }

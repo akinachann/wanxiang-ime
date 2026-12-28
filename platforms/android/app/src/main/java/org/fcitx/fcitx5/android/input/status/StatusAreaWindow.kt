@@ -315,7 +315,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(Statu
                             }
                         )
                         // Actions that open their own windows should not close Status Area
-                        val opensOwnWindow = entry.buttonAction.id in listOf("cursor_move", "clipboard")
+                        val opensOwnWindow = entry.buttonAction.id in listOf("cursor_move", "clipboard", "emoji")
                         // For non-floating-toggle and non-window-opening actions that should close the Status Area
                         if (entry.buttonAction.id != "floating_toggle" && !opensOwnWindow) {
                             windowManager.attachWindow(KeyboardWindow)

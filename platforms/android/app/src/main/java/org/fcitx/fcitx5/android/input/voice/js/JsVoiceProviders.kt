@@ -76,7 +76,7 @@ internal object JsVoiceProviders {
         Spec(
             id = QWEN_ASR_ID,
             label = appContext.getString(R.string.js_voice_provider_qwen_asr),
-            version = "1.8.0",
+            version = "1.9.0",
             hosts = setOf(
                 "dashscope.aliyuncs.com",
                 "maas.qianwenaiapi.com",

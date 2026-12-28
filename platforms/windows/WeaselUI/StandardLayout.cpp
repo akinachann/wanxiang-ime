@@ -71,21 +71,49 @@ void StandardLayout::RecalculateSizes() {
   _candidateLabelSizes.clear();
   _candidateTextSizes.clear();
   _candidateCommentSizes.clear();
-  for (size_t i = 0; i < candidates.size(); ++i) {
+  const bool automatic_spacing =
+      (_style.layout_type == UIStyle::LAYOUT_HORIZONTAL ||
+       _style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN) &&
+      !(_style.linespacing && _style.baseline);
+  _candidateTextLayouts.clear();
+  _candidateLine = {};
+  if (automatic_spacing) {
+    _candidateTextLayouts.resize(candidates_count);
+    if (labelFontValid)
+      _candidateLine.Include(D2D::GetCandidateLineMetrics(_pD2D->pLabelFormat));
+    if (textFontValid)
+      _candidateLine.Include(D2D::GetCandidateLineMetrics(_pD2D->pTextFormat));
+    if (cmtFontValid &&
+        ((_style.comment_text_color | _style.hilited_comment_text_color) >> 24))
+      _candidateLine.Include(
+          D2D::GetCandidateLineMetrics(_pD2D->pCommentFormat));
+  }
+
+  const auto measure = [&](const wstring& text, PtTextFormat& format,
+                           CSize& size, CandidateTextLayout* layout) {
+    if (layout) {
+      *layout = _pD2D->LayoutCandidateText(text, format, _style.max_width);
+      size = CSize(layout->width, layout->line.height());
+    } else {
+      _pD2D->GetTextSize(text, text.size(), format, &size);
+    }
+  };
+  for (int i = 0; i < candidates_count; ++i) {
+    auto* layouts = automatic_spacing ? &_candidateTextLayouts[i] : nullptr;
     CSize labelSize(0, 0), textSize(0, 0), commentSize(0, 0);
     if (labelFontValid) {
       const auto label = FormatCandidateLabel(labels.at(i).str,
                                               _style.label_text_format.c_str());
-      _pD2D->GetTextSize(label, label.length(), _pD2D->pLabelFormat,
-                         &labelSize);
+      measure(label, _pD2D->pLabelFormat, labelSize,
+              layouts ? &layouts->label : nullptr);
     }
     if (textFontValid) {
-      _pD2D->GetTextSize(candidates.at(i).str, candidates.at(i).str.length(),
-                         _pD2D->pTextFormat, &textSize);
+      measure(candidates.at(i).str, _pD2D->pTextFormat, textSize,
+              layouts ? &layouts->text : nullptr);
     }
     if (cmtFontValid) {
-      _pD2D->GetTextSize(comments.at(i).str, comments.at(i).str.length(),
-                         _pD2D->pCommentFormat, &commentSize);
+      measure(comments.at(i).str, _pD2D->pCommentFormat, commentSize,
+              layouts ? &layouts->comment : nullptr);
     }
     _candidateLabelSizes.push_back(labelSize);
     _candidateTextSizes.push_back(textSize);

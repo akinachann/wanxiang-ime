@@ -1,0 +1,43 @@
+name: "PR 目标分支｜普通改动统一投往 dev"
+
+on:
+  pull_request_target:
+    branches: [wanxiang]
+    types: [opened, reopened, edited]
+
+# Only edit PR metadata. Never check out or execute contributor code in this workflow.
+permissions:
+  pull-requests: write
+
+jobs:
+  redirect:
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      !(github.event.pull_request.user.login == 'github-actions[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'release-please--branches--wanxiang--components--wanxiang-ime')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 将普通 PR 的目标分支改为 dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          pr="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          route=$(gh api "$pr" --jq '
+            if .state != "open" or .base.ref != "wanxiang" then "skip"
+            elif .head.repo.full_name == .base.repo.full_name and .head.ref == "dev" then "same-branch"
+            else "redirect" end')
+          case "$route" in
+            skip) exit 0 ;;
+            same-branch)
+              # dev advances wanxiang by fast-forward. A PR cannot target its own head.
+              gh api --method PATCH "$pr" -f state=closed --silent
+              ;;
+            redirect)
+              gh api --method PATCH "$pr" -f base=dev --silent
+              echo '已改投 dev。若 GitHub 未自动触发检查，可添加 ci:run 标签补跑。' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *) exit 1 ;;
+          esac

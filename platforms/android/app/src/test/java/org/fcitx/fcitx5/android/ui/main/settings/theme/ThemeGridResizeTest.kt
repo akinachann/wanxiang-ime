@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], qualifiers = "mdpi")
+@Config(sdk = [Config.OLDEST_SDK], qualifiers = "mdpi")
 class ThemeGridResizeTest {
     private fun grid() = ResponsiveThemeListView(RuntimeEnvironment.getApplication()).apply {
         adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {

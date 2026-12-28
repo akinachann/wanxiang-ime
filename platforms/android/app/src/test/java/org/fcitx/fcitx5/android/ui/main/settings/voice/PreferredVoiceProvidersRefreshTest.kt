@@ -11,7 +11,6 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.common.ipc.VoiceInputIpc
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceUi
-import org.fcitx.fcitx5.android.input.voice.AsrkbVoiceInputProvider
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
@@ -29,7 +28,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class PreferredVoiceProvidersRefreshTest {
     private class HostActivity : SettingsUiActivity()
     private lateinit var controller: ActivityController<HostActivity>
@@ -38,12 +37,10 @@ class PreferredVoiceProvidersRefreshTest {
     private val second = ComponentName("com.example.voice.two", "com.example.voice.two.VoiceService")
 
     @Before fun setUp() {
-        AsrkbVoiceInputProvider.clearForTests()
         controller = Robolectric.buildActivity(HostActivity::class.java).setup()
     }
 
     @After fun tearDown() {
-        AsrkbVoiceInputProvider.clearForTests()
         controller.pause().stop().destroy()
     }
 

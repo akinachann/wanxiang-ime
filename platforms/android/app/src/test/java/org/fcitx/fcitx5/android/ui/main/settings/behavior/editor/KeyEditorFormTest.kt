@@ -32,7 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyEditorFormTest {
     private fun page(block: (Activity) -> Unit) {
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -299,7 +299,7 @@ class KeyEditorFormTest {
         assertEquals("keys.letter.q", result!!["iconSlot"])
     }
 
-    @Test fun everyKeyTypeCanSaveAllFourMacroActionsFromOneForm() = page { activity ->
+    @Test fun everyKeyTypeSavesOnlyItsSupportedMacroActions() = page { activity ->
         val steps = arrayListOf<Map<*, *>>(mapOf("type" to "text", "text" to "test"))
         val slots = listOf("tap", "swipeUp", "swipeDown", "longPress")
         for (type in KeyboardEditorUiBuilder.KEY_TYPES) {
@@ -312,7 +312,13 @@ class KeyEditorFormTest {
             }
             form = KeyEditorForm(activity, args, Bundle().also(form::saveState))
             val saved = requireNotNull(form.validatedDraft(false))
-            for (slot in slots) assertEquals("$type $slot", steps, (saved[slot] as Map<*, *>)["macro"])
+            for (slot in slots) {
+                if (type == "LanguageKey" && slot == "tap") {
+                    assertFalse("Language key owns its tap", slot in saved)
+                } else {
+                    assertEquals("$type $slot", steps, (saved[slot] as Map<*, *>)["macro"])
+                }
+            }
         }
     }
 

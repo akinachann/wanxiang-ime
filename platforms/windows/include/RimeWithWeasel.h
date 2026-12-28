@@ -152,5 +152,5 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   bool m_current_dark_mode;
   weasel::behavior::GlobalAsciiState m_global_ascii;
   int m_show_notifications_time;
-  DWORD m_pid;
+  WeaselSessionId m_last_session_id;
 };

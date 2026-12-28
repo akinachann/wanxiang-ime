@@ -64,4 +64,32 @@
         <item name="android:popupBackground">@drawable/settings_popup_background</item>
         <item name="android:popupElevation">3dp</item>
     </style>
+    <style name="ThemeOverlay.FcitxSettings.EditorPage" parent="">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowNoTitle">true</item>
+        <item name="windowActionBar">false</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="alertDialogStyle">@style/AlertDialog.FcitxSettings.EditorPage</item>
+        <item name="alertDialogCenterButtons">false</item>
+    </style>
+    <style name="AlertDialog.FcitxSettings.EditorPage" parent="MaterialAlertDialog.Material3">
+        <item name="android:layout">@layout/settings_editor_page</item>
+    </style>
+    <style name="Widget.FcitxSettings.PageAction" parent="Widget.FcitxSettings.Button.Text">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:minWidth">0dp</item>
+    </style>
+    <style name="Widget.FcitxSettings.PageAction.Primary" parent="Widget.FcitxSettings.PageAction">
+        <item name="backgroundTint">?attr/colorPrimary</item>
+        <item name="android:textColor">?attr/colorOnPrimary</item>
+    </style>
 </resources>

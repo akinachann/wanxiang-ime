@@ -53,7 +53,8 @@ void UI::UpdateInputPosition(RECT const& rc) {
   }
 }
 void UI::Update(const Context& ctx, const Status& status) {
-  if (ctx_ == ctx && status_ == status)
+  // A live panel can receive a new style while its candidates stay the same.
+  if (ctx_ == ctx && status_ == status && !(style_ != ostyle_))
     return;
   ctx_ = ctx;
   status_ = status;

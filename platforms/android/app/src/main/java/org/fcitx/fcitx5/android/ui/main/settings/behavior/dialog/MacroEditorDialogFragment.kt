@@ -7,9 +7,9 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior.dialog
 import org.fcitx.fcitx5.android.ui.common.MaterialSpinner
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.fcitx.fcitx5.android.ui.common.SettingsEditorPageBuilder
 
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.content.Intent
 import android.content.DialogInterface
 import android.app.Dialog
@@ -64,14 +64,6 @@ class MacroEditorDialogFragment : DialogFragment() {
         var keyType: String = "fcitx",
         var code: String = ""
     )
-
-    private val titleView by lazy {
-        TextView(requireContext()).apply {
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-            setTextColor(requireContext().settingsColor(com.google.android.material.R.attr.colorOnSurface))
-            setPadding(requireContext().dp(24), requireContext().dp(20), requireContext().dp(24), requireContext().dp(12))
-        }
-    }
 
     private val stepsRecyclerView by lazy {
         RecyclerView(requireContext()).apply {
@@ -731,18 +723,18 @@ class MacroEditorDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        container.addView(titleView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         container.addView(stepsRecyclerView)
         container.addView(addStepButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             setMargins(requireContext().dp(16), requireContext().dp(8), requireContext().dp(16), requireContext().dp(4))
         })
         container.addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        val editorDialog = MaterialAlertDialogBuilder(requireContext()).setView(container).create()
-        editorDialog.setCanceledOnTouchOutside(false)
-        editorDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val eventType = requireArguments().getString(EXTRA_EVENT_TYPE)
             ?: getString(R.string.text_keyboard_layout_macro_tap_event)
-        titleView.text = getString(R.string.macro_editor_title, eventType)
+        val editorDialog = SettingsEditorPageBuilder(requireContext())
+            .setPageBody(container)
+            .setTitle(getString(R.string.macro_editor_title, eventType))
+            .create()
+        editorDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         // Receive macro data
         // 三个符号面板（Symbol / Emoji / Kaomoji）也是合法的切层目标：运行时由
@@ -798,12 +790,6 @@ class MacroEditorDialogFragment : DialogFragment() {
         // this form as a picker and adds ALT_FOCUSABLE_IM. Clear it after installation;
         // text steps added or selected later must still be normal system IME targets.
         dialog?.allowImeInput()
-        resizeDialog()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        resizeDialog()
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -823,14 +809,6 @@ class MacroEditorDialogFragment : DialogFragment() {
             putInt(RESULT_CODE, resultCode)
             putParcelable(RESULT_DATA, data)
         })
-    }
-
-    private fun resizeDialog() {
-        val configuration = requireContext().resources.configuration
-        val width = (requireContext().dp(configuration.screenWidthDp) - requireContext().dp(32)).coerceAtMost(requireContext().dp(640))
-        val height = (requireContext().dp(configuration.screenHeightDp) * 0.85f).toInt().coerceAtMost(requireContext().dp(720))
-        dialog?.window?.setLayout(width, height)
-        dialog?.window?.setGravity(Gravity.CENTER)
     }
 
     /**
@@ -853,7 +831,7 @@ class MacroEditorDialogFragment : DialogFragment() {
         val scrollView = android.widget.ScrollView(requireContext()).apply {
             addView(chipsContainer)
         }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
+        val dialog = SettingsEditorPageBuilder(requireContext())
             .setTitle(title)
             .setView(scrollView)
             .setNegativeButton(R.string.macro_editor_picker_cancel, null)
@@ -1690,7 +1668,7 @@ class MacroEditorDialogFragment : DialogFragment() {
                 getString(R.string.macro_editor_action_undo),
                 getString(R.string.macro_editor_action_redo)
             )
-            MaterialAlertDialogBuilder(requireContext())
+            SettingsEditorPageBuilder(requireContext())
                 .setTitle(R.string.macro_editor_picker_title)
                 .setItems(actionLabels) { _, which ->
                     onSelect(actions[which])
@@ -1702,7 +1680,7 @@ class MacroEditorDialogFragment : DialogFragment() {
         private fun showAppActionPicker(onSelect: (String) -> Unit) {
             // Labels are derived from the ids, so row N always selects APP_ACTION_IDS[N].
             val actionLabels = APP_ACTION_IDS.map { getAppActionLabel(it) }.toTypedArray()
-            MaterialAlertDialogBuilder(requireContext())
+            SettingsEditorPageBuilder(requireContext())
                 .setTitle(R.string.macro_editor_app_picker_title)
                 .setItems(actionLabels) { _, which ->
                     onSelect(APP_ACTION_IDS[which])
@@ -1847,7 +1825,7 @@ class MacroEditorDialogFragment : DialogFragment() {
             }
             dialogView.addView(scrollView)
 
-            val dialog = MaterialAlertDialogBuilder(requireContext())
+            val dialog = SettingsEditorPageBuilder(requireContext())
                 .setTitle(R.string.macro_editor_edit_key_title)
                 .setView(dialogView)
                 .setPositiveButton(R.string.macro_editor_confirm) { _, _ ->
@@ -1930,7 +1908,7 @@ class MacroEditorDialogFragment : DialogFragment() {
             }
             // 列表显示可读文本，选中后回传的仍是原始目标名（存进配置的就是它）。
             val labels = targets.map { layerTargetDisplayName(it) }
-            MaterialAlertDialogBuilder(requireContext())
+            SettingsEditorPageBuilder(requireContext())
                 .setTitle(R.string.macro_editor_layer_target_picker_title)
                 .setItems(labels.toTypedArray()) { _, which ->
                     onSelect(targets[which])
@@ -1999,7 +1977,7 @@ class MacroEditorDialogFragment : DialogFragment() {
                 getString(R.string.macro_editor_step_type_osl),
                 getString(R.string.macro_editor_step_type_back)
             )
-            MaterialAlertDialogBuilder(requireContext())
+            SettingsEditorPageBuilder(requireContext())
                 .setTitle(R.string.macro_editor_layer_mode_picker_title)
                 .setItems(labels) { _, which ->
                     onSelect(modes[which])

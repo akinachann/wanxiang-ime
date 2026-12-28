@@ -3,6 +3,8 @@ package org.fcitx.fcitx5.android.ui.main.update
 import android.app.Application
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
+import org.fcitx.fcitx5.android.R
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,11 +16,12 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(sdk = [Config.OLDEST_SDK], application = Application::class)
 class DownloadStartupPolicyTest {
-    @Test fun legacyPlatformsLoadTheWorkerButUseTheirExistingDownloadManagerRoute() = runBlocking {
+    @Test fun workerRejectsMissingReleaseAsset() = runBlocking {
         val worker = TestListenableWorkerBuilder.from(RuntimeEnvironment.getApplication(), HostsDownloadWorker::class.java).build()
-        assertEquals(ListenableWorker.Result.failure(), worker.doWork())
+        val message = RuntimeEnvironment.getApplication().getString(R.string.update_asset_failed)
+        assertEquals(ListenableWorker.Result.failure(workDataOf(HostsDownloadWorker.ERROR to message)), worker.doWork())
     }
     @Test fun theMergedManifestDoesNotInitializeWorkManagerOnImeStartup() {
         val document = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()

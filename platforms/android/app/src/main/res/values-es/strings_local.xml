@@ -111,7 +111,6 @@
     <string name="manual_capture_success">Se leyó el portapapeles del sistema y se añadió a la cola de sincronización</string>
     <string name="search">Buscar</string>
     <string name="split_words">Dividir palabras</string>
-    <string name="about_current_version_new_available">%1$s  New: %2$s</string>
     <string name="update_page_title">Check updates</string>
     <string name="update_checking">Checking latest version…</string>
     <string name="update_latest_version_line">Latest version: %1$s %2$s</string>

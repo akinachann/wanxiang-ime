@@ -8,8 +8,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
-import android.os.Build
-import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.core.graphics.ColorUtils
 import com.google.android.material.color.ColorResourcesOverride
 import com.google.android.material.color.MaterialColorUtilitiesHelper
@@ -39,9 +37,6 @@ object SettingsKeyboardColors {
         val dark: Boolean,
         val contrast: Double
     )
-
-    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.R)
-    fun isAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     fun current(context: Context, selection: Selection): Palette? {
         if (!SettingsUiPreferences.usesKeyboardColors(selection)) return null
@@ -101,7 +96,6 @@ object SettingsKeyboardColors {
 
     /** Apply after AppCompat has finished choosing the activity's Resources/night configuration. */
     fun applyToActivity(activity: Activity, palette: Palette) {
-        if (!isAvailable()) return
         if (ColorResourcesOverride.getInstance()?.applyIfPossible(activity, colorResources(palette)) == true) {
             applyOverlay(activity)
         }
@@ -109,7 +103,6 @@ object SettingsKeyboardColors {
 
     /** MDC creates a configuration-scoped Resources instance for each preview. */
     fun wrapContext(context: Context, palette: Palette): Context {
-        if (!isAvailable()) return context
         val wrapped = ColorResourcesOverride.getInstance()?.wrapContextIfPossible(context, colorResources(palette)) ?: context
         if (wrapped !== context) {
             // A configuration-scoped platform wrapper can rebuild only its color

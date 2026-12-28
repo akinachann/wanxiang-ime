@@ -3,7 +3,6 @@ package org.fcitx.fcitx5.android.ui.main.keyboardtest
 
 import android.content.ContextWrapper
 import android.os.Bundle
-import android.os.Build
 import android.os.Parcelable
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
@@ -36,7 +35,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK, 35], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class KeyboardTestPanelTest {
     class Host : SettingsUiActivity() {
         lateinit var toolbar: MaterialToolbar
@@ -59,9 +58,7 @@ class KeyboardTestPanelTest {
     }
 
     @Test
-    @Config(sdk = [29, 30])
-    fun contentCaptureOptOutRespectsItsPlatformApiBoundary() = host { activity ->
-        if (Build.VERSION.SDK_INT < 29) return@host
+    fun contentCaptureOptOutIsScopedToThePanel() = host { activity ->
         // Supply an enabled Activity-scoped service; the default shadow starts disabled
         // and could otherwise make a missing opt-out look successful.
         val manager = Shadow.newInstanceOf(ContentCaptureManager::class.java)
@@ -74,18 +71,15 @@ class KeyboardTestPanelTest {
         }
         val panel = KeyboardTestPanel(context) {}
         assertFalse(panel.isAttachedToWindow)
-        assertEquals("Android 10 must opt out before attachment; Android 11 retains view-level scoping",
-            Build.VERSION.SDK_INT >= 30, manager.isContentCaptureEnabled)
+        assertTrue("Opting the panel out must leave the activity enabled", manager.isContentCaptureEnabled)
         panel.select(KeyboardTestPanel.Kind.PIN)
         assertTrue(panel.input.transformationMethod is PasswordTransformationMethod)
         assertFalse(panel.input.isSaveEnabled)
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, panel.input.importantForAutofill)
-        if (Build.VERSION.SDK_INT >= 30) {
-            assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, panel.input.importantForContentCapture)
-            assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS, panel.importantForContentCapture)
-        }
+        assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, panel.input.importantForContentCapture)
+        assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS, panel.importantForContentCapture)
         panel.clear()
-        assertEquals(Build.VERSION.SDK_INT >= 30, manager.isContentCaptureEnabled)
+        assertTrue(manager.isContentCaptureEnabled)
         manager.setContentCaptureEnabled(false)
         val next = KeyboardTestPanel(context) {}
         next.clear()
@@ -131,7 +125,7 @@ class KeyboardTestPanelTest {
         assertEquals("456", panel.input.text.toString())
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [28, 35], qualifiers = "en-w360dp-h800dp-mdpi")
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [Config.OLDEST_SDK, 35], qualifiers = "en-w360dp-h800dp-mdpi")
     fun typeButtonsStayEqualInOneRowOrTheLargeTextTwoByTwoFallback() {
         try {
             for (scale in listOf(1f, 1.6f)) {

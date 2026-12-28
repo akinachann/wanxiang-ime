@@ -137,7 +137,7 @@
     <string name="open_link">Öffnen</string>
     <string name="dial">Wählen</string>
     <string name="upload">Hochladen</string>
-    <string name="symbol_panel_style">Stil des Symbolfelds</string>
+    <string name="symbol_panel_style">Position der Kategorienleiste</string>
     <string name="symbol_panel_style_sidebar">Links</string>
     <string name="symbol_panel_style_bottom_bar">Untere Leiste</string>
     <string name="web_editor_bridge_pairing_code">Kopplungscode: %1$s\nÖffnen Sie am PC die Editor-Adresse und geben Sie diesen sechsstelligen Code ein.</string>
@@ -216,7 +216,6 @@
     <string name="symbol_catalog_import">Importieren</string>
     <string name="symbol_catalog_import_ok">Importiert und ausgewählt: %1$s</string>
     <string name="symbol_catalog_import_failed">Import fehlgeschlagen: ungültiger Symbolkatalog</string>
-    <string name="symbol_catalog_dir_hint">Eigene Kataloge werden hier gespeichert:\n%1$s</string>
     <string name="text_keyboard_layout_add_child_layout">Unterlayout hinzufügen</string>
     <string name="text_keyboard_layout_child_layout_name_hint">Name des Unterlayouts</string>
     <string name="text_keyboard_layout_child_layout_name_empty">Der Name des Unterlayouts darf nicht leer sein</string>
@@ -289,7 +288,7 @@
     <string name="settings_group_appearance">Aussehen</string>
     <string name="settings_group_appearance_summary">Designs, Symbole und Schriftarten</string>
     <string name="settings_group_convenience">Hilfsfunktionen</string>
-    <string name="settings_group_convenience_summary">Zwischenablage, Textbearbeitung, Emoji und Symbole</string>
+    <string name="settings_group_convenience_summary">Zwischenablage, Textbearbeitung und Erweiterungen</string>
     <string name="settings_group_data">Daten und Sicherung</string>
     <string name="settings_group_data_summary">Import, Export und Benutzerdatenverzeichnis</string>
     <string name="settings_group_advanced">Erweitert</string>

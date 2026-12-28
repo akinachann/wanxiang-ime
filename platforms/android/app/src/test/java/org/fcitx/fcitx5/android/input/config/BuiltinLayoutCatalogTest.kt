@@ -3,6 +3,7 @@ package org.fcitx.fcitx5.android.input.config
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -205,6 +206,23 @@ class BuiltinLayoutCatalogTest {
         val refreshed = BuiltinLayoutCatalog.refreshPresetRows(saved, preset)
         assertEquals(listOf(key, key, customKey), refreshed.content.jsonArray.single().jsonArray)
         assertSame(refreshed, BuiltinLayoutCatalog.refreshPresetRows(refreshed, preset))
+    }
+
+    @Test fun nineKeyBottomUpgradeKeepsAnEditedBottomRow() {
+        val preset = loadBuiltinLayouts().layouts.getValue("builtin-zh-9")
+        val content = preset.content.jsonObject
+        val rows = content.getValue("default").jsonArray
+        val oldBottom = rows.last().jsonArray.toMutableList()
+        oldBottom[3] = Json.parseToJsonElement("""{"type":"LanguageKey","weight":0.15}""")
+        fun saved(bottom: List<JsonElement>) = preset.copy(content = JsonObject(
+            content + ("default" to JsonArray(rows.dropLast(1) + listOf(JsonArray(bottom))))
+        ))
+
+        assertEquals(preset, BuiltinLayoutCatalog.refreshPresetRows(saved(oldBottom), preset))
+
+        oldBottom[1] = JsonObject(oldBottom[1].jsonObject + ("label" to JsonPrimitive("数字")))
+        val edited = saved(oldBottom)
+        assertSame(edited, BuiltinLayoutCatalog.refreshPresetRows(edited, preset))
     }
 
     @Test fun sharedLettersAreAddedOnlyToMatchingKeysWithoutAnExplicitSetting() {

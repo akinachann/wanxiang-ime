@@ -8,6 +8,7 @@ import com.dokar.quickjs.binding.function
 import com.dokar.quickjs.binding.asyncFunction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -21,12 +22,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -92,6 +90,7 @@ internal class JsVoiceInputProvider(
         val current get() = !ended.get() && activeSession === this
         val callback = object : VoiceInputEvents {
             override fun onReady() { if (current) target.onReady() }
+            override fun onRecordingLimit() { if (current) target.onRecordingLimit() }
             override fun onVolumeLevel(rms: Int) { if (current) target.onVolumeLevel(rms) }
             override fun onPartialResult(text: String?) { if (current) target.onPartialResult(text) }
             override fun onSegmentFinal(text: String?) { if (current) target.onSegmentFinal(text) }
@@ -203,51 +202,7 @@ internal class JsVoiceInputProvider(
                 put("sampleRate", JsonPrimitive(rate))
                 put("taskId", taskId)
             }
-            val started = call(js, "start", settings, START_TIMEOUT_MS)
-            val socket = (started.result as? JsonPrimitive)?.contentOrNull.orEmpty()
-            if (handle(cb, started.actions)) return
-            while (session.current) {
-                val cmd = session.queue.receive()
-                var finished = false
-                when (cmd) {
-                    is JsVoiceCommand.Audio -> {
-                        // 插件可能把每个分片的 base64 直接拼起来（qwen-asr 的 flash 模式就是
-                        // state.chunks.join("")）；带 '=' 填充的分片一旦拼接就是非法 base64，所以先把
-                        // PCM 对齐到 6 字节（3 的倍数且偶数）再投递。不足一个对齐块的尾巴在 stop 前补投。
-                        val pcm = session.pcm.take(cmd.pcm) ?: continue
-                        finished = handle(cb, call(js, "audio", audioArg(settings, socket, pcm), AUDIO_TIMEOUT_MS).actions)
-                    }
-                    JsVoiceCommand.Stop -> {
-                        session.pcm.flush()?.let { tail ->
-                            finished = handle(
-                                cb,
-                                call(js, "audio", audioArg(settings, socket, tail), AUDIO_TIMEOUT_MS).actions,
-                            )
-                        }
-                        if (!finished) {
-                            val stopArg = buildJsonObject {
-                                settings.forEach { (key, value) -> put(key, value) }
-                                put("socket", socket)
-                            }
-                            finished = handle(cb, call(js, "stop", stopArg, STOP_TIMEOUT_MS).actions)
-                        }
-                    }
-                    is JsVoiceCommand.Message -> {
-                        finished = handle(cb, call(js, "onMessage", buildJsonObject {
-                            put("socket", cmd.socket)
-                            // 两个键分开给：插件按 message.message 读文本帧、按 message.binaryBase64 读二进制帧，
-                            // 混在一起会让文本协议误把 base64 当 JSON 去 parse。
-                            if (cmd.binaryBase64 != null) put("binaryBase64", cmd.binaryBase64)
-                            else put("message", cmd.text)
-                        }, MESSAGE_TIMEOUT_MS).actions)
-                    }
-                    is JsVoiceCommand.Fail -> {
-                        cb.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, cmd.message)
-                        finished = true
-                    }
-                }
-                if (finished) break
-            }
+            runCommands(session, js, settings)
         } catch (e: TimeoutCancellationException) {
             cb.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, "JS voice plugin timed out")
         } catch (e: CancellationException) {
@@ -257,6 +212,55 @@ internal class JsVoiceInputProvider(
         } finally {
             session.finish(notify = false)
             runtime?.close()
+        }
+    }
+
+    private suspend fun runCommands(session: Session, js: QuickJs, settings: JsonObject) = coroutineScope {
+        val cb = session.callback
+        val started = call(js, "start", settings, START_TIMEOUT_MS)
+        val socket = (started.result as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val results = JsVoiceResults(this, cb, session.services::call)
+        if (results.handle(started.actions)) return@coroutineScope
+        while (session.current) {
+            val cmd = session.queue.receive()
+            var finished = false
+            when (cmd) {
+                is JsVoiceCommand.Audio -> {
+                    // 插件可能把每个分片的 base64 直接拼起来（qwen-asr 的 flash 模式就是
+                    // state.chunks.join("")）；带 '=' 填充的分片一旦拼接就是非法 base64，所以先把
+                    // PCM 对齐到 6 字节（3 的倍数且偶数）再投递。不足一个对齐块的尾巴在 stop 前补投。
+                    val pcm = session.pcm.take(cmd.pcm) ?: continue
+                    finished = results.handle(call(js, "audio", audioArg(settings, socket, pcm), AUDIO_TIMEOUT_MS).actions)
+                }
+                JsVoiceCommand.Stop -> {
+                    session.pcm.flush()?.let { tail ->
+                        finished = results.handle(
+                            call(js, "audio", audioArg(settings, socket, tail), AUDIO_TIMEOUT_MS).actions,
+                        )
+                    }
+                    if (!finished) {
+                        val stopArg = buildJsonObject {
+                            settings.forEach { (key, value) -> put(key, value) }
+                            put("socket", socket)
+                        }
+                        finished = results.handle(call(js, "stop", stopArg, STOP_TIMEOUT_MS).actions)
+                    }
+                }
+                is JsVoiceCommand.Message -> {
+                    finished = results.handle(call(js, "onMessage", buildJsonObject {
+                        put("socket", cmd.socket)
+                        // 两个键分开给：插件按 message.message 读文本帧、按 message.binaryBase64 读二进制帧，
+                        // 混在一起会让文本协议误把 base64 当 JSON 去 parse。
+                        if (cmd.binaryBase64 != null) put("binaryBase64", cmd.binaryBase64)
+                        else put("message", cmd.text)
+                    }, MESSAGE_TIMEOUT_MS).actions)
+                }
+                is JsVoiceCommand.Fail -> {
+                    cb.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, cmd.message)
+                    finished = true
+                }
+            }
+            if (finished) break
         }
     }
 
@@ -297,23 +301,6 @@ internal class JsVoiceInputProvider(
         put("socket", socket)
     }
 
-    /** Maps action objects to callback events. Returns true when the session is over. */
-    private fun handle(cb: VoiceInputEvents, actions: List<JsonObject>): Boolean {
-        var ended = false
-        for (action in actions) {
-            if (action["ready"]?.jsonPrimitive?.booleanOrNull == true) cb.onReady()
-            action["partial"]?.jsonPrimitive?.contentOrNull?.let { cb.onPartialResult(it) }
-            action["final"]?.jsonPrimitive?.contentOrNull?.let { cb.onSegmentFinal(it) }
-            action["error"]?.jsonPrimitive?.contentOrNull?.let {
-                cb.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, it)
-                return true
-            }
-            if (action["ended"]?.jsonPrimitive?.booleanOrNull == true) ended = true
-        }
-        if (ended) cb.onSessionEnded()
-        return ended
-    }
-
     companion object {
         /**
          * 收尾看门狗预算，宿主 [VoiceInputProviderManager][org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager]
@@ -327,11 +314,7 @@ internal class JsVoiceInputProvider(
         private const val START_TIMEOUT_MS = 10_000L
         private const val AUDIO_TIMEOUT_MS = 3_000L
 
-        /**
-         * onMessage 现在承担「最终句翻译」：识别结果落定后脚本会同步等待一次服务调用，
-         * 而服务调用本身是一次 HTTPS。Foxy 新版给 onMessage 的预算就是 30s，
-         * 按原来的 5s 会在翻译返回前判超时，用户看到的是「识别失败」。
-         */
+        // Third-party scripts may still await a service call inside onMessage.
         private const val MESSAGE_TIMEOUT_MS = 30_000L
         private const val STOP_TIMEOUT_MS = 35_000L
     }

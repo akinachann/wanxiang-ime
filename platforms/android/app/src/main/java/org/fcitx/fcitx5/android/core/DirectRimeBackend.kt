@@ -1261,9 +1261,15 @@ class DirectRimeBackend(context: Context) : InputEngine {
                 val request = RimeResourceImports.readRequest(job)
                 this@DirectRimeBackend.config.requireUpdateTarget(request.target.profile, request.target.path)
                 val plan = RimeResourceImports.prepare(this@DirectRimeBackend.config.user, shared, job, request)
-                if (plan != null) RimeProfileUpdateInstaller.install(plan, ::stopNativeForRestart, ::restartNative) {
-                    check(!Native.deploymentDegraded()) { "部分方案部署失败，导入操作已回滚，请查看实时日志" }
-                    RimeResourceImports.verifyDeployment(this@DirectRimeBackend.config.user, shared, request, plan.resourceReference)
+                if (plan != null) {
+                    val verify = {
+                        check(!Native.deploymentDegraded()) { "部分方案部署失败，资源未更新，请查看实时日志" }
+                        RimeResourceImports.verifyDeployment(plan.user, shared, request, plan.resourceReference)
+                    }
+                    markConfigurationChanged()
+                    if (!RimeResourceImports.commitCatalogOnly(plan, verify)) {
+                        RimeProfileUpdateInstaller.install(plan, ::stopNativeForRestart, ::restartNative, verify)
+                    }
                 }
             } }
             "wanxiang-settings-save" -> withContext(NonCancellable) { maintain {

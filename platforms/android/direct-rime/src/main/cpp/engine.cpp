@@ -492,10 +492,14 @@ Snapshot Engine::action(int64_t generation, int64_t revision, int action, int in
         if (index >= 0 && RIME_API_AVAILABLE(api_, delete_candidate_on_current_page))
             api_->delete_candidate_on_current_page(session_, index);
         break;
-    case 6:
+    case 6: {
+        const bool nextAscii = !api_->get_option(session_, "ascii_mode");
+        // Finish the current composition in its original mode before switching.
+        api_->commit_composition(session_);
         clearCodeChoices();
-        setOption("ascii_mode", !api_->get_option(session_, "ascii_mode"));
+        setOption("ascii_mode", nextAscii);
         break;
+    }
     case 8: setOption(value, index != 0); break;
     case 9: if (index >= 0 && RIME_API_AVAILABLE(api_, set_caret_pos)) api_->set_caret_pos(session_, index); break;
     case 10: api_->commit_composition(session_); break;

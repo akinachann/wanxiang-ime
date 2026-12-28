@@ -7,11 +7,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.annotation.RequiresApi
 import java.io.IOException
 
 /** Pending rows are private; publish only after full size/checksum validation. */
-@RequiresApi(29)
 internal class DownloadPublisher(private val context: Context) {
     private val resolver get() = context.contentResolver
     private val collection get() = MediaStore.Downloads.EXTERNAL_CONTENT_URI

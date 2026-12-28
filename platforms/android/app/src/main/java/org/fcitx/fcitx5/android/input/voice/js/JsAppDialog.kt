@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
@@ -571,9 +570,7 @@ internal class JsAppDialog(
     private fun fieldBox(input: EditText, readOnly: Boolean = false) = TextInputLayout(uiContext).apply {
         boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
         boxBackgroundColor = if (readOnly) tonalColor else surfaceColor
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            cursorColor = ColorStateList.valueOf(accentColor)
-        }
+        cursorColor = ColorStateList.valueOf(accentColor)
         isHintEnabled = false
         setBoxCornerRadii(dp(12).toFloat(), dp(12).toFloat(), dp(12).toFloat(), dp(12).toFloat())
         boxStrokeWidth = if (readOnly) 0 else dp(1); boxStrokeWidthFocused = if (readOnly) 0 else dp(2)

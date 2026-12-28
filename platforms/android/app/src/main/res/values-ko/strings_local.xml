@@ -111,7 +111,6 @@
     <string name="manual_capture_success">시스템 클립보드를 읽어 동기화 대기열에 추가했습니다</string>
     <string name="search">검색</string>
     <string name="split_words">단어 분리</string>
-    <string name="about_current_version_new_available">%1$s  New: %2$s</string>
     <string name="update_page_title">Check updates</string>
     <string name="update_checking">Checking latest version…</string>
     <string name="update_latest_version_line">Latest version: %1$s %2$s</string>

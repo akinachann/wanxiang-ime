@@ -16,8 +16,8 @@ class DirectoryFileObserverShadow {
     private var mask = 0
     private var active = false
 
-    @Implementation fun __constructor__(path: String, events: Int) {
-        directory = File(path).canonicalPath
+    @Implementation fun __constructor__(path: File, events: Int) {
+        directory = path.canonicalPath
         mask = events
     }
 

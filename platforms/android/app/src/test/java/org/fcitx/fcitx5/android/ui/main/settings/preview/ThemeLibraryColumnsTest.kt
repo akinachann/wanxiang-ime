@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [Config.OLDEST_SDK])
 class ThemeLibraryColumnsTest {
     @Test fun eitherListCollapsesBothHeadersAndReleasesTheirHeight() {
         val context = RuntimeEnvironment.getApplication()

@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import com.google.common.util.concurrent.ListenableFuture
@@ -302,8 +301,7 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             .build()
     }
     private fun foreground(title: String, bytes: Long, total: Long, installing: Boolean, name: String? = null): ForegroundInfo =
-        if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(notificationId, notification(title, bytes, total, installing, name), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else ForegroundInfo(notificationId, notification(title, bytes, total, installing, name))
+        ForegroundInfo(notificationId, notification(title, bytes, total, installing, name), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
     internal companion object {
         const val SELECTION = "selection"

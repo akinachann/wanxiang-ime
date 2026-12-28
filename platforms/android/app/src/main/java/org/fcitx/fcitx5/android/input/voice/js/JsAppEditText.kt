@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import android.os.Build
 import android.view.View
 import com.google.android.material.textfield.TextInputEditText
 import org.fcitx.fcitx5.android.utils.settingsColor
@@ -133,7 +132,7 @@ internal class JsAppEditText(context: Context) : TextInputEditText(context) {
         // TextView's canvas uses content coordinates, including its scroll offsets.
         canvas.clipRect(scrollX + compoundPaddingLeft, scrollY + extendedPaddingTop,
             scrollX + width - compoundPaddingRight, scrollY + height - extendedPaddingBottom)
-        val drawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) textCursorDrawable else null
+        val drawable = textCursorDrawable
         if (drawable != null) {
             drawable.getPadding(cursorPadding)
             drawable.copyBounds(previousCursorBounds)

@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.input.bar.ui
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.text.TextUtils
 import android.transition.Slide
 import android.transition.TransitionManager
 import android.transition.TransitionSet
@@ -18,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ViewAnimator
 import androidx.annotation.DrawableRes
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -109,8 +111,6 @@ class IdleUi(
         contentDescription = hideKeyboardConfig.label ?: ctx.getString(R.string.hide_keyboard)
     }
 
-    val buttonsUi = ButtonsBarUi(ctx, theme, buttonsConfig)
-
     val clipboardUi = ClipboardSuggestionUi(ctx, theme)
 
     val numberRow = NumberRow(ctx, theme).apply {
@@ -124,6 +124,23 @@ class IdleUi(
         textSize = 14f
         setTextColor(theme.keyTextColor)
         isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private var voiceShortcutEnabled = false
+    private var canStopVoice = false
+
+    internal val voiceStartButton = ToolButton(ctx, R.drawable.ic_baseline_keyboard_voice_24, theme).apply {
+        contentDescription = ctx.getString(R.string.keyboard_category_voice)
+        setIconFromTheme("system.voice_input", R.drawable.ic_baseline_keyboard_voice_24)
+        visibility = View.GONE
+    }
+
+    val buttonsUi = ButtonsBarUi(ctx, theme, buttonsConfig, trailingButton = voiceStartButton)
+
+    internal val voiceStopButton = ToolButton(ctx, R.drawable.ic_baseline_stop_24, theme).apply {
+        contentDescription = ctx.getString(R.string.voice_input_finish)
+        visibility = View.GONE
     }
 
     private val voiceBars = List(12) {
@@ -136,10 +153,6 @@ class IdleUi(
     private var voiceWavePhase = 0
     private var lastVoiceLevelAt = 0L
 
-    val voiceInputFinishButton = ToolButton(ctx, R.drawable.ic_baseline_stop_24, theme).apply {
-        contentDescription = ctx.getString(R.string.voice_input_finish)
-    }
-
     private val voiceStatusBar = horizontalLayout {
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
@@ -150,9 +163,6 @@ class IdleUi(
                 marginStart = dp(3)
             })
         }
-        // The configurable microphone lives in animator, which is hidden while recording.
-        // Keep the session's finish control inside the visible voice status strip instead.
-        add(voiceInputFinishButton, lParams(KawaiiBarComponent.resolveHeightPx(ctx), matchParent))
     }
 
     private val voiceWaveTicker = object : Runnable {
@@ -199,6 +209,10 @@ class IdleUi(
             endOfParent()
             centerVertically()
         })
+        add(voiceStopButton, lParams(size, size) {
+            before(hideKeyboardButton)
+            centerVertically()
+        })
         add(animator, lParams(matchConstraints, matchParent) {
             after(menuButton)
             before(hideKeyboardButton)
@@ -206,7 +220,7 @@ class IdleUi(
         })
         add(voiceStatusBar, lParams(matchConstraints, matchParent) {
             after(menuButton)
-            before(hideKeyboardButton)
+            before(voiceStopButton)
             centerVertically()
         })
     }
@@ -219,8 +233,8 @@ class IdleUi(
     /**
      * 应用「工具栏大小」缩放。
      *
-     * 固定按钮（状态区、隐藏键盘）的边长在这里显式更新：它们在 [idleBody] 里是按
-     * 构造时的 40dp 写进 ConstraintLayout.LayoutParams 的，工具栏变高后若不动，
+     * 固定按钮的边长在这里显式更新：它们在 [idleBody] 里按构造时的栏高写进
+     * ConstraintLayout.LayoutParams，工具栏变高后若不动，
      * 点击热区会小于视觉上的栏高。图标缩放由 [ToolButton.applyToolbarScale] 负责。
      *
      * 调用方：[KawaiiBarComponent.refreshButtonsLayout]（设置变化时）与
@@ -232,15 +246,13 @@ class IdleUi(
         // 固定按钮是正方形（边长 = 栏高），所以图标上限跟着栏高走：
         // 栏调高它们才有空间长大，栏压矮时又被自动收住。
         val slotDp = KawaiiBarComponent.resolveHeightDp()
-        listOf(menuButton, hideKeyboardButton).forEach { button ->
+        listOf(menuButton, voiceStopButton, hideKeyboardButton).forEach { button ->
             button.updateLayoutParams<androidx.constraintlayout.widget.ConstraintLayout.LayoutParams> {
                 width = size
                 height = size
             }
             button.applyToolbarScale(scale, slotDp)
         }
-        voiceInputFinishButton.updateLayoutParams<LinearLayout.LayoutParams> { width = size }
-        voiceInputFinishButton.applyToolbarScale(scale, slotDp)
         // 下滑隐藏键盘的手势阈值按栏高算；改了栏高却不改阈值，用户会滑不动（或一碰就触发）。
         hideKeyboardButton.swipeThresholdY = size.toFloat()
         buttonsUi.refreshLayout()
@@ -258,7 +270,7 @@ class IdleUi(
     fun clearTransientPressState() {
         menuButton.clearTransientPressState()
         hideKeyboardButton.clearTransientPressState()
-        voiceInputFinishButton.clearTransientPressState()
+        voiceStopButton.clearTransientPressState()
         buttonsUi.clearTransientPressState()
     }
 
@@ -342,6 +354,7 @@ class IdleUi(
         // Re-apply icon theme to system buttons
         updateMenuButtonIcon()
         refreshHideKeyboardButtonIcon()
+        voiceStartButton.setIconFromTheme("system.voice_input", R.drawable.ic_baseline_keyboard_voice_24)
         // Re-resolve every center button's icon from the current icon theme
         buttonsUi.reloadIcons()
     }
@@ -390,13 +403,7 @@ class IdleUi(
         }
     }
 
-    /**
-     * 进入 / 退出「返回键盘」模式。
-     *
-     * 符号面板（[PickerWindow]）不是扩展窗口，它借用主键盘那套工具栏；按用户要求，
-     * 工具栏内容一概不变，只把最左侧按钮从「状态区」换成返回箭头。点击行为在
-     * `KawaiiBarComponent` 里按当前窗口判定。
-     */
+    /** Show a return arrow while a custom companion symbol layout is visible. */
     fun setBackToKeyboardMode(active: Boolean) {
         if (backToKeyboardMode == active) return
         backToKeyboardMode = active
@@ -421,8 +428,23 @@ class IdleUi(
         applySystemButtonConfig(hideKeyboardButton, hideKeyboardConfig, defaultHideKeyboardIcon)
     }
 
-    fun showVoiceStatus(label: String = "Recording") {
+    internal fun setVoiceShortcutEnabled(enabled: Boolean) {
+        if (voiceShortcutEnabled == enabled) return
+        voiceShortcutEnabled = enabled
+        updateVoiceButtons()
+    }
+
+    internal val isShowingVoiceStatus: Boolean
+        get() = voiceStatusBar.isVisible
+
+    private fun updateVoiceButtons() {
+        voiceStartButton.isVisible = voiceShortcutEnabled && !isShowingVoiceStatus && currentState == State.Toolbar
+        voiceStopButton.isVisible = voiceShortcutEnabled && isShowingVoiceStatus && canStopVoice
+    }
+
+    fun showVoiceStatus(label: String = "Recording", canStop: Boolean = false) {
         voiceStatusText.text = label
+        canStopVoice = canStop
         voiceStatusBar.visibility = View.VISIBLE
         applyCenterVisibility()
         startVoiceWave()
@@ -467,6 +489,7 @@ class IdleUi(
         if (voiceStatusBar.visibility == View.GONE) return
         stopVoiceWave()
         voiceStatusBar.visibility = View.GONE
+        canStopVoice = false
         if (currentState == State.NumberRow) {
             numberRow.keyActionListener = commonKeyActionListener.listener
             numberRow.popupActionListener = popup.listener
@@ -493,6 +516,7 @@ class IdleUi(
      */
     private fun applyCenterVisibility() {
         displayContentForState(currentState)
+        updateVoiceButtons()
         if (voiceStatusBar.visibility == View.VISIBLE) {
             animator.visibility = View.GONE
             idleBody.visibility = View.VISIBLE

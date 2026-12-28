@@ -2,6 +2,10 @@
 package org.fcitx.fcitx5.android.input.voice
 
 import android.content.Context
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
@@ -13,12 +17,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.common.ipc.VoiceInputIpc
 import org.fcitx.fcitx5.android.utils.appContext
 import timber.log.Timber
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
@@ -26,48 +32,104 @@ import java.util.concurrent.atomic.AtomicReference
 /** Native recognizer and streams are owned by one worker. The IME owns recording and its PCM queue. */
 internal object OfflineVoiceInputBackend : VoiceInputBackend {
     const val ID = "offline:x-asr"
-    private const val SAMPLE_RATE = VoiceInputAudioCapture.DEFAULT_SAMPLE_RATE
+    // Native initialization can outlast a remote service bind on slow devices.
+    // This also bounds the PCM retained while loading (under 1 MiB at 16 kHz mono).
+    const val READY_TIMEOUT_MS = 30_000L
+    const val UTTERANCE_LIMIT_MS = 30_000L
     private const val IDLE_RELEASE_MS = 60_000L
+    private const val STREAM_TAIL_PADDING_MS = 960
+    private val tailPadding = FloatArray(SAMPLE_RATE * STREAM_TAIL_PADDING_MS / 1000)
 
     private val worker = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + worker)
     private val current = AtomicReference<Session?>(null)
-    private var recognizer: OnlineRecognizer? = null
+    private var loadedSession: Session? = null
+    private var recognizer: Recognizer? = null
     private var idleRelease: Job? = null
-    private val tailPadding = FloatArray(SAMPLE_RATE * OfflineVoiceModel.TAIL_PADDING_MS / 1000)
 
-    private class Session(val callback: VoiceInputEvents) {
+    val isUtteranceActive: Boolean get() = current.get()?.mode == OfflineVoiceMode.UTTERANCE
+
+    private sealed interface Recognizer {
+        val mode: OfflineVoiceMode
+        fun release()
+
+        class Streaming(val engine: OnlineRecognizer) : Recognizer {
+            override val mode = OfflineVoiceMode.STREAMING
+            override fun release() = engine.release()
+        }
+
+        class Utterance(val engine: OfflineRecognizer) : Recognizer {
+            override val mode = OfflineVoiceMode.UTTERANCE
+            override fun release() = engine.release()
+        }
+    }
+
+    private class Session(val mode: OfflineVoiceMode, val callback: VoiceInputEvents) {
         var stream: OnlineStream? = null
-        var samples = FloatArray(SAMPLE_RATE / 10)
+        val utterance = if (mode == OfflineVoiceMode.UTTERANCE) OfflineUtteranceAudio() else null
+        var samples = FloatArray(0)
         var partial = ""
         var receivedAudio = false
     }
 
-    /** Run on the same serial worker as startSession/removeModel. Never open a stream or recorder. */
+    /** Load once on the recognizer worker. A real recording takes priority over optional warmup. */
     suspend fun prewarm() = withContext(worker) {
         if (current.get() != null) return@withContext
-        if (recognizer == null) {
-            val dir = OfflineVoiceModel.installed(appContext) ?: return@withContext
-            recognizer = createRecognizer(dir)
+        val mode = OfflineVoiceModel.selected()
+        val cold = recognizer?.mode != mode
+        try {
+            val engine = recognizerFor(mode) ?: return@withContext
+            if (cold && isActive && current.get() == null) {
+                // Exercise lazy native initialization on a disposable stream, never the user's stream.
+                prime(engine) { isActive && current.get() == null }
+            }
+        } finally {
+            // Native loading may complete after the keyboard has been hidden.
+            releaseWhenIdle()
         }
-        // A hold arriving during native initialization reuses the same recognizer. If the
-        // keyboard closed during loading the idle timer still owns the native allocation.
-        releaseWhenIdle()
     }
 
-    override fun startSession(callback: VoiceInputEvents) {
-        val session = Session(callback)
-        val previous = current.getAndSet(session)
+    private inline fun prime(engine: Recognizer, stillIdle: () -> Boolean) {
+        when (engine) {
+            is Recognizer.Streaming -> {
+                val stream = engine.engine.createStream()
+                try {
+                    stream.acceptWaveform(tailPadding, SAMPLE_RATE)
+                    stream.inputFinished()
+                    if (stillIdle() && engine.engine.isReady(stream)) engine.engine.decode(stream)
+                } finally {
+                    stream.release()
+                }
+            }
+            is Recognizer.Utterance -> {
+                val stream = engine.engine.createStream()
+                try {
+                    stream.acceptWaveform(tailPadding, SAMPLE_RATE)
+                    if (stillIdle()) engine.engine.decode(stream)
+                } finally {
+                    stream.release()
+                }
+            }
+        }
+    }
+
+    override fun startSession(callback: VoiceInputEvents) = startSession(OfflineVoiceModel.selected(), callback)
+
+    fun startSession(mode: OfflineVoiceMode, callback: VoiceInputEvents) {
+        val session = Session(mode, callback)
+        current.set(session)
         scope.launch {
-            previous?.closeStream()
             if (current.get() !== session) return@launch
+            closeSession(loadedSession)
             idleRelease?.cancel()
             runSession(session) {
-                val dir = checkNotNull(OfflineVoiceModel.installed(appContext))
-                val engine = recognizer ?: createRecognizer(dir).also { recognizer = it }
+                val engine = checkNotNull(recognizerFor(mode))
                 if (current.get() === session) {
-                    session.stream = engine.createStream()
-                    session.callback.onReady()
+                    loadedSession = session
+                    if (engine is Recognizer.Streaming) session.stream = engine.engine.createStream()
+                    callback.onReady()
+                } else {
+                    releaseWhenIdle()
                 }
             }
         }
@@ -75,21 +137,23 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
 
     override suspend fun feedAudio(pcm: ByteArray, offset: Int, len: Int, ptsMs: Long) {
         val session = current.get() ?: return
+        val count = len / 2
+        if (count == 0) return
         withContext(worker) {
-            if (current.get() !== session) return@withContext
-            val stream = session.stream ?: return@withContext
+            if (current.get() !== session || loadedSession !== session) return@withContext
             runSession(session) {
-                val engine = checkNotNull(recognizer)
-                val count = len / 2
-                if (session.samples.size != count) session.samples = FloatArray(count)
-                var byteIndex = offset
-                for (index in 0 until count) {
-                    val sample = (pcm[byteIndex + 1].toInt() shl 8) or (pcm[byteIndex].toInt() and 0xff)
-                    session.samples[index] = sample / 32768f
-                    byteIndex += 2
-                }
-                stream.acceptWaveform(session.samples, SAMPLE_RATE)
                 session.receivedAudio = true
+                val utterance = session.utterance
+                if (utterance != null) {
+                    if (utterance.append(pcm, offset, count * 2)) session.callback.onRecordingLimit()
+                    return@runSession
+                }
+
+                val stream = checkNotNull(session.stream)
+                val engine = (recognizer as Recognizer.Streaming).engine
+                if (session.samples.size != count) session.samples = FloatArray(count)
+                pcm16ToFloats(pcm, offset, session.samples)
+                stream.acceptWaveform(session.samples, SAMPLE_RATE)
                 if (decodeReady(engine, stream, session)) {
                     val text = engine.getResult(stream).text.trim()
                     if (text.isNotEmpty() && text != session.partial) {
@@ -104,19 +168,10 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
     override fun endStream() {
         val session = current.get() ?: return
         scope.launch {
-            if (current.get() !== session) return@launch
+            if (current.get() !== session || loadedSession !== session) return@launch
             runSession(session) {
-                val engine = checkNotNull(recognizer)
-                val stream = checkNotNull(session.stream)
-                val text = if (session.receivedAudio) {
-                    // Flush the encoder lookahead so the last words can be decoded.
-                    stream.acceptWaveform(tailPadding, SAMPLE_RATE)
-                    stream.inputFinished()
-                    decodeReady(engine, stream, session)
-                    if (current.get() !== session) return@runSession
-                    engine.getResult(stream).text.trim()
-                } else ""
-                session.closeStream()
+                val text = if (session.receivedAudio) finishRecognition(session) else ""
+                closeSession(session)
                 if (current.compareAndSet(session, null)) {
                     releaseWhenIdle()
                     session.callback.onSegmentFinal(text)
@@ -126,22 +181,47 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         }
     }
 
+    private fun finishRecognition(session: Session): String = when (val engine = checkNotNull(recognizer)) {
+        is Recognizer.Streaming -> {
+            val stream = checkNotNull(session.stream)
+            // Cover the encoder lookahead and decode the last buffered chunk.
+            stream.acceptWaveform(tailPadding, SAMPLE_RATE)
+            stream.inputFinished()
+            decodeReady(engine.engine, stream, session)
+            if (current.get() === session) engine.engine.getResult(stream).text.trim() else ""
+        }
+
+        is Recognizer.Utterance -> {
+            val stream = engine.engine.createStream()
+            try {
+                // The native offline feature extractor finalizes the waveform on accept.
+                stream.acceptWaveform(checkNotNull(session.utterance).waveform(), SAMPLE_RATE)
+                if (current.get() === session) engine.engine.decode(stream)
+                if (current.get() === session) engine.engine.getResult(stream).text.trim() else ""
+            } finally {
+                stream.release()
+            }
+        }
+    }
+
     override fun stopSession() {
         val session = current.getAndSet(null) ?: return
         scope.launch {
-            session.closeStream()
+            closeSession(session)
             releaseWhenIdle()
         }
     }
 
-    suspend fun removeModel(context: Context): Boolean = withContext(worker) {
-        OfflineVoiceModel.remove(context) {
+    suspend fun removeModel(context: Context, mode: OfflineVoiceMode): Boolean = withContext(worker) {
+        OfflineVoiceModel.remove(context, mode) {
             if (current.get() != null) {
                 false
             } else {
-                idleRelease?.cancel()
-                idleRelease = null
-                releaseRecognizer()
+                if (recognizer?.mode == mode) {
+                    idleRelease?.cancel()
+                    idleRelease = null
+                    releaseRecognizer()
+                }
                 true
             }
         }
@@ -171,14 +251,17 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
     private fun reportFailure(session: Session, failure: Throwable) {
         Timber.w(failure, "Offline speech recognition failed")
         if (!current.compareAndSet(session, null)) return
-        runCatching { session.closeStream() }.onFailure { Timber.w(it, "Closing offline speech stream") }
+        runCatching { closeSession(session) }.onFailure { Timber.w(it, "Closing offline speech stream") }
         releaseWhenIdle()
         session.callback.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, appContext.getString(R.string.offline_voice_recognition_failed))
     }
 
-    private fun Session.closeStream() {
+    private fun closeSession(session: Session?) {
+        if (session == null || loadedSession !== session) return
+        loadedSession = null
+        val stream = session.stream
+        session.stream = null
         stream?.release()
-        stream = null
     }
 
     private fun releaseWhenIdle() {
@@ -193,6 +276,7 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
     }
 
     private fun releaseRecognizer() {
+        closeSession(loadedSession)
         val engine = recognizer
         recognizer = null
         engine?.release()
@@ -219,19 +303,73 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         }
     }
 
-    private fun createRecognizer(dir: File) = OnlineRecognizer(
-        config = OnlineRecognizerConfig(
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(
-                    encoder = File(dir, OfflineVoiceModel.ENCODER).path,
-                    decoder = File(dir, OfflineVoiceModel.DECODER).path,
-                    joiner = File(dir, OfflineVoiceModel.JOINER).path,
+    private fun recognizerFor(mode: OfflineVoiceMode): Recognizer? {
+        recognizer?.takeIf { it.mode == mode }?.let { return it }
+        releaseRecognizer()
+        val dir = OfflineVoiceModel.installed(appContext, mode) ?: return null
+        val encoder = File(dir, mode.encoder).path
+        val decoder = File(dir, mode.decoder).path
+        val joiner = File(dir, mode.joiner).path
+        val tokens = File(dir, OfflineVoiceModel.TOKENS).path
+        val rules = numberRulesPath()
+        return when (mode) {
+            OfflineVoiceMode.STREAMING -> Recognizer.Streaming(OnlineRecognizer(
+                config = OnlineRecognizerConfig(
+                    modelConfig = OnlineModelConfig(
+                        // X-ASR's streaming encoder is Zipformer2. Skip Sherpa's extra ONNX probe session.
+                        modelType = "zipformer2",
+                        transducer = OnlineTransducerModelConfig(encoder = encoder, decoder = decoder, joiner = joiner),
+                        tokens = tokens,
+                        numThreads = 2,
+                    ),
+                    enableEndpoint = false,
+                    ruleFsts = rules,
                 ),
-                tokens = File(dir, OfflineVoiceModel.TOKENS).path,
-                numThreads = 2,
-            ),
-            enableEndpoint = false,
-            ruleFsts = numberRulesPath(),
-        ),
-    )
+            ))
+
+            OfflineVoiceMode.UTTERANCE -> Recognizer.Utterance(OfflineRecognizer(
+                config = OfflineRecognizerConfig(
+                    modelConfig = OfflineModelConfig(
+                        // The offline factory dispatches by recognizer family, not encoder architecture.
+                        modelType = "transducer",
+                        transducer = OfflineTransducerModelConfig(encoder = encoder, decoder = decoder, joiner = joiner),
+                        tokens = tokens,
+                        numThreads = 2,
+                    ),
+                    ruleFsts = rules,
+                ),
+            ))
+        }.also { recognizer = it }
+    }
+}
+
+private const val SAMPLE_RATE = VoiceInputAudioCapture.DEFAULT_SAMPLE_RATE
+
+/** Bound the waveform passed to non-streaming inference. Kept as PCM16 until decode. */
+internal class OfflineUtteranceAudio(
+    private val limitBytes: Int = (SAMPLE_RATE * OfflineVoiceInputBackend.UTTERANCE_LIMIT_MS * 2 / 1000).toInt(),
+) {
+    private val pcm = ByteArrayOutputStream()
+
+    /** Returns true once, when the recording reaches the whole-utterance limit. */
+    fun append(bytes: ByteArray, offset: Int, length: Int): Boolean {
+        val count = minOf(length, limitBytes - pcm.size())
+        if (count == 0) return false
+        pcm.write(bytes, offset, count)
+        return pcm.size() == limitBytes
+    }
+
+    fun waveform(): FloatArray {
+        val bytes = pcm.toByteArray()
+        return FloatArray(bytes.size / 2).also { pcm16ToFloats(bytes, 0, it) }
+    }
+}
+
+private fun pcm16ToFloats(pcm: ByteArray, offset: Int, samples: FloatArray) {
+    var byteIndex = offset
+    for (index in samples.indices) {
+        val sample = (pcm[byteIndex + 1].toInt() shl 8) or (pcm[byteIndex].toInt() and 0xff)
+        samples[index] = sample / 32768f
+        byteIndex += 2
+    }
 }

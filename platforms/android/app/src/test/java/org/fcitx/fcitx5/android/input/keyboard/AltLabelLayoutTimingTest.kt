@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 /** Check actual child bounds after one traversal, before a layer switch can repair them. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [28, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
+@Config(sdk = [Config.OLDEST_SDK, 35], qualifiers = "w393dp-h851dp-xhdpi", application = FcitxApplication::class,
     shadows = [EditorApplicationShadow::class])
 class AltLabelLayoutTimingTest {
     private val context get() = RuntimeEnvironment.getApplication()

@@ -57,11 +57,11 @@ STDMETHODIMP_(ULONG) CCandidateList::Release(void) {
 }
 
 STDMETHODIMP CCandidateList::GetDescription(BSTR* pbstr) {
-  static auto str = SysAllocString(L"Candidate List");
-  if (pbstr) {
-    *pbstr = str;
+  if (!pbstr) {
+    return E_INVALIDARG;
   }
-  return S_OK;
+  *pbstr = SysAllocString(L"Candidate List");
+  return *pbstr ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP CCandidateList::GetGUID(GUID* pguid) {
@@ -218,10 +218,6 @@ void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
     Show(FALSE);
 }
 
-void CCandidateList::UpdateStyle(const UIStyle& sty) {
-  _ui->style() = sty;
-}
-
 void CCandidateList::UpdateInputPosition(RECT const& rc) {
   _ui->UpdateInputPosition(rc);
 }
@@ -238,8 +234,7 @@ void CCandidateList::DestroyAll() {
   _DisposeUIWindowAll();
 }
 UIStyle& CCandidateList::style() {
-  // return _ui->style();
-  return _style;
+  return _ui->style();
 }
 
 HWND CCandidateList::_GetActiveWnd() {
@@ -311,7 +306,6 @@ void CCandidateList::StartUI() {
   _uiStarted = true;
   // pUIElementMgr->UpdateUIElement(uiid);
   if (_pbShow) {
-    _ui->style() = _style;
     _MakeUIWindow();
     if (!_ui_warmed_up && _ui->hwnd() != nullptr) {
       // Warm up render resources before first visible paint in TSF path.

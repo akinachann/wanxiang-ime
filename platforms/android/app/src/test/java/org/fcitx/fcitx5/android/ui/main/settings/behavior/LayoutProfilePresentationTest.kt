@@ -13,6 +13,8 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.R
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.fcitx.fcitx5.android.core.DirectRimeInputMethodEntryCache
+import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.config.BuiltinLayoutCatalog
 import org.fcitx.fcitx5.android.input.config.KeyboardCompanions
@@ -20,6 +22,10 @@ import org.fcitx.fcitx5.android.input.config.KeyboardLayoutDefinition
 import org.fcitx.fcitx5.android.input.config.KeyboardLibraryStore
 import org.fcitx.fcitx5.android.input.config.KeyboardRole
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
+import org.fcitx.fcitx5.android.input.keyboard.LanguageKey
+import org.fcitx.fcitx5.android.input.keyboard.MacroKey
+import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
+import org.fcitx.fcitx5.android.input.keyboard.TextKeyboardLayoutState
 import org.fcitx.fcitx5.android.ui.common.WrappingActionRow
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.*
@@ -310,6 +316,25 @@ class LayoutProfilePresentationTest {
             controller.pause().stop().destroy()
             KeyboardLibraryStore.deleteLayout(group.id)
             KeyboardLibraryStore.deleteLayout(other.id)
+        }
+    }
+
+    @Test fun savedEnglishKeysSurviveRenderingTheDeploymentFallback() {
+        val original = KeyboardLibraryStore.read().layouts.getValue(BuiltinLayoutCatalog.ENGLISH_ID)
+        val customized = original.copy(content = Json.parseToJsonElement("""[[{"type":"LanguageKey"}]]"""))
+        val english = DirectRimeInputMethodEntryCache().get(
+            ascii = true, schema = "test-language-key", schemaName = "测试", displayName = "万象拼音"
+        )
+        val deploying = english.copy(subMode = TextKeyboard.DEPLOYMENT_INPUT_SUB_MODE)
+        fun keys(ime: InputMethodEntry) = TextKeyboard.getLayout(TextKeyboardLayoutState(ime)).flatten()
+
+        KeyboardLibraryStore.saveLayout(customized)
+        try {
+            assertTrue(keys(deploying).any { it is MacroKey && it.label == "/" })
+            assertTrue(keys(english).singleOrNull() is LanguageKey)
+            assertTrue(keys(deploying).any { it is MacroKey && it.label == "/" })
+        } finally {
+            KeyboardLibraryStore.saveLayout(original)
         }
     }
 

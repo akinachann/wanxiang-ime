@@ -3,11 +3,14 @@ package org.fcitx.fcitx5.android.input.picker
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.graphics.Rect
 import androidx.activity.ComponentActivity
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.children
 import androidx.core.view.descendants
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -17,68 +20,196 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.RecentlyUsed
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
-import org.fcitx.fcitx5.android.input.keyboard.KeyAction
+import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyView
 import org.fcitx.fcitx5.android.input.popup.PopupActionListener
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import splitties.dimensions.dp
 
-/**
- * 钉住符号面板风格的两个要点：
- *
- * 1. **默认风格是左侧分组栏**——老用户升级后外观不变；这条默认值若被改成
- *    BottomBar，所有人的符号面板会在一夜之间换样，而这在单测里是可见的。
- * 2. **设置改完后 [SymbolPanelUi.refresh] 真的换掉了结构**——面板窗口的视图是
- *    复用缓存的（`InputWindowManager` 为 EssentialWindow 保留 view），只在构造时读一次
- *    偏好就会导致「设置里换了风格，面板纹丝不动」。
- *
- * 断言用分组栏 recycler 的方向来区分两种风格：侧栏是纵向 `LinearLayoutManager`，
- * 底栏是横向；网格 recycler 两者都是 `GridLayoutManager`，不参与判定。
- */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
+@Config(sdk = [Config.OLDEST_SDK], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class SymbolPanelStyleTest {
 
-    private fun panel(activity: Activity) = SymbolPanelUi(
+    private fun panel(activity: Activity, catalog: SymbolCatalogType = SymbolCatalogType.Symbols) = SymbolPanelUi(
         ctx = activity,
         theme = ThemeManager.DefaultTheme,
-        catalogType = SymbolCatalogType.Symbols,
-        columns = 6,
+        catalogType = catalog,
+        columns = if (catalog == SymbolCatalogType.Kaomoji) 2 else 6,
         textSize = 14f,
         policy = DefaultPickerPolicy(),
         keyActionListener = KeyActionListener { _, _ -> },
-        popupActionListener = PopupActionListener { }
+        popupActionListener = PopupActionListener { },
+        onCommitText = { _, accept -> accept() }
     )
 
-    /**
-     * 面板内纵向/横向 `LinearLayoutManager` 的方向。
-     *
-     * 必须排除 `GridLayoutManager`：它继承自 `LinearLayoutManager`，且 `orientation`
-     * 恒为 `VERTICAL`；不排除的话两种风格都会「含有纵向」，断言会恒真。
-     */
-    private fun linearOrientations(panel: SymbolPanelUi): Set<Int> =
-        (panel.root as android.view.ViewGroup).descendants
-            .filterIsInstance<RecyclerView>()
-            .mapNotNull { it.layoutManager }
-            .filterNot { it is GridLayoutManager }
-            .mapNotNull { (it as? LinearLayoutManager)?.orientation }
-            .toSet()
+    @Test fun pickersStartUnlockedAndShareTheLockButtonBehavior() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            for (catalog in SymbolCatalogType.entries) {
+                val panel = panel(activity, catalog)
+                val controls = (panel.root as ViewGroup).descendants.toList()
+                val lock = controls.single { it.contentDescription == activity.getString(R.string.picker_lock_panel) }
+                assertTrue(controls.any { it.contentDescription == activity.getString(R.string.backspace) })
+                assertFalse(panel.isLocked)
+                assertTrue(lock.performClick())
+                assertTrue(panel.isLocked)
+                assertTrue(lock.isSelected)
+                assertEquals(activity.getString(R.string.picker_unlock_panel), lock.contentDescription)
+                panel.isLocked = false
+                assertFalse(panel.isLocked)
+                assertFalse(lock.isSelected)
+                assertEquals(activity.getString(R.string.picker_lock_panel), lock.contentDescription)
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
 
-    private fun gridItemCount(panel: SymbolPanelUi): Int =
-        (panel.root as android.view.ViewGroup).descendants
-            .filterIsInstance<RecyclerView>()
-            .first { it.layoutManager is GridLayoutManager }
-            .adapter!!.itemCount
+    @Test fun expressionTabsCanSwitchModesAndOnlyTheActiveTabIsSelected() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val selected = mutableListOf<PickerWindow.Key>()
+            val panel = PickerLayout(
+                activity, ThemeManager.DefaultTheme, PickerWindow.Key.Emoji, SymbolCatalogType.Emoji,
+                6, 22f, DefaultPickerPolicy(), KeyActionListener { _, _ -> }, PopupActionListener {},
+                onCommitText = { _, _ -> }, onSwitchExpression = { selected += it }
+            )
+            val labels = panel.descendants.filterIsInstance<TextView>().toList()
+            val emoji = labels.single { it.text == activity.getString(R.string.emoji_picker_tab_emoji) }
+            val kaomoji = labels.single { it.text == activity.getString(R.string.emoji_picker_tab_kaomoji) }
+            assertTrue(emoji.isSelected)
+            assertFalse(kaomoji.isSelected)
+            assertTrue(kaomoji.performClick())
+            assertEquals(listOf(PickerWindow.Key.Kaomoji), selected)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun sidebarCanWrapFiveCharacterLabelsAtLargerFontScale() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val style = AppPrefs.getInstance().symbols.symbolPanelStyle
+        val savedStyle = style.getValue()
+        try {
+            style.setValue(SymbolPanelStyle.Sidebar)
+            val activity = controller.get()
+            val configuration = Configuration(activity.resources.configuration).apply { fontScale = 1.6f }
+            val context = activity.createConfigurationContext(configuration)
+            val panel = SymbolPanelUi(
+                context, ThemeManager.DefaultTheme, SymbolCatalogType.Symbols, 6, 18f,
+                DefaultPickerPolicy(), KeyActionListener { _, _ -> }, PopupActionListener {},
+                onCommitText = { _, _ -> }
+            )
+            val tabs = panel.sidebarRecycler
+            val label = bindItem(tabs, 0) as TextView
+            label.text = "数字与序号"
+            val width = tabs.layoutParams.width
+            label.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            label.layout(0, 0, label.measuredWidth, label.measuredHeight)
+            assertEquals(2, label.maxLines)
+            val textLayout = requireNotNull(label.layout)
+            assertTrue((0 until textLayout.lineCount).all { textLayout.getEllipsisCount(it) == 0 })
+        } finally {
+            style.setValue(savedStyle)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun visibleSymbolKeys(panel: SymbolPanelUi): List<TextKeyView> {
+        layoutPicker(panel)
+        return panel.gridRecycler.children.filterIsInstance<TextKeyView>().toList()
+    }
+
+    @Test fun scrollingAcrossSectionsKeepsOneFixedBackspaceAndUpdatesTheCategory() =
+        withEmptyHistory(SymbolCatalogType.Symbols) {
+            val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                val panel = panel(controller.get())
+                layoutPicker(panel)
+                val root = panel.root as ViewGroup
+                val grid = panel.gridRecycler
+                val backspaceDescription = panel.ctx.getString(R.string.backspace)
+                val delete = root.descendants.filterIsInstance<ToolButton>()
+                    .single { it.contentDescription == backspaceDescription }
+                fun bounds(view: View): Rect = Rect(0, 0, view.width, view.height).also {
+                    root.offsetDescendantRectToMyCoords(view, it)
+                }
+                val deleteBounds = bounds(delete)
+                assertTrue(bounds(grid).bottom <= deleteBounds.top)
+
+                val groups = SymbolCatalogs.get(SymbolCatalogType.Symbols).groups
+                assertEquals(groups.sumOf { it.symbols.size + 1 } + 1, grid.adapter!!.itemCount)
+                val nextHeader = groups.first().symbols.size + 1
+                val manager = grid.layoutManager as GridLayoutManager
+                manager.scrollToPositionWithOffset(nextHeader - 1, 0)
+                layoutPicker(panel)
+                grid.scrollBy(0, panel.ctx.dp(44))
+                layoutPicker(panel)
+                assertTrue(manager.findFirstVisibleItemPosition() >= nextHeader)
+                val second = panel.sidebarRecycler.findViewHolderForAdapterPosition(1)?.itemView
+                assertTrue(requireNotNull(second).isSelected)
+                assertSame(delete, root.descendants.single { it.contentDescription == backspaceDescription })
+                assertEquals(deleteBounds, bounds(delete))
+
+                val third = categoryButton(panel, 2)
+                assertTrue(third.performClick())
+                layoutPicker(panel)
+                val thirdHeader = nextHeader + groups[1].symbols.size + 1
+                assertEquals(thirdHeader, manager.findFirstVisibleItemPosition())
+                assertEquals(0, manager.findViewByPosition(thirdHeader)?.top)
+                assertEquals(deleteBounds, bounds(delete))
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
+
+    @Test fun kaomojiUseTwoCellsForShortEntriesAndOneForWideEntries() =
+        withEmptyHistory(SymbolCatalogType.Kaomoji) { key ->
+            val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                val history = RecentlyUsed(key, 20)
+                val wide = "(o_o)".repeat(50)
+                listOf("^_^", "o_o", wide).asReversed().forEach(history::insert)
+                val panel = SymbolPanelUi(
+                    controller.get(), ThemeManager.DefaultTheme, SymbolCatalogType.Kaomoji, 2, 15f,
+                    DefaultPickerPolicy(), KeyActionListener { _, _ -> }, PopupActionListener {},
+                    onCommitText = { _, _ -> }
+                )
+                layoutPicker(panel)
+                val grid = panel.gridRecycler
+                val holderCells = (1..3).map {
+                    requireNotNull(grid.findViewHolderForAdapterPosition(it)?.itemView) as CustomGestureView
+                }
+                val (first, second, long) = holderCells
+                assertEquals(first.top, second.top)
+                assertEquals(grid.width, first.width + second.width)
+                assertTrue(first.bottom <= long.top)
+                assertEquals(grid.width, long.width)
+                val label = (long.getChildAt(0) as TextView)
+                assertEquals(1, label.maxLines)
+                assertEquals(wide, label.text.toString())
+                assertTrue(grid.children.none { it is TextKeyView })
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
 
     @Test fun unchangedRefreshDoesNotFilterTheCatalogAgain() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -89,7 +220,7 @@ class SymbolPanelStyleTest {
             override fun invalidateKey(): Any = key
         }
         val panel = SymbolPanelUi(activity, ThemeManager.DefaultTheme, SymbolCatalogType.Emoji, 6, 14f,
-            policy, KeyActionListener { _, _ -> }, PopupActionListener {})
+            policy, KeyActionListener { _, _ -> }, PopupActionListener {}, onCommitText = { _, _ -> })
         val first = calls
         assertTrue(first > 1000)
         panel.refresh()
@@ -117,8 +248,8 @@ class SymbolPanelStyleTest {
         assertTrue(groups.all { it.symbols.size == it.symbols.toSet().size })
     }
 
-    private fun withEmptySymbolHistory(block: (String) -> Unit) {
-        val key = SymbolCatalogType.Symbols.recentKey
+    private fun withEmptyHistory(catalog: SymbolCatalogType, block: (String) -> Unit) {
+        val key = catalog.recentKey
         val countsKey = "$key.counts"
         val preferences = FcitxApplication.getInstance().directBootAwareContext
             .getSharedPreferences(RecentlyUsed.PREFERENCE_NAME, Context.MODE_PRIVATE)
@@ -132,7 +263,7 @@ class SymbolPanelStyleTest {
         }
     }
 
-    @Test fun recentSymbolsShowWidthAtTheBottomLeftAndCommitTheOriginalPunctuation() = withEmptySymbolHistory { key ->
+    @Test fun recentSymbolsShowWidthAtTheBottomLeftAndCommitTheOriginalPunctuation() = withEmptyHistory(SymbolCatalogType.Symbols) { key ->
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
             val fixture = listOf(
@@ -145,18 +276,17 @@ class SymbolPanelStyleTest {
             val committed = mutableListOf<String>()
             val panel = SymbolPanelUi(
                 activity, ThemeManager.DefaultTheme, SymbolCatalogType.Symbols, 6, 14f, DefaultPickerPolicy(),
-                KeyActionListener { action, _ ->
-                    if (action is KeyAction.CommitAction) committed += action.text
-                }, PopupActionListener {}
+                KeyActionListener { _, _ -> }, PopupActionListener {},
+                onCommitText = { text, accept ->
+                    committed += text
+                    accept()
+                }
             )
-            val recyclers = (panel.root as ViewGroup).descendants.filterIsInstance<RecyclerView>().toList()
-            val grid = recyclers.single { it.layoutManager is GridLayoutManager }
-            val tabs = recyclers.single { it !== grid }
-            val recentType = grid.adapter!!.getItemViewType(0)
-            assertEquals(fixture.size, grid.adapter!!.itemCount)
+            val keys = visibleSymbolKeys(panel).filter { it.contentDescription != null }
+            assertEquals(fixture.size, keys.size)
             for ((index, entry) in fixture.withIndex()) {
                 val (symbol, width) = entry
-                val view = bindItem(grid, index) as ViewGroup
+                val view = keys[index]
                 val description = activity.getString(R.string.symbol_panel_width_key, symbol, activity.getString(width.description))
                 assertEquals(description, view.contentDescription.toString())
                 val mark = view.descendants.filterIsInstance<TextView>().single {
@@ -168,65 +298,109 @@ class SymbolPanelStyleTest {
                 view.performClick()
             }
             assertEquals(fixture.map { it.first }, committed)
-            assertTrue(bindItem(tabs, 1).performClick())
-            assertNotEquals(recentType, grid.adapter!!.getItemViewType(0))
-            assertNull(bindItem(grid, 0).contentDescription)
+            assertTrue(categoryButton(panel, 1).performClick())
+            assertNull(visibleSymbolKeys(panel).first().contentDescription)
         } finally {
             controller.destroy()
         }
     }
 
-    @Test fun recentSymbolsRefreshInTheSamePanelAndRankByClickCount() = withEmptySymbolHistory { key ->
-        val frequency = AppPrefs.getInstance().symbols.recentSymbolFrequency
+    @Test fun recentSymbolsRefreshInTheSamePanelAndRankByClickCount() = withEmptyHistory(SymbolCatalogType.Symbols) { key ->
+        val frequency = AppPrefs.getInstance().symbols.recentPickerFrequency
         assertTrue(frequency.defaultValue)
         val previousFrequency = frequency.getValue()
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
             frequency.setValue(true)
             val panel = panel(controller.get())
-            val recyclers = (panel.root as ViewGroup).descendants.filterIsInstance<RecyclerView>().toList()
-            val grid = recyclers.single { it.layoutManager is GridLayoutManager }
-            val tabs = recyclers.single { it !== grid }
+            val tabs = panel.sidebarRecycler
             val catalogTabs = tabs.adapter!!.itemCount
-            val chineseItems = grid.adapter!!.itemCount
-            fun displayedSymbols() = (0 until grid.adapter!!.itemCount).map {
-                (bindItem(grid, it) as TextKeyView).mainText.text.toString()
-            }
-
-            assertTrue(bindItem(grid, 1).performClick()) // 。
+            fun keyAt(index: Int) = visibleSymbolKeys(panel)[index]
+            fun displayedSymbols() = visibleSymbolKeys(panel).map { it.mainText.text.toString() }
+            fun displayedRecents() = visibleSymbolKeys(panel).filter { it.contentDescription != null }
+                .map { it.mainText.text.toString() }
+            val chineseItems = displayedSymbols()
+            assertTrue(keyAt(1).performClick()) // 。
             assertEquals(catalogTabs + 1, tabs.adapter!!.itemCount)
-            assertEquals(chineseItems, grid.adapter!!.itemCount)
-            assertTrue(bindItem(tabs, 0).performClick())
-            assertEquals(listOf("。"), displayedSymbols())
+            assertEquals(chineseItems, displayedSymbols().take(chineseItems.size))
+            assertTrue(categoryButton(panel, 0).performClick())
+            assertEquals(listOf("。"), displayedRecents())
 
-            assertTrue(bindItem(tabs, 1).performClick())
-            assertTrue(bindItem(grid, 1).performClick()) // 。
-            assertTrue(bindItem(grid, 0).performClick()) // ，
-            assertTrue(bindItem(tabs, 0).performClick())
+            assertTrue(categoryButton(panel, 1).performClick())
+            assertTrue(keyAt(1).performClick()) // 。
+            assertTrue(keyAt(0).performClick()) // ，
+            assertTrue(categoryButton(panel, 0).performClick())
             val periodFirst = listOf("。", "，")
-            assertEquals(periodFirst, displayedSymbols())
+            assertEquals(periodFirst, displayedRecents())
             assertEquals(periodFirst, RecentlyUsed(key, 60, trackFrequency = true).items())
 
             frequency.setValue(false)
             panel.refresh()
-            assertEquals(listOf("，", "。"), displayedSymbols())
-            assertTrue(bindItem(tabs, 1).performClick())
-            assertTrue(bindItem(grid, 2).performClick()) // 、
-            assertTrue(bindItem(tabs, 0).performClick())
-            assertEquals(listOf("、", "，", "。"), displayedSymbols())
+            assertEquals(listOf("，", "。"), displayedRecents())
+            assertTrue(categoryButton(panel, 1).performClick())
+            assertTrue(keyAt(2).performClick()) // 、
+            assertTrue(categoryButton(panel, 0).performClick())
+            assertEquals(listOf("、", "，", "。"), displayedRecents())
 
             frequency.setValue(true)
             panel.refresh()
             val ranked = listOf("。", "、", "，")
-            assertEquals(ranked, displayedSymbols())
-            repeat(2) { assertTrue(bindItem(grid, 2).performClick()) }
-            assertEquals(ranked, displayedSymbols())
-            assertTrue(bindItem(tabs, 1).performClick())
-            assertTrue(bindItem(tabs, 0).performClick())
-            assertEquals(listOf("，", "。", "、"), displayedSymbols())
+            assertEquals(ranked, displayedRecents())
+            repeat(2) { assertTrue(keyAt(2).performClick()) }
+            assertEquals(ranked, displayedRecents())
+            assertTrue(categoryButton(panel, 1).performClick())
+            assertTrue(categoryButton(panel, 0).performClick())
+            assertEquals(listOf("，", "。", "、"), displayedRecents())
         } finally {
             frequency.setValue(previousFrequency)
             controller.destroy()
+        }
+    }
+
+    @Test fun expressionRecentsTrackCountsAndCommitStoredText() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val frequency = AppPrefs.getInstance().symbols.recentPickerFrequency
+        val previousFrequency = frequency.getValue()
+        try {
+            val activity = controller.get()
+            val fixtures = mapOf(
+                SymbolCatalogType.Emoji to listOf("👍", "👋"),
+                SymbolCatalogType.Kaomoji to listOf("(^_^)", "(^o^)")
+            )
+            for ((type, items) in fixtures) withEmptyHistory(type) { key ->
+                val legacyHistory = RecentlyUsed(key, 12)
+                items.forEach(legacyHistory::insert)
+                val committed = mutableListOf<String>()
+                val policy = object : PickerPolicy by DefaultPickerPolicy() {
+                    override fun transform(raw: String) = "new-$raw"
+                }
+                frequency.setValue(false)
+                val panel = SymbolPanelUi(
+                    activity, ThemeManager.DefaultTheme, type, 6, 14f, policy,
+                    KeyActionListener { _, _ -> }, PopupActionListener {},
+                    onCommitText = { text, accept ->
+                        committed += text
+                        accept()
+                    }
+                )
+                fun label(item: View) = (item as ViewGroup).descendants
+                    .filterIsInstance<TextView>().single().text.toString()
+                // The first grid item is the Recent section heading.
+                fun recent(index: Int) = bindItem(panel.gridRecycler, 1 + index)
+                assertEquals(items.reversed(), (0..1).map { label(recent(it)) })
+                repeat(2) { assertTrue(recent(1).performClick()) }
+                assertTrue(recent(0).performClick())
+                assertEquals(listOf(items[0], items[0], items[1]), committed)
+                assertEquals(items, RecentlyUsed(key, 12, trackFrequency = true).items())
+                panel.refresh()
+                assertEquals(items.reversed(), (0..1).map { label(recent(it)) })
+                frequency.setValue(true)
+                panel.refresh()
+                assertEquals(items, (0..1).map { label(recent(it)) })
+            }
+        } finally {
+            frequency.setValue(previousFrequency)
+            controller.pause().stop().destroy()
         }
     }
 
@@ -250,49 +424,41 @@ class SymbolPanelStyleTest {
     fun sidebarStylePutsGroupColumnOnTheLeftAndBottomBarStylePutsItAtTheBottom() {
         val pref = AppPrefs.getInstance().symbols.symbolPanelStyle
         val previous = pref.getValue()
-        pref.setValue(SymbolPanelStyle.Sidebar)
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
+            pref.setValue(SymbolPanelStyle.Sidebar)
             val panel = panel(controller.get())
+            fun orientation() = (panel.sidebarRecycler.layoutManager as LinearLayoutManager).orientation
+            fun firstSymbol() = visibleSymbolKeys(panel).first().mainText.text.toString()
+            val first = firstSymbol()
+            assertEquals(LinearLayoutManager.VERTICAL, orientation())
 
-            assertTrue(
-                "左侧分组栏风格应有一个纵向 LinearLayoutManager",
-                linearOrientations(panel).contains(LinearLayoutManager.VERTICAL)
-            )
-            assertFalse(
-                "左侧分组栏风格不应出现横向分组栏",
-                linearOrientations(panel).contains(LinearLayoutManager.HORIZONTAL)
-            )
-            val gridCountBefore = gridItemCount(panel)
-            assertTrue("符号面板应至少有一个分组有内容", gridCountBefore > 0)
-
-            // 设置里切到 Gboard 式底栏，面板尚未重建
             pref.setValue(SymbolPanelStyle.BottomBar)
             panel.refresh()
+            assertEquals(LinearLayoutManager.HORIZONTAL, orientation())
+            assertEquals(first, firstSymbol())
 
-            assertTrue(
-                "底栏风格应有一个横向 LinearLayoutManager",
-                linearOrientations(panel).contains(LinearLayoutManager.HORIZONTAL)
-            )
-            assertFalse(
-                "底栏风格不应再出现纵向分组栏",
-                linearOrientations(panel).contains(LinearLayoutManager.VERTICAL)
-            )
-            assertEquals(
-                "换风格只改呈现，符号数据不该变",
-                gridCountBefore,
-                gridItemCount(panel)
-            )
-
-            // 再切回去也要能恢复
             pref.setValue(SymbolPanelStyle.Sidebar)
             panel.refresh()
-            assertTrue(
-                "切回左侧分组栏后应恢复纵向 LinearLayoutManager",
-                linearOrientations(panel).contains(LinearLayoutManager.VERTICAL)
-            )
+            assertEquals(LinearLayoutManager.VERTICAL, orientation())
+            assertEquals(first, firstSymbol())
         } finally {
             pref.setValue(previous)
+            controller.pause().stop().destroy()
         }
     }
+}
+
+internal fun layoutPicker(panel: SymbolPanelUi) {
+    val width = panel.ctx.dp(360)
+    val height = panel.ctx.dp(208)
+    panel.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+    panel.root.layout(0, 0, width, height)
+}
+
+internal fun categoryButton(panel: SymbolPanelUi, position: Int): View {
+    panel.sidebarRecycler.scrollToPosition(position)
+    layoutPicker(panel)
+    return requireNotNull(panel.sidebarRecycler.findViewHolderForAdapterPosition(position)?.itemView)
 }
