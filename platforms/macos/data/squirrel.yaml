@@ -14,6 +14,8 @@ chord_duration: 0.1  # seconds
 
 # options: always | never | appropriate
 show_notifications_when: appropriate
+# status_options: ascii_mode, ascii_punct  # 留空时显示所有状态
+# allow_schema_status_options: true       # 允许方案单独指定状态列表
 
 # Menu-bar status icon.
 #   show — whether to show the icon at all; set to false for a clean menu bar.
@@ -24,6 +26,8 @@ show_notifications_when: appropriate
 status_icon:
   show: true
 
+# 设置界面的个人覆盖写入 personal_style，优先于主题预设和 style。
+# 恢复跟随主题时只移除对应覆盖，保留主题和其他设置。
 style:
   color_scheme: native
   # Optional: define both light and dark color schemes to match system appearance
@@ -44,6 +48,12 @@ style:
   translucency: false
   # Enable to show small arrows that indicates if paging up/down is possible
   show_paging: false
+  # inline_candidate_anchor: preedit_start  # preedit_start | caret | auto
+  # hover_type: semi_hilite  # none | semi_hilite | hilite
+  # scroll_behavior: page   # none | page | candidate
+  # preedit_type: composition  # composition | preview | preview_all
+  # vertical_auto_reverse: false  # 窗口在光标上方时，竖排首选靠近光标
+  # candidate_abbreviate_length: 0  # 0 表示不省略
 
   corner_radius: 7
   hilited_corner_radius: 0

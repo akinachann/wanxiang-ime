@@ -76,6 +76,45 @@ enum RimePreferences {
     return (available, selected, Set(read(deployed).map(\.id)).intersection(ids))
   }
 
+  static let commonStatusChoices = [
+    Scheme(id: "schema", name: "输入方案切换"), Scheme(id: "ascii_mode", name: "中英文切换"),
+    Scheme(id: "ascii_punct", name: "中英文标点"), Scheme(id: "full_shape", name: "全角 / 半角"),
+  ]
+
+  /// Read the same switch names and group labels as the Windows settings page.
+  static func statusChoices(for schemas: [String]) -> [Scheme] {
+    let rime = api!.pointee
+    var choices = commonStatusChoices
+    guard !rime.is_maintenance_mode() else { return choices }
+    var seen = Set(choices.map(\.id))
+    func add(_ id: String, label: String) {
+      guard choices.count < 512, FrontendSettings.validSwitchName(id), seen.insert(id).inserted else { return }
+      choices.append(Scheme(id: id, name: label.isEmpty ? id : label))
+    }
+    for id in schemas {
+      var config = RimeConfig()
+      guard rime.schema_open(id, &config) else { continue }
+      defer { _ = rime.config_close(&config) }
+      func text(_ path: String) -> String {
+        rime.config_get_cstring(&config, path).map { String(cString: $0) } ?? ""
+      }
+      for index in 0..<min(512, rime.config_list_size(&config, "switches")) {
+        let path = "switches/@\(index)"
+        let name = text(path + "/name")
+        if !name.isEmpty {
+          let off = text(path + "/states/@0")
+          let on = text(path + "/states/@1")
+          add(name, label: off.isEmpty || on.isEmpty ? name : off + " / " + on)
+        }
+        for option in 0..<min(512, rime.config_list_size(&config, path + "/options")) {
+          add(text(path + "/options/@\(option)"), label: text(path + "/states/@\(option)"))
+        }
+        if choices.count >= 512 { return choices }
+      }
+    }
+    return choices
+  }
+
   static func saveSchemas(_ enabled: [String]) -> Bool {
     guard !enabled.isEmpty, Set(enabled).count == enabled.count,
           let catalog = schemas(), Set(enabled).isSubset(of: Set(catalog.available.map(\.id))),
@@ -93,6 +132,21 @@ enum RimePreferences {
     guard rime.user_config_open("default.custom", &patch) else { return false }
     defer { _ = rime.config_close(&patch) }
     guard rime.config_list_size(&patch, "patch/schema_list") == enabled.count else { return false }
+    // Like the Linux scheme selector, avoid a same-second no-op deployment.
+    var compiled = RimeConfig()
+    if rime.config_open("default", &compiled) {
+      defer { _ = rime.config_close(&compiled) }
+      var recorded: Int32 = 0
+      if rime.config_get_int(&compiled, "__build_info/timestamps/default.custom", &recorded) {
+        do {
+          guard let stamp = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+          else { return false }
+          if Int(stamp.timeIntervalSince1970) == Int(recorded) {
+            try FileManager.default.setAttributes([.modificationDate: stamp.addingTimeInterval(1)], ofItemAtPath: file.path)
+          }
+        } catch { return false }
+      }
+    }
     return enabled.enumerated().allSatisfy { index, id in
       guard let value = rime.config_get_cstring(&patch, "patch/schema_list/@\(index)/schema") else { return false }
       return String(cString: value) == id

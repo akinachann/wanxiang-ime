@@ -17,6 +17,9 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
   var config: SquirrelConfig?
   var panel: SquirrelPanel?
   private var notificationPolicy = "appropriate"
+  private var statusOptions = Set<String>()
+  // The candidate panel is shared by all application input controllers.
+  private(set) var panelSchema: String?
   private var globalAscii = false
   private var sharedAscii: Bool?
   private(set) var focusedSession: RimeSessionId = 0
@@ -51,6 +54,9 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     } else {
       endFocus(focusedSession)
       focusedSession = session
+      if panel != nil, let id = RimePreferences.schemaID(of: session) {
+        loadSettings(for: id)
+      }
     }
     focusedSessionSharesAscii = sharesAscii
     if globalAscii, sharesAscii, let sharedAscii {
@@ -328,6 +334,7 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   func loadSettings() {
+    panelSchema = nil
     appearanceRevision &+= 1
     config = SquirrelConfig()
     if !config!.openBaseConfig() {
@@ -335,6 +342,7 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     notificationPolicy = config!.getString("show_notifications_when") ?? "appropriate"
+    loadStatusOptions(config)
     let currentGlobalAscii = config!.getBool("global_ascii") ?? false
     if globalAscii != currentGlobalAscii { sharedAscii = nil }
     globalAscii = currentGlobalAscii
@@ -346,20 +354,21 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func loadStatusOptions(_ source: SquirrelConfig?) {
+    statusOptions = FrontendSettings.parseStatusOptions(source?.getString("status_options") ?? "")
+  }
+
   func loadSettings(for schemaID: String) {
-    if schemaID.count == 0 || schemaID.first == "." {
-      return
-    }
+    guard panelSchema != schemaID, let panel, let config, config.isOpen else { return }
     let schema = SquirrelConfig()
-    if let panel = panel, let config = self.config {
-      if schema.open(schemaID: schemaID, baseConfig: config) && schema.has(section: "style") {
-        panel.load(config: schema, forDarkMode: false)
-        panel.load(config: schema, forDarkMode: true)
-      } else {
-        panel.load(config: config, forDarkMode: false)
-        panel.load(config: config, forDarkMode: true)
-      }
-    }
+    let opened = !schemaID.isEmpty && !schemaID.hasPrefix(".") &&
+      schema.open(schemaID: schemaID, baseConfig: config)
+    let useSchemaStatus = opened && config.getBool("allow_schema_status_options") == true
+    loadStatusOptions(useSchemaStatus ? schema : config)
+    let source = opened && schema.has(section: "style") ? schema : config
+    panel.load(config: source, forDarkMode: false)
+    panel.load(config: source, forDarkMode: true)
+    panelSchema = schemaID
     schema.close()
   }
 
@@ -454,7 +463,7 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
         if optionName == "ascii_mode", sessionId == delegate.focusedSession {
           delegate.updateStatusIcon(asciiMode: state, schemaLabel: shortLabel())
         }
-        if delegate.allowsStatus(sessionId) {
+        if delegate.allowsStatus(sessionId, option: optionName) {
           delegate.showStatusMessage(msgTextLong: longLabel(), msgTextShort: shortLabel())
         }
       }
@@ -474,14 +483,15 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
     return
   }
 
-  if messageType == "schema", delegate.allowsStatus(sessionId), let messageValue,
+  if messageType == "schema", delegate.allowsStatus(sessionId, option: "schema"), let messageValue,
      let schemaName = try? /^[^\/]*\/(.*)$/.firstMatch(in: messageValue)?.output.1 {
     delegate.showStatusMessage(msgTextLong: String(schemaName), msgTextShort: String(schemaName))
   }
 }
 
 private extension SquirrelApplicationDelegate {
-  func allowsStatus(_ session: RimeSessionId) -> Bool {
+  func allowsStatus(_ session: RimeSessionId, option: String) -> Bool {
+    guard statusOptions.isEmpty || statusOptions.contains(option) else { return false }
     guard session == focusedSession, notificationPolicy != "never" else { return false }
     return notificationPolicy == "always" || (rimeAPI.get_input(session)?.pointee ?? 0) == 0
   }

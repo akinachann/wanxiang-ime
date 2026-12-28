@@ -4,6 +4,15 @@ import SwiftUI
 
 @MainActor
 final class SettingsWindow: ObservableObject {
+  enum GuideStep: String, CaseIterable {
+    case selection = "选择方案"
+    case deployment = "部署方案"
+    case theme = "选择配色"
+    case runtime = "方案设置"
+  }
+
+  private static let didGuide = "WanxiangSetupCompleted"
+  @Published private(set) var guide: GuideStep?
   @Published private(set) var available: [Scheme] = []
   @Published private(set) var applied: [String] = []
   @Published private(set) var deployed = Set<String>()
@@ -12,9 +21,13 @@ final class SettingsWindow: ObservableObject {
   @Published private(set) var options: [String: [RuntimeSetting]] = [:]
   @Published private(set) var busy = false
   @Published private(set) var modelDownload: Progress?
+  @Published private(set) var statusChoices = RimePreferences.commonStatusChoices
   @Published private(set) var themes: [Scheme] = []
   @Published private(set) var dictionaries: [String] = []
   @Published private(set) var syncDirectory: URL?
+  @Published private(set) var nextDirectory = UserDefaults.standard.string(forKey: WanxiangApp.directoryKey)
+  @Published private(set) var modelBytes: Int64?
+  var modelFile: URL? { RimePreferences.userDirectory?.appendingPathComponent("wanxiang-lts-zh-hans.dlm") }
   @Published var message = ""
   @Published private(set) var syncID = ""
   @Published private(set) var resources = ResourceCatalog()
@@ -36,6 +49,7 @@ final class SettingsWindow: ObservableObject {
   func show() {
     reload()
     if window == nil {
+      if !UserDefaults.standard.bool(forKey: Self.didGuide) { guide = .selection }
       let host = NSHostingController(rootView: PreferencesView(model: self))
       let created = NSWindow(contentViewController: host)
       created.title = "万象拼音 · 设置"
@@ -47,6 +61,53 @@ final class SettingsWindow: ObservableObject {
     }
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+  }
+
+  func startGuide() {
+    guard !busy, !schemesDirty, !appearanceDirty else {
+      message = "请先处理未保存的修改"
+      return
+    }
+    guide = .selection
+    message = ""
+  }
+
+  func finishGuide() {
+    guard !busy else { return }
+    guide = nil
+    UserDefaults.standard.set(true, forKey: Self.didGuide)
+    message = "已退出向导"
+  }
+
+  func previousStep() {
+    guard !busy else { return }
+    switch guide {
+    case .runtime: guide = .theme
+    case .theme: guide = .selection
+    default: return
+    }
+  }
+
+  func nextStep() {
+    guard !busy else { return }
+    switch guide {
+    case .selection:
+      guard !enabled.isEmpty, !available.isEmpty else { return }
+      if schemesDirty || !Set(enabled).isSubset(of: deployed) {
+        saveSchemes()
+      } else {
+        guide = .theme
+      }
+    case .theme:
+      saveFrontend()
+      guard !appearanceDirty else { return }
+      guide = .runtime
+      for id in enabled { expand(id, true) }
+    case .runtime:
+      finishGuide()
+      message = "设置完成"
+    default: break
+    }
   }
 
   func reload() {
@@ -120,6 +181,11 @@ final class SettingsWindow: ObservableObject {
     themes = owner.config?.colorSchemes() ?? []
   }
 
+  func loadStatusChoices() {
+    guard !busy else { return }
+    statusChoices = RimePreferences.statusChoices(for: applied.filter { deployed.contains($0) })
+  }
+
   func loadOptions(_ id: String) {
     guard !busy, expanded.contains(id), enabled.contains(id), deployed.contains(id) else { return }
     options[id] = RimePreferences.settings(schema: id, session: owner.sessions(for: id).first ?? 0)
@@ -141,6 +207,7 @@ final class SettingsWindow: ObservableObject {
       message = "未能保存输入方案"
       return
     }
+    if guide == .selection { guide = .deployment }
     redeploy()
   }
 
@@ -153,7 +220,13 @@ final class SettingsWindow: ObservableObject {
 
   func maintenanceFinished(success: Bool) {
     message = success ? "操作完成" : "操作失败，详情见日志"
+    let target = enabled
     reload()
+    if guide == .deployment {
+      let ready = success && !busy && applied == target && Set(target).isSubset(of: deployed)
+      guide = ready ? .theme : .selection
+      if !ready { message = "方案未全部部署，请检查选择后重试" }
+    }
   }
 
   func sync() {
@@ -172,6 +245,11 @@ final class SettingsWindow: ObservableObject {
 
   func saveFrontend() {
     guard !busy, appearanceDirty else { return }
+    let format = frontend[text: "style/candidate_format"]
+    if frontend.hasOverride(["style/candidate_format"]) && !format.contains("[candidate]") && !format.contains("%@") {
+      message = "候选显示格式须包含 [candidate]"
+      return
+    }
     guard RimePreferences.saveAppearance(frontend.changes(from: savedFrontend)) else {
       message = "无法应用设置，请查看日志"
       return
@@ -244,6 +322,7 @@ final class SettingsWindow: ObservableObject {
 
   func reloadDictionaries() {
     guard !busy else { return }
+    modelBytes = modelFile.flatMap { (try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }.map { Int64($0) }
     dictionaries = RimePreferences.userDirectory.map { UserDictionary.names(in: $0) } ?? []
     syncDirectory = UserDictionary.syncDirectory
     if let id = owner.rimeAPI.get_user_id() { syncID = String(cString: id) }
@@ -290,14 +369,14 @@ final class SettingsWindow: ObservableObject {
   func downloadModel() {
     guard !busy, modelDownload == nil, let user = RimePreferences.userDirectory else { return }
     let confirm = NSAlert()
-    confirm.messageText = "下载语言模型"
+    confirm.messageText = "下载语法模型"
     confirm.informativeText = "下载官方 DLM 到用户目录，替换同名模型并自动部署？"
     confirm.addButton(withTitle: "下载")
     confirm.addButton(withTitle: "取消")
     guard confirm.runModal() == .alertFirstButtonReturn, !busy else { return }
     let progress = Progress(totalUnitCount: 100)
     modelDownload = progress
-    message = "正在下载语言模型…"
+    message = "正在下载语法模型…"
     Task {
       defer { modelDownload = nil }
       do {
@@ -453,6 +532,31 @@ final class SettingsWindow: ObservableObject {
           }) else { message = "输入服务繁忙，请稍后重试"; return }
     busy = true
     message = "正在更新词库…"
+  }
+
+  func chooseDirectory(reset: Bool) {
+    guard !busy, modelDownload == nil else { return }
+    var next = WanxiangApp.defaultUserDir
+    if !reset {
+      let picker = NSOpenPanel()
+      picker.canChooseDirectories = true
+      picker.canChooseFiles = false
+      picker.canCreateDirectories = true
+      picker.allowsMultipleSelection = false
+      picker.message = "请选择可信的用户目录，输入法会加载其中的方案和脚本。"
+      guard picker.runModal() == .OK, let url = picker.url else { return }
+      next = url.resolvingSymlinksInPath().standardizedFileURL
+      guard WanxiangApp.validUserDir(next) else { message = "请选择可读写的用户目录"; return }
+    }
+    let confirm = NSAlert()
+    confirm.messageText = "下次启动万象拼音时切换用户目录？"
+    confirm.informativeText = "\(next.path)\n\n原目录和文件会保留。切换前请自行备份，程序不会搬移词典与方案。"
+    confirm.addButton(withTitle: "确定")
+    confirm.addButton(withTitle: "取消")
+    guard confirm.runModal() == .alertFirstButtonReturn, !busy, modelDownload == nil else { return }
+    nextDirectory = reset ? nil : next.path
+    UserDefaults.standard.set(nextDirectory, forKey: WanxiangApp.directoryKey)
+    message = "新目录将在下次启动万象拼音时生效"
   }
 
   func showData() { owner.openRimeFolder() }

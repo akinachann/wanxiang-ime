@@ -28,6 +28,7 @@ final class SquirrelTheme {
 
   private(set) var available = true
   private(set) var native = true
+  private(set) var isDark = false
   private(set) var memorizeSize = true
   private var colorSpace: RimeColorSpace = .sRGB
 
@@ -68,8 +69,34 @@ final class SquirrelTheme {
   private(set) var inlinePreedit = false
   private(set) var inlineCandidate = false
   private(set) var showPaging = false
-  private(set) var hoverHighlight = true
-  private(set) var pagingOnScroll = true
+  private(set) var hoverType = "semi_hilite"
+  private(set) var scrollBehavior = "page"
+  var hoverHighlight: Bool { hoverType != "none" }
+  var pagingOnScroll: Bool { scrollBehavior != "none" }
+  private(set) var inlineAnchor = "preedit_start"
+  private(set) var fullscreen = false
+  private(set) var verticalLeftToRight = false
+  private(set) var verticalWrap = true
+  private(set) var preeditType = "composition"
+  private(set) var statusAtPointer = false
+  private(set) var autoReverse = false
+  private(set) var maximumLength = 0
+  private var alignment = "center"
+
+  func displayCandidate(_ value: String) -> String {
+    guard maximumLength > 0, let end = value.index(value.startIndex, offsetBy: maximumLength, limitedBy: value.endIndex),
+          end != value.endIndex else { return value }
+    return String(value[..<end]) + "…"
+  }
+
+  private func offset(for secondary: NSFont) -> CGFloat {
+    guard !vertical else { return baseOffset }
+    switch alignment {
+    case "top": return baseOffset + font.ascender - secondary.ascender
+    case "bottom": return baseOffset + font.descender - secondary.descender
+    default: return baseOffset + (font.pointSize - secondary.pointSize) / 2.5
+    }
+  }
   private(set) var statusDuration: Double = 1.2
 
   private var fonts = [NSFont]()
@@ -133,22 +160,22 @@ final class SquirrelTheme {
   private(set) lazy var labelAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: candidateLabelColor ?? blendColor(foregroundColor: self.candidateTextColor, backgroundColor: self.backgroundColor),
     .font: labelFont,
-    .baselineOffset: baseOffset + (!vertical ? (font.pointSize - labelFont.pointSize) / 2.5 : 0)
+    .baselineOffset: offset(for: labelFont)
   ]
   private(set) lazy var labelHighlightedAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: highlightedCandidateLabelColor ?? blendColor(foregroundColor: highlightedCandidateTextColor, backgroundColor: highlightedBackColor),
     .font: labelFont,
-    .baselineOffset: baseOffset + (!vertical ? (font.pointSize - labelFont.pointSize) / 2.5 : 0)
+    .baselineOffset: offset(for: labelFont)
   ]
   private(set) lazy var commentAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: commentTextColor ?? candidateTextColor,
     .font: commentFont,
-    .baselineOffset: baseOffset + (!vertical ? (font.pointSize - commentFont.pointSize) / 2.5 : 0)
+    .baselineOffset: offset(for: commentFont)
   ]
   private(set) lazy var commentHighlightedAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: highlightedCommentTextColor ?? highlightedCandidateTextColor,
     .font: commentFont,
-    .baselineOffset: baseOffset + (!vertical ? (font.pointSize - commentFont.pointSize) / 2.5 : 0)
+    .baselineOffset: offset(for: commentFont)
   ]
   private(set) lazy var preeditAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: textColor,
@@ -207,47 +234,69 @@ final class SquirrelTheme {
     }
   }
 
-  func load(config: SquirrelConfig, dark: Bool) {
-    linear ?= config.getString("style/candidate_list_layout").map { $0 == "linear" }
-    vertical ?= config.getString("style/text_orientation").map { $0 == "vertical" }
-    inlinePreedit ?= config.getBool("style/inline_preedit")
-    inlineCandidate ?= config.getBool("style/inline_candidate")
-    translucency ?= config.getBool("style/translucency")
-    mutualExclusive ?= config.getBool("style/mutual_exclusive")
-    memorizeSize ?= config.getBool("style/memorize_size")
-    showPaging ?= config.getBool("style/show_paging")
-    hoverHighlight ?= config.getBool("style/hover_highlight")
-    pagingOnScroll ?= config.getBool("style/paging_on_scroll")
-    if let duration = config.getDouble("style/status_message_duration"), duration.isFinite {
+  @MainActor func load(config: SquirrelConfig, dark: Bool) {
+    isDark = dark
+    let lightScheme = config.getString("style/color_scheme")
+    let darkScheme = config.getString("style/color_scheme_dark").flatMap { $0.isEmpty ? nil : $0 }
+    let scheme = dark ? (darkScheme ?? lightScheme) : lightScheme
+    func read<T>(_ path: String, _ get: (String) -> T?) -> T? {
+      let personal = FrontendSettings.personalKey(path)
+      guard personal != path else { return get(path) }
+      if let value = get(personal) { return value }
+      if let scheme, scheme != "native",
+         let value = get("preset_color_schemes/\(scheme)/" + String(path.dropFirst("style/".count))) { return value }
+      return get(path)
+    }
+    linear ?= read("style/candidate_list_layout", config.getString).map { $0 == "linear" }
+    vertical ?= read("style/text_orientation", config.getString).map { $0 == "vertical" }
+    inlinePreedit ?= read("style/inline_preedit", config.getBool)
+    inlineCandidate ?= read("style/inline_candidate", config.getBool)
+    translucency ?= read("style/translucency", config.getBool)
+    mutualExclusive ?= read("style/mutual_exclusive", config.getBool)
+    memorizeSize ?= read("style/memorize_size", config.getBool)
+    showPaging ?= read("style/show_paging", config.getBool)
+    hoverType = config.hoverType
+    scrollBehavior = config.scrollBehavior
+    inlineAnchor ?= config.getString("style/inline_candidate_anchor")
+    fullscreen ?= read("style/fullscreen", config.getBool)
+    verticalLeftToRight ?= read("style/vertical_text_left_to_right", config.getBool)
+    verticalWrap ?= read("style/vertical_text_with_wrap", config.getBool)
+    preeditType ?= read("style/preedit_type", config.getString)
+    statusAtPointer ?= config.getBool("style/ascii_tip_follow_cursor")
+    alignment ?= read("style/align_type", config.getString)
+    autoReverse ?= read("style/vertical_auto_reverse", config.getBool)
+    if let limit = read("style/candidate_abbreviate_length", config.getDouble), limit.isFinite {
+      maximumLength = Int(min(100, max(0, limit)))
+    }
+    if let duration = read("style/status_message_duration", config.getDouble), duration.isFinite {
       statusDuration = min(10, max(0.1, Double(duration)))
     }
 
-    statusMessageType ?= .init(rawValue: config.getString("style/status_message_type") ?? "")
-    candidateFormat ?= config.getString("style/candidate_format")
+    statusMessageType ?= .init(rawValue: read("style/status_message_type", config.getString) ?? "")
+    if let format = read("style/candidate_format", config.getString),
+       format.contains("[candidate]") || format.contains("%@") { candidateFormat = format }
 
-    alpha ?= config.getDouble("style/alpha").map { min(1, max(0, $0)) }
-    cornerRadius ?= config.getDouble("style/corner_radius")
-    hilitedCornerRadius ?= config.getDouble("style/hilited_corner_radius")
-    surroundingExtraExpansion ?= config.getDouble("style/surrounding_extra_expansion")
-    borderHeight ?= config.getDouble("style/border_height")
-    borderWidth ?= config.getDouble("style/border_width")
-    linespace ?= config.getDouble("style/line_spacing")
-    preeditLinespace ?= config.getDouble("style/spacing")
-    baseOffset ?= config.getDouble("style/base_offset")
-    shadowSize ?= config.getDouble("style/shadow_size").map { max(0, $0) }
+    alpha ?= read("style/alpha", config.getDouble).map { min(1, max(0, $0)) }
+    cornerRadius ?= read("style/corner_radius", config.getDouble)
+    hilitedCornerRadius ?= read("style/hilited_corner_radius", config.getDouble)
+    surroundingExtraExpansion ?= read("style/surrounding_extra_expansion", config.getDouble)
+    borderHeight ?= read("style/border_height", config.getDouble)
+    borderWidth ?= read("style/border_width", config.getDouble)
+    linespace ?= read("style/line_spacing", config.getDouble)
+    preeditLinespace ?= read("style/spacing", config.getDouble)
+    baseOffset ?= read("style/base_offset", config.getDouble)
+    shadowSize ?= read("style/shadow_size", config.getDouble).map { max(0, $0) }
 
-    var fontName = config.getString("style/font_face")
-    var fontSize = config.getDouble("style/font_point")
-    var labelFontName = config.getString("style/label_font_face")
-    var labelFontSize = config.getDouble("style/label_font_point")
-    var commentFontName = config.getString("style/comment_font_face")
-    var commentFontSize = config.getDouble("style/comment_font_point")
-    var preeditFontName = config.getString("style/preedit_font_face")
-    var preeditFontSize = config.getDouble("style/preedit_font_point")
+    let fontName = read("style/font_face", config.getString)
+    let fontSize = read("style/font_point", config.getDouble)
+    let labelFontName = read("style/label_font_face", config.getString)
+    var labelFontSize = read("style/label_font_point", config.getDouble)
+    let commentFontName = read("style/comment_font_face", config.getString)
+    var commentFontSize = read("style/comment_font_point", config.getDouble)
+    let preeditFontName = read("style/preedit_font_face", config.getString)
+    var preeditFontSize = read("style/preedit_font_point", config.getDouble)
 
-    let lightScheme = config.getString("style/color_scheme")
-    let darkScheme = config.getString("style/color_scheme_dark").flatMap { $0.isEmpty ? nil : $0 }
-    if let colorScheme = dark ? (darkScheme ?? lightScheme) : lightScheme {
+    if let colorScheme = scheme {
       if colorScheme != "native" {
         native = false
         let prefix = "preset_color_schemes/\(colorScheme)"
@@ -269,35 +318,6 @@ final class SquirrelTheme {
         highlightedCommentTextColor = config.getColor("\(prefix)/hilited_comment_text_color", inSpace: colorSpace)
         accentCommentTextColor = config.getColor("\(prefix)/accent_text_color", inSpace: colorSpace)
         warningCommentTextColor = config.getColor("\(prefix)/warning_text_color", inSpace: colorSpace)
-
-        // Per-color-scheme settings override global style settings.
-        linear ?= config.getString("\(prefix)/candidate_list_layout").map { $0 == "linear" }
-        vertical ?= config.getString("\(prefix)/text_orientation").map { $0 == "vertical" }
-        inlinePreedit ?= config.getBool("\(prefix)/inline_preedit")
-        inlineCandidate ?= config.getBool("\(prefix)/inline_candidate")
-        translucency ?= config.getBool("\(prefix)/translucency")
-        mutualExclusive ?= config.getBool("\(prefix)/mutual_exclusive")
-        showPaging ?= config.getBool("\(prefix)/show_paging")
-        candidateFormat ?= config.getString("\(prefix)/candidate_format")
-        fontName ?= config.getString("\(prefix)/font_face")
-        fontSize ?= config.getDouble("\(prefix)/font_point")
-        labelFontName ?= config.getString("\(prefix)/label_font_face")
-        labelFontSize ?= config.getDouble("\(prefix)/label_font_point")
-        commentFontName ?= config.getString("\(prefix)/comment_font_face")
-        commentFontSize ?= config.getDouble("\(prefix)/comment_font_point")
-        preeditFontName ?= config.getString("\(prefix)/preedit_font_face")
-        preeditFontSize ?= config.getDouble("\(prefix)/preedit_font_point")
-
-        alpha ?= config.getDouble("\(prefix)/alpha").map { max(0, min(1, $0)) }
-        cornerRadius ?= config.getDouble("\(prefix)/corner_radius")
-        hilitedCornerRadius ?= config.getDouble("\(prefix)/hilited_corner_radius")
-        surroundingExtraExpansion ?= config.getDouble("\(prefix)/surrounding_extra_expansion")
-        borderHeight ?= config.getDouble("\(prefix)/border_height")
-        borderWidth ?= config.getDouble("\(prefix)/border_width")
-        linespace ?= config.getDouble("\(prefix)/line_spacing")
-        preeditLinespace ?= config.getDouble("\(prefix)/spacing")
-        baseOffset ?= config.getDouble("\(prefix)/base_offset")
-        shadowSize ?= config.getDouble("\(prefix)/shadow_size").map { max(0, $0) }
       }
     } else {
       available = false
@@ -307,13 +327,27 @@ final class SquirrelTheme {
     if let size = commentFontSize, size <= 0 { commentFontSize = nil }
     if let size = preeditFontSize, size <= 0 { preeditFontSize = nil }
 
-    fonts = decodeFonts(from: fontName)
-    self.fontSize = fontSize
-    labelFonts = decodeFonts(from: labelFontName ?? fontName)
+    func faces(_ name: String?, role: String) -> [NSFont] {
+      let names = name?.isEmpty == false ? name : fontName
+      let weight = read("style/\(role)font_weight", config.getString) ?? "default"
+      let italic = read("style/\(role)font_italic", config.getBool) == true
+      let weights = ["light": 3, "regular": 5, "medium": 6, "semibold": 8, "bold": 9, "heavy": 11]
+      let decoded = decodeFonts(from: names)
+      guard italic || weights[weight] != nil else { return decoded }
+      return (decoded.isEmpty ? [Self.defaultFont] : decoded).map { face in
+        guard let family = face.familyName else { return face }
+        let manager = NSFontManager.shared
+        return manager.font(withFamily: family, traits: italic ? .italicFontMask : [],
+                            weight: weights[weight] ?? manager.weight(of: face), size: face.pointSize) ?? face
+      }
+    }
+    fonts = faces(fontName, role: "")
+    self.fontSize = fontSize.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+    labelFonts = faces(labelFontName, role: "label_")
     self.labelFontSize = labelFontSize
-    commentFonts = decodeFonts(from: commentFontName ?? fontName)
+    commentFonts = faces(commentFontName, role: "comment_")
     self.commentFontSize = commentFontSize
-    preeditFonts = decodeFonts(from: preeditFontName ?? fontName)
+    preeditFonts = faces(preeditFontName, role: "preedit_")
     self.preeditFontSize = preeditFontSize
   }
 }

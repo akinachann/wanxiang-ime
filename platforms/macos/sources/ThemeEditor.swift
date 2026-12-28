@@ -17,6 +17,8 @@ enum ThemeColor: String, CaseIterable, Identifiable {
   case selectedPreeditBackground = "hilited_back_color"
   case candidateBackground = "candidate_back_color"
   case border = "border_color"
+  case accent = "accent_text_color"
+  case warning = "warning_text_color"
 
   func color(in theme: SquirrelTheme) -> NSColor {
     switch self {
@@ -34,6 +36,8 @@ enum ThemeColor: String, CaseIterable, Identifiable {
     case .selectedPreeditBackground: return theme.highlightedPreeditColor ?? .clear
     case .candidateBackground: return theme.candidateBackColor ?? .clear
     case .border: return theme.borderColor ?? .clear
+    case .accent: return theme.accentCommentTextColor ?? .controlAccentColor
+    case .warning: return theme.warningCommentTextColor ?? .systemOrange
     }
   }
 
@@ -61,6 +65,8 @@ enum ThemeColor: String, CaseIterable, Identifiable {
     case .selectedPreeditBackground: return "选中预编辑背景"
     case .candidateBackground: return "候选背景"
     case .border: return "边框"
+    case .accent: return "强调注释"
+    case .warning: return "警示注释"
     }
   }
 }
@@ -92,61 +98,86 @@ struct CandidatePreview: View {
   let theme: SquirrelTheme
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      Text("wan xiang")
-        .font(sampleFont(theme.preeditFont))
-        .foregroundStyle(ink(theme.preeditHighlightedAttrs))
-        .background(Color(nsColor: theme.highlightedPreeditColor ?? theme.preeditBackgroundColor ?? .clear))
-        .padding(.horizontal, 5)
-      if theme.linear && !theme.vertical {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 7) { examples }
-          VStack(alignment: .leading, spacing: 4) { examples }
-        }
-      } else {
-        VStack(alignment: .leading, spacing: 4) { examples }
-      }
-    }
-    .padding(9)
-    .background(Color(nsColor: theme.backgroundColor), in: RoundedRectangle(cornerRadius: max(0, theme.cornerRadius)))
-    .overlay {
-      RoundedRectangle(cornerRadius: max(0, theme.cornerRadius))
-        .stroke(Color(nsColor: theme.borderColor ?? .separatorColor), lineWidth: 1)
-    }
-    .opacity(theme.alpha)
-    .accessibilityLabel("候选预览")
+    CandidateSample(theme: theme)
+      .frame(maxWidth: .infinity)
+      .frame(height: theme.vertical ? 175 : theme.linear ? 94 : 140)
+      .clipped()
+      .allowsHitTesting(false)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("候选预览，万象拼音，Hello world，万象")
+  }
+}
+
+private struct CandidateSample: NSViewRepresentable {
+  let theme: SquirrelTheme
+
+  func makeNSView(context: Context) -> SampleCanvas { SampleCanvas(frame: .zero) }
+  func updateNSView(_ canvas: SampleCanvas, context: Context) { canvas.apply(theme) }
+}
+
+// Keep preview rendering inside the settings window. Never open an IMK panel
+// or bind its click handlers to a live typing session.
+private final class SampleCanvas: NSView {
+  private let content = NSView()
+  private let sample = SquirrelView(frame: .zero)
+  private let backdrop = NSVisualEffectView()
+  private var lastSize = NSSize.zero
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    addSubview(content)
+    backdrop.blendingMode = .withinWindow
+    backdrop.material = .hudWindow
+    backdrop.wantsLayer = true
+    backdrop.layer?.mask = sample.shape
+    content.addSubview(backdrop)
+    content.addSubview(sample)
+    content.addSubview(sample.textView)
   }
 
-  private var examples: some View {
-    Group {
-      row("1", "万象拼音", "wàn xiàng", selected: true)
-      row("2", "Hello world 🙂", "", selected: false)
-      row("3", "万象", "wàn xiàng", selected: false)
+  required init?(coder: NSCoder) { return nil }
+
+  func apply(_ theme: SquirrelTheme) {
+    sample.lightTheme = theme
+    sample.darkTheme = theme
+    appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+    backdrop.isHidden = !theme.translucency
+    content.alphaValue = theme.alpha
+    lastSize = .zero
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard bounds.width > 0, bounds.height > 0, lastSize != bounds.size else { return }
+    lastSize = bounds.size
+    let theme = sample.currentTheme
+    sample.textView.textContainerInset = theme.edgeInset
+    let width = max(190, theme.vertical ? bounds.height : bounds.width - 2 * theme.edgeInset.width - theme.pagingOffset)
+    sample.render(preedit: "wan xiang", selection: NSRange(location: 4, length: 5),
+                  candidates: ["万象拼音", "Hello world 🙂", "万象"], comments: ["wàn xiàng", "", "wàn xiàng"],
+                  labels: ["1", "2", "3"], highlighted: 0, reversed: theme.vertical && !theme.linear && theme.verticalLeftToRight, page: 0, lastPage: false,
+                  size: NSSize(width: width, height: .greatestFiniteMagnitude))
+    let rect = sample.contentRect
+    let w = max(1, ceil(rect.width + theme.edgeInset.width * 2 + theme.pagingOffset))
+    let h = max(1, ceil(rect.height + theme.edgeInset.height * 2))
+    let size = theme.vertical ? NSSize(width: h, height: w) : NSSize(width: w, height: h)
+    let scale = min(1, min(bounds.width / size.width, bounds.height / size.height))
+    content.boundsRotation = 0
+    content.frame = NSRect(x: (bounds.width - size.width * scale) / 2, y: (bounds.height - size.height * scale) / 2,
+                           width: size.width * scale, height: size.height * scale)
+    content.bounds = NSRect(origin: .zero, size: size)
+    if theme.vertical {
+      content.boundsRotation = -90
+      content.setBoundsOrigin(NSPoint(x: 0, y: size.width))
     }
-  }
-
-  private func row(_ number: String, _ candidate: String, _ note: String, selected: Bool) -> some View {
-    let attrs = selected ? theme.highlightedAttrs : theme.attrs
-    let label = selected ? theme.labelHighlightedAttrs : theme.labelAttrs
-    let comment = selected ? theme.commentHighlightedAttrs : theme.commentAttrs
-    return HStack(spacing: 6) {
-      Text(number).font(sampleFont(theme.labelFont)).foregroundStyle(ink(label))
-      Text(candidate).font(sampleFont(theme.font)).foregroundStyle(ink(attrs))
-      if !note.isEmpty { Text(note).font(sampleFont(theme.commentFont)).foregroundStyle(ink(comment)) }
-    }
-    .lineLimit(1)
-    .padding(.horizontal, 6)
-    .padding(.vertical, 4)
-    .background(Color(nsColor: (selected ? theme.highlightedBackColor : theme.candidateBackColor) ?? .clear),
-                in: RoundedRectangle(cornerRadius: max(0, theme.hilitedCornerRadius)))
-  }
-
-  private func sampleFont(_ font: NSFont) -> Font {
-    .custom(font.fontName, size: font.pointSize)
-  }
-
-  private func ink(_ attributes: [NSAttributedString.Key: Any]) -> Color {
-    Color(nsColor: attributes[.foregroundColor] as? NSColor ?? .labelColor)
+    sample.frame = content.bounds
+    backdrop.frame = content.bounds
+    var frame = content.bounds
+    frame.origin.x += theme.pagingOffset
+    frame.size.width = max(1, frame.width - theme.pagingOffset)
+    sample.textView.frame = frame
+    sample.textView.setBoundsOrigin(.zero)
   }
 }
 

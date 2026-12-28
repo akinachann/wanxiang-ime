@@ -38,6 +38,11 @@ enum InstallationCheck {
     try checkDictionaries(rime, user: user)
     try checkDesktopData(rime, user: user)
     try checkAppearance()
+    try checkPersonalStyle()
+    for ids in [["wanxiang"], ["wanxiang_english", "wanxiang"]] {
+      try require(RimePreferences.saveSchemas(ids) && rime.deploy() && RimePreferences.schemas()?.enabled == ids,
+                  "redeploy exact enabled list after consecutive changes")
+    }
     print("PASS: bundled EVO, Windows brand palette, scheme-scoped settings, scheme order, candidate behavior and personal themes")
   }
 
@@ -105,6 +110,10 @@ enum InstallationCheck {
   private static func checkSettingsWindow(_ rime: RimeApi_stdbool) throws {
     _ = NSApplication.shared
     let owner = SquirrelApplicationDelegate()
+    owner.config = SquirrelConfig()
+    try require(owner.config?.openBaseConfig() == true, "load preferences for the settings window")
+    owner.panel = SquirrelPanel(position: .zero)
+    defer { owner.config?.close() }
     let model = SettingsWindow(owner: owner)
     let chinese = "wanxiang"
     let english = "wanxiang_english"
@@ -112,8 +121,19 @@ enum InstallationCheck {
     defer { _ = rime.destroy_session(session) }
     try require(session != 0 && rime.select_schema(session, english), "live English session")
     owner.trackSession(session)
+    let other = rime.create_session()
+    defer { _ = rime.destroy_session(other) }
+    try require(other != 0 && rime.select_schema(other, chinese), "second client with a different schema")
+    for (id, schema) in [(session, english), (other, chinese), (session, english)] {
+      owner.focus(id, sharesAscii: true)
+      try require(owner.panelSchema == schema, "shared panel follows the focused input session")
+    }
     model.reload()
     try require(model.options.isEmpty, "no settings fetched for collapsed cards")
+    model.loadStatusChoices()
+    let names = model.statusChoices.map(\.id)
+    try require(Set(names).count == names.count && names.contains("ascii_mode") && names.contains("emoji") &&
+                names.contains("tone_display"), "status picker reads boolean and grouped scheme switches")
     model.expand(chinese, true)
     model.expand(english, true)
     let englishKeys = Set((model.options[english] ?? []).map(\.id))
@@ -151,6 +171,15 @@ enum InstallationCheck {
     try require(model.enabled.first == chinese && model.schemesDirty, "change preferred scheme")
     model.discardSchemes()
     try require(model.enabled.first == english && !model.schemesDirty, "restore original order")
+    model.startGuide()
+    try require(model.guide == .selection, "start guide without changing the current selection")
+    model.nextStep()
+    try require(model.guide == .theme, "reuse deployed schemes without redeploying")
+    model.nextStep()
+    try require(model.guide == .runtime && model.expanded == Set(model.enabled) &&
+                Set(model.options.keys) == Set(model.enabled), "guide expands the enabled schemes only")
+    model.previousStep()
+    try require(model.guide == .theme, "return from runtime settings to theme selection")
     print("PASS: settings window expansion, draft selection, ordering and per-scheme runtime values")
   }
 
@@ -322,7 +351,66 @@ enum InstallationCheck {
     let fallback = SquirrelTheme()
     fallback.load(config: style, dark: true)
     try require(fallback.native, "dark renderer follows the light theme")
+    style.close()
     print("PASS: candidate settings, independent fonts, dark-mode preview configuration and create/reload/edit/delete personal theme")
+  }
+
+  private static func checkPersonalStyle() throws {
+    let style = SquirrelConfig()
+    try require(style.openBaseConfig(), "read style before personal edits")
+    let original = FrontendSettings(style)
+    var edited = original
+    edited[text: "style/color_scheme"] = "clean_white"
+    edited[text: "style/color_scheme_dark"] = "clean_white"
+    edited[text: "style/candidate_list_layout"] = "stacked"
+    edited[text: "style/candidate_format"] = "[label]. [candidate] [comment]"
+    edited[number: "style/font_point"] = 23
+    edited[number: FrontendSettings.maxLength.id] = 2
+    edited[flag: "style/vertical_auto_reverse"] = true
+    edited[text: "style/hover_type"] = "hilite"
+    edited[text: "style/scroll_behavior"] = "candidate"
+    edited.statusOptions = ["schema", "ascii_mode"]
+    let app = "org.wanxiang.verify"
+    edited.setApplicationFlag(false, app: app, option: "simplification")
+    edited.setApplicationFlag(true, app: app, option: "bad/path")
+    try require(edited.applicationFlag(app, "bad/path") == nil && !FrontendSettings.validOption("no_inline"),
+                "reject nested or reserved custom application options")
+    style.close()
+    try require(RimePreferences.saveAppearance(edited.changes(from: original)) && style.openBaseConfig(),
+                "save and reopen personal style")
+    let theme = SquirrelTheme()
+    theme.load(config: style, dark: false)
+    try require(!theme.linear && theme.font.pointSize == 23 && theme.autoReverse &&
+                theme.hoverType == "hilite" && theme.scrollBehavior == "candidate" &&
+                theme.displayCandidate("👩‍💻万象") == "👩‍💻万…" && theme.displayCandidate("万象") == "万象",
+                "personal values take precedence over preset font and layout without splitting emoji")
+    let sample = SquirrelView(frame: NSRect(x: 0, y: 0, width: 500, height: 180))
+    sample.lightTheme = theme
+    sample.darkTheme = theme
+    sample.render(preedit: "", selection: .empty, candidates: ["万象拼音", "你好", "测试"],
+                  comments: ["", "", ""], labels: ["1", "2", "3"], highlighted: 0,
+                  reversed: true, page: 0, lastPage: true, size: sample.bounds.size)
+    try require(sample.hilightedIndex == 2 && sample.candidateRanges.count == 3 &&
+                sample.textView.string.hasPrefix("3. 测试") && sample.textView.string.contains("1. 万象…") &&
+                SquirrelView.candidateIndex(0, count: 3, reversed: true) == 2 &&
+                SquirrelView.candidateIndex(0, count: 3, reversed: false) == 0,
+                "reversed preview keeps selection numbers and maps clicked rows to engine indices")
+    let saved = FrontendSettings(style)
+    try require(saved.statusOptions == ["schema", "ascii_mode"], "persist selected status options")
+    var restored = saved
+    restored.reset(FrontendSettings.candidateKeys)
+    let preview = restored.preview(over: style, from: saved, scheme: "clean_white", dark: false)
+    try require(preview.linear && preview.font.pointSize == 16, "preview follows the preset after reset")
+    style.close()
+    try require(RimePreferences.saveAppearance(restored.changes(from: saved)) && style.openBaseConfig(),
+                "persist reset of personal layout")
+    let resolved = SquirrelTheme()
+    resolved.load(config: style, dark: true)
+    try require(resolved.linear && resolved.font.pointSize == 16 && style.getDouble("personal_style/font_point") == nil &&
+                style.getAppOptions(app)["simplification"] == false && style.getAppOptions(app)["no_inline"] == true,
+                "reset follows theme without losing app options")
+    style.close()
+    print("PASS: guide, shared candidate rendering, per-application options and personal style reset")
   }
 
   private static func expect(_ text: String, for input: String, in session: RimeSessionId, using rime: RimeApi_stdbool) throws {

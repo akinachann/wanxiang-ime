@@ -10,8 +10,10 @@ struct PreferencesView: View {
     case general = "通用设置"
     case schemes = "输入方案"
     case applications = "应用偏好"
-    case resources = "词库管理"
+    case resources = "固定词库"
     case data = "用户词管理"
+    case updates = "万象更新"
+    case maintenance = "数据管理"
     case about = "关于"
 
     var icon: String {
@@ -20,7 +22,8 @@ struct PreferencesView: View {
       case .candidate, .general: return "sliders"
       case .schemes: return "keyboard"
       case .applications: return "layers"
-      case .data, .resources: return "folder"
+      case .data, .resources, .maintenance: return "folder"
+      case .updates: return "layers"
       case .about: return "info"
       }
     }
@@ -29,13 +32,22 @@ struct PreferencesView: View {
   @ObservedObject var model: SettingsWindow
   @Environment(\.colorScheme) private var colorScheme
   @State private var page: Page = .schemes
+  private var visiblePage: Page {
+    guard let guide = model.guide else { return page }
+    return guide == .theme ? .colors : .schemes
+  }
+
   @State private var targetID = ""
   @State private var assetID = ""
   @State private var themeExpanded = true
+  @State private var dictionariesExpanded = true
   @State private var dark = false
   @State private var themeEditor: CandidateThemeDraft?
   @State private var pendingRemoval: Scheme?
   @State private var chosenApp = ""
+  @State private var runningApps = false
+  @State private var newOption = ""
+  @State private var newStatusOption = ""
   @State private var chosenDictionary = ""
   @State private var browsingFont: FrontendSettings.FontRole?
 
@@ -47,26 +59,37 @@ struct PreferencesView: View {
       header
       Rectangle().fill(gray(chrome.separator)).frame(height: 1)
       HStack(spacing: 0) {
-        sidebar
+        if model.guide != nil {
+          guideSidebar
+        } else {
+          sidebar
+        }
         Rectangle().fill(gray(chrome.border)).frame(width: 1)
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
-            Text(page.rawValue).font(.system(size: 22, weight: .semibold))
-            switch page {
+            Text(model.guide?.rawValue ?? visiblePage.rawValue).font(.system(size: 22, weight: .semibold))
+            switch visiblePage {
             case .colors: colorsPage
             case .candidate: candidatePage
             case .general: generalPage
-            case .schemes: schemePage
+            case .schemes:
+              if model.guide == .deployment {
+                card { ProgressView("正在部署所选方案…").progressViewStyle(.linear) }
+              } else {
+                schemePage
+              }
             case .applications: applicationsPage
             case .resources: resourcePage
             case .data: dataPage
+            case .updates: updatesPage
+            case .maintenance: maintenancePage
             case .about: aboutPage
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(24)
         }
-        .id(page)
+        .id(model.guide?.rawValue ?? visiblePage.rawValue)
         .background(gray(chrome.canvas))
       }
       Rectangle().fill(gray(chrome.separator)).frame(height: 1)
@@ -76,6 +99,7 @@ struct PreferencesView: View {
     .tint(gray(chrome.accent))
     .background(gray(chrome.surface))
     .sheet(item: $themeEditor) { draft in CandidateThemeEditor(model: model, draft: draft) }
+    .sheet(isPresented: $runningApps) { RunningApplicationPicker(selected: $chosenApp) }
     .sheet(item: $browsingFont) { role in
       SettingsFontPicker(selected: string(role.face))
     }
@@ -92,7 +116,7 @@ struct PreferencesView: View {
     HStack(spacing: 12) {
       Image("SettingsBrand").renderingMode(.template).resizable().scaledToFit()
         .frame(width: 32, height: 32).accessibilityHidden(true)
-      Text("万象拼音 · 设置").font(.system(size: 18, weight: .semibold))
+      Text(model.guide == nil ? "万象拼音 · 设置" : "万象拼音 · 设置向导").font(.system(size: 18, weight: .semibold))
       Spacer()
       Text(WanxiangApp.version).font(.caption).foregroundStyle(gray(chrome.muted))
     }
@@ -102,7 +126,34 @@ struct PreferencesView: View {
     .background(gray(chrome.header))
   }
 
+  private var guideSidebar: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(Array(SettingsWindow.GuideStep.allCases.enumerated()), id: \.offset) { item in
+        HStack {
+          Text("\(item.offset + 1)").monospacedDigit().frame(width: 24)
+          Text(item.element.rawValue)
+          Spacer()
+        }
+        .padding(9)
+        .background(model.guide == item.element ? gray(chrome.selection) : .clear,
+                    in: RoundedRectangle(cornerRadius: 7))
+      }
+      Spacer()
+    }
+    .padding(12)
+    .frame(width: 186)
+    .background(gray(chrome.sidebar))
+  }
+
   private var sidebar: some View {
+    ScrollView {
+      sidebarContent
+    }
+    .frame(width: 186)
+    .background(gray(chrome.sidebar))
+  }
+
+  private var sidebarContent: some View {
     VStack(alignment: .leading, spacing: 4) {
       navRow("主题", icon: "palette", selected: page == .colors || page == .candidate,
              disclosure: themeExpanded ? "chevron-down" : "chevron-right") {
@@ -120,8 +171,16 @@ struct PreferencesView: View {
       navigation(.general)
       navigation(.schemes)
       navigation(.applications)
-      navigation(.resources)
-      navigation(.data)
+      navRow("词库管理", icon: "folder", selected: page == .resources || page == .data,
+             disclosure: dictionariesExpanded ? "chevron-down" : "chevron-right") {
+        dictionariesExpanded.toggle()
+      }
+      if dictionariesExpanded {
+        navigation(.resources).padding(.leading, 20)
+        navigation(.data).padding(.leading, 20)
+      }
+      navigation(.updates)
+      navigation(.maintenance)
       navigation(.about)
       Spacer(minLength: 0)
     }
@@ -165,18 +224,31 @@ struct PreferencesView: View {
       if model.busy { ProgressView().controlSize(.small) }
       Text(model.message).font(.callout).foregroundStyle(gray(chrome.muted)).lineLimit(2)
       Spacer()
-      if page == .schemes {
-        Button("取消修改", action: model.discardSchemes).disabled(model.busy || !model.schemesDirty)
-        Button("部署", action: model.saveSchemes)
-          .buttonStyle(SettingsPrimaryButton(palette: chrome))
-          .disabled(model.busy || model.enabled.isEmpty || model.available.isEmpty)
-      } else if page == .colors || page == .candidate || page == .general || page == .applications {
-        Button("取消修改", action: model.discardFrontend).disabled(model.busy || !model.appearanceDirty)
-        Button("应用", action: model.saveFrontend)
-          .buttonStyle(SettingsPrimaryButton(palette: chrome))
-          .disabled(model.busy || !model.appearanceDirty)
+      if let guide = model.guide {
+        Button("退出向导") { page = visiblePage; model.finishGuide() }.disabled(model.busy)
+        if guide == .theme || guide == .runtime {
+          Button("上一步", action: model.previousStep).disabled(model.busy)
+        }
+        Button(guide == .runtime ? "完成" : guide == .selection ? "部署并继续" : "下一步") {
+          page = .schemes
+          model.nextStep()
+        }
+        .buttonStyle(SettingsPrimaryButton(palette: chrome))
+        .disabled(model.busy || guide == .deployment || (guide == .selection && model.enabled.isEmpty))
+      } else {
+        if page == .schemes {
+          Button("取消修改", action: model.discardSchemes).disabled(model.busy || !model.schemesDirty)
+          Button("部署", action: model.saveSchemes)
+            .buttonStyle(SettingsPrimaryButton(palette: chrome))
+            .disabled(model.busy || model.enabled.isEmpty || model.available.isEmpty)
+        } else if page == .colors || page == .candidate || page == .general || page == .applications {
+          Button("取消修改", action: model.discardFrontend).disabled(model.busy || !model.appearanceDirty)
+          Button("应用", action: model.saveFrontend)
+            .buttonStyle(SettingsPrimaryButton(palette: chrome))
+            .disabled(model.busy || !model.appearanceDirty)
+        }
+        Button("关闭") { NSApp.keyWindow?.close() }
       }
-      Button("关闭") { NSApp.keyWindow?.close() }
     }
     .padding(.horizontal, 20)
     .frame(height: 62)
@@ -267,8 +339,19 @@ struct PreferencesView: View {
   }
 
   private func toggle(_ title: String, _ key: String) -> some View {
-    Toggle(title, isOn: Binding(get: { model.frontend[flag: key] }, set: { model.frontend[flag: key] = $0 }))
-      .toggleStyle(.checkbox)
+    HStack {
+      Toggle(title, isOn: Binding(get: { model.frontend[flag: key] }, set: { model.frontend[flag: key] = $0 }))
+        .toggleStyle(.checkbox)
+      resetButton(key, title)
+    }
+  }
+
+  @ViewBuilder private func resetButton(_ key: String, _ title: String) -> some View {
+    if FrontendSettings.personalKey(key) != key {
+      Button { model.frontend.reset([key]) } label: { Image(systemName: "arrow.counterclockwise") }
+        .buttonStyle(.borderless).help("跟随主题").accessibilityLabel("让\(title)跟随主题")
+        .disabled(!model.frontend.hasOverride([key]))
+    }
   }
 
   private func number(_ option: FrontendSettings.Number) -> some View {
@@ -285,6 +368,56 @@ struct PreferencesView: View {
       Stepper(value: Binding(get: { model.frontend[number: option.id] }, set: { model.frontend[number: option.id] = $0 }),
               in: option.limits, step: option.step) { Text(option.name) }
         .labelsHidden()
+      resetButton(option.id, option.name)
+    }
+  }
+
+  private func restore(_ title: String, _ keys: [String]) -> some View {
+    Button(title) { model.frontend.reset(keys) }
+      .controlSize(.small).disabled(!model.frontend.hasOverride(keys))
+  }
+
+  private func fontEditor(_ role: FrontendSettings.FontRole) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        TextField(role.name, text: string(role.face), prompt: Text("字体名，以逗号分隔备用字体"))
+        Button("选择字体") { browsingFont = role }.accessibilityLabel("选择\(role.name)字体")
+        restore("跟随主题", role.keys)
+      }
+      HStack {
+        Picker("字重", selection: string(role.weight)) {
+          Text("字体默认").tag("default")
+          Text("细体").tag("light")
+          Text("常规").tag("regular")
+          Text("中等").tag("medium")
+          Text("半粗").tag("semibold")
+          Text("粗体").tag("bold")
+          Text("特粗").tag("heavy")
+        }.frame(maxWidth: 165)
+        toggle("斜体", role.italic)
+        number(.init(role.points, "字号", role.id.isEmpty ? 16 : 0, (role.id.isEmpty ? 4.0 : 0)...144))
+      }
+    }
+  }
+
+  private var candidateFormat: some View {
+    let format = string("style/candidate_format")
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        TextField("候选格式", text: format)
+        Menu("预设") {
+          Button("1. 万象") { format.wrappedValue = "[label]. [candidate] [comment]" }
+          Button("1 万象") { format.wrappedValue = "[label] [candidate] [comment]" }
+          Button("[1] 万象") { format.wrappedValue = "[[label]] [candidate] [comment]" }
+          Button("1、万象") { format.wrappedValue = "[label]、[candidate] [comment]" }
+          Button("1) 万象") { format.wrappedValue = "[label]) [candidate] [comment]" }
+          Button("(1) 万象") { format.wrappedValue = "([label]) [candidate] [comment]" }
+          Button("不显示序号") { format.wrappedValue = "[candidate] [comment]" }
+          Button("仅候选") { format.wrappedValue = "[candidate]" }
+        }.fixedSize()
+      }
+      Text("[label] 序号　[candidate] 候选　[comment] 注释")
+        .font(.caption).foregroundStyle(.secondary)
     }
   }
 
@@ -295,6 +428,7 @@ struct PreferencesView: View {
         let light = model.frontend[text: "style/color_scheme"]
         let selected = model.frontend[text: "style/color_scheme_dark"]
         CandidatePreview(theme: model.preview(scheme: previewDark && !selected.isEmpty ? selected : light, dark: previewDark))
+        restore("全部候选样式跟随主题", FrontendSettings.candidateKeys)
       }
       card("候选布局") {
         Picker("候选排列", selection: string("style/candidate_list_layout")) {
@@ -305,17 +439,35 @@ struct PreferencesView: View {
           Text("横写").tag("horizontal")
           Text("竖写").tag("vertical")
         }
+        if model.frontend[text: "style/text_orientation"] == "vertical" {
+          toggle("文字竖排时从左向右排列", "style/vertical_text_left_to_right")
+            .disabled(model.frontend[text: "style/candidate_list_layout"] == "linear")
+          toggle("竖排自动换行", "style/vertical_text_with_wrap")
+        }
+        toggle("居中放大候选窗口", "style/fullscreen")
+        Picker("序号和注释对齐", selection: string("style/align_type")) {
+          Text("顶部").tag("top")
+          Text("居中").tag("center")
+          Text("底部").tag("bottom")
+        }.disabled(model.frontend[text: "style/text_orientation"] == "vertical")
+        toggle("竖排窗口移到光标上方时，首选靠近光标", "style/vertical_auto_reverse")
+          .disabled(model.frontend[text: "style/candidate_list_layout"] != "stacked" ||
+                    model.frontend[text: "style/text_orientation"] == "vertical")
         toggle("保持候选窗口尺寸", "style/memorize_size")
         toggle("显示翻页箭头", "style/show_paging")
-        TextField("候选显示格式", text: string("style/candidate_format"))
+        Picker("非行内预编辑", selection: string("style/preedit_type")) {
+          Text("编码").tag("composition")
+          Text("预览当前候选").tag("preview")
+          Text("编码与整页候选").tag("preview_all")
+        }
+        number(FrontendSettings.maxLength)
+        candidateFormat
+        restore("布局跟随主题", FrontendSettings.layoutKeys)
       }
       card("字体与字号") {
         ForEach(FrontendSettings.fonts) { role in
-          HStack {
-            TextField(role.name, text: string(role.face), prompt: Text("字体名，以逗号分隔备用字体"))
-            Button("选择字体") { browsingFont = role }.accessibilityLabel("选择\(role.name)字体")
-          }
-          number(.init(role.points, "\(role.name)字号", role.id.isEmpty ? 16 : 0, (role.id.isEmpty ? 4.0 : 0)...144))
+          if !role.id.isEmpty { Divider() }
+          fontEditor(role)
         }
         Text("序号、注释和预编辑字号填 0 时跟随候选字号。")
           .font(.caption).foregroundStyle(gray(chrome.muted))
@@ -324,9 +476,51 @@ struct PreferencesView: View {
         ForEach(FrontendSettings.geometry) { number($0) }
         toggle("使用毛玻璃背景", "style/translucency")
         toggle("候选背景颜色不叠加", "style/mutual_exclusive")
+        restore("窗口参数跟随主题", FrontendSettings.windowKeys)
       }
     }
     .disabled(model.busy)
+  }
+
+  private var notificationChoices: some View {
+    let selected = model.frontend.statusOptions
+    let known = Set(model.statusChoices.map(\.id))
+    let extra = selected.subtracting(known).sorted().map { Scheme(id: $0, name: $0) }
+    return VStack(alignment: .leading, spacing: 8) {
+      Picker("提示项目", selection: Binding(
+        get: { !selected.isEmpty },
+        set: { custom in
+          model.frontend.statusOptions = custom ? Set(RimePreferences.commonStatusChoices.map(\.id)) : []
+        }
+      )) {
+        Text("全部").tag(false)
+        Text("自定义").tag(true)
+      }
+      if !selected.isEmpty {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), alignment: .leading)], alignment: .leading, spacing: 8) {
+          ForEach(model.statusChoices + extra) { item in
+            Toggle(item.name, isOn: Binding(
+              get: { selected.contains(item.id) },
+              set: { on in
+                if on { model.frontend.statusOptions.insert(item.id) }
+                else { model.frontend.statusOptions.remove(item.id) }
+              }
+            )).toggleStyle(.checkbox)
+              .disabled(selected.count == 1 && selected.contains(item.id))
+              .help(item.id)
+          }
+        }
+        HStack {
+          TextField("其他方案开关", text: $newStatusOption)
+          Button("添加") {
+            model.frontend.statusOptions.insert(newStatusOption)
+            newStatusOption = ""
+          }.disabled(!FrontendSettings.validSwitchName(newStatusOption) || selected.contains(newStatusOption))
+        }
+      }
+    }
+    .onAppear { model.loadStatusChoices() }
+    .onChange(of: model.busy) { busy in if !busy { model.loadStatusChoices() } }
   }
 
   private var generalPage: some View {
@@ -347,11 +541,25 @@ struct PreferencesView: View {
         toggle("在窗口间共享中英状态", "global_ascii")
         toggle("在输入框内显示编码", "style/inline_preedit")
         toggle("在输入框内显示当前候选", "style/inline_candidate")
+        restore("行内设置跟随主题", ["style/inline_preedit", "style/inline_candidate"])
+        Picker("行内候选窗对齐", selection: string("style/inline_candidate_anchor")) {
+          Text("自动（换行后跟随光标）").tag("auto")
+          Text("编码起点").tag("preedit_start")
+          Text("跟随光标").tag("caret")
+        }
         number(FrontendSettings.chord)
       }
       card("候选窗口交互") {
-        toggle("滚动翻页", "style/paging_on_scroll")
-        toggle("悬停时高亮候选", "style/hover_highlight")
+        Picker("滚轮操作", selection: string("style/scroll_behavior")) {
+          Text("翻页").tag("page")
+          Text("逐项移动").tag("candidate")
+          Text("关闭").tag("none")
+        }
+        Picker("鼠标悬停", selection: string("style/hover_type")) {
+          Text("仅高亮").tag("semi_hilite")
+          Text("移到该候选，按空格确认").tag("hilite")
+          Text("关闭").tag("none")
+        }
       }
       card("状态提示") {
         Picker("输入状态提示", selection: string("show_notifications_when")) {
@@ -364,6 +572,11 @@ struct PreferencesView: View {
           Text("简短").tag("short")
           Text("完整").tag("long")
         }
+        if model.frontend[text: "show_notifications_when"] != "never" {
+          notificationChoices
+        }
+        toggle("允许方案单独指定提示项目", "allow_schema_status_options")
+        toggle("在鼠标指针处显示提示", "style/ascii_tip_follow_cursor")
         number(FrontendSettings.timeout)
         toggle("在菜单栏显示中英状态", "status_icon/show")
       }
@@ -379,17 +592,19 @@ struct PreferencesView: View {
         if let progress = model.modelDownload {
           ProgressView(progress).progressViewStyle(.linear).frame(width: 100)
         } else {
-          Button("下载语言模型", action: model.downloadModel).disabled(model.busy)
+          Button("下载语法模型", action: model.downloadModel).disabled(model.busy)
         }
         Button("刷新列表", action: model.reload).disabled(model.busy)
         Spacer()
       }
-      Text("勾选方案后点击部署。展开已部署的方案，可即时调整该方案的设置。")
+      Text(model.guide == .selection ? "勾选要使用的输入方案，再选择首选方案。" :
+             model.guide == .runtime ? "按方案分别调整输入选项，修改即时生效。" :
+             "勾选方案后点击部署。展开已部署的方案，可即时调整该方案的设置。")
         .font(.callout).foregroundStyle(gray(chrome.muted))
       if model.available.isEmpty {
         Text(model.busy ? "正在部署输入方案…" : "未发现可用方案").foregroundStyle(gray(chrome.muted))
       }
-      ForEach(orderedSchemes) { schema in
+      ForEach(orderedSchemes.filter { model.guide != .runtime || model.enabled.contains($0.id) }) { schema in
         let enabled = model.enabled.contains(schema.id)
         card {
           HStack {
@@ -404,8 +619,9 @@ struct PreferencesView: View {
               Button("设为首选") { model.makeFirst(schema.id) }.disabled(model.busy)
             }
           }
+          .disabled(model.guide == .runtime)
           Text(schema.id).font(.caption).foregroundStyle(gray(chrome.muted))
-          if enabled && model.deployed.contains(schema.id) {
+          if enabled && model.deployed.contains(schema.id) && model.guide != .selection {
             DisclosureGroup("更多设置", isExpanded: schemeExpansion(schema.id)) {
               if let settings = model.options[schema.id] {
                 if settings.isEmpty {
@@ -422,7 +638,7 @@ struct PreferencesView: View {
               }
             }
             .disabled(model.busy)
-          } else if enabled {
+          } else if enabled && !model.deployed.contains(schema.id) {
             Text("部署后可设置此方案的运行时选项").font(.caption).foregroundStyle(gray(chrome.muted))
           }
         }
@@ -488,18 +704,38 @@ struct PreferencesView: View {
             if apps.isEmpty { Text("请选择应用").tag("") }
             ForEach(apps, id: \.self) { app in Text(app).tag(app) }
           }.disabled(apps.isEmpty)
-          Button("选取应用…", action: chooseApplication)
+          Button("运行中的应用…") { runningApps = true }
+          Button("浏览…", action: chooseApplication)
         }
       }
       if !selected.isEmpty {
         card {
           applicationFlag("初始中英状态", app: selected, option: "ascii_mode", on: "英文", off: "中文")
+          applicationFlag("初始标点", app: selected, option: "ascii_punct", on: "英文", off: "中文")
+          applicationFlag("初始字宽", app: selected, option: "full_shape", on: "全角", off: "半角")
           applicationInline(selected)
           applicationFlag("退出 Vim 插入模式时切换到英文", app: selected, option: "vim_mode")
           applicationFlag("直接上屏前建立标记文本", app: selected, option: "force_marked_text_for_direct_commit")
         }
+        card("其他方案开关") {
+          let options = model.frontend.customOptions(for: selected)
+          ForEach(options, id: \.self) { option in
+            applicationFlag(option, app: selected, option: option)
+          }
+          HStack {
+            TextField("开关名称", text: $newOption, prompt: Text("例如 simplification"))
+            Button("添加") {
+              model.frontend.setApplicationFlag(true, app: selected, option: newOption)
+              newOption = ""
+            }.disabled(!FrontendSettings.validOption(newOption) || options.contains(newOption))
+          }
+          Text("填写方案中已有的布尔开关名。恢复默认会移除本应用的覆盖。")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
     }
+    .disabled(model.busy)
+    .onChange(of: selected) { _ in newOption = "" }
   }
 
   private func chooseApplication() {
@@ -507,7 +743,8 @@ struct PreferencesView: View {
     panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
     panel.allowedContentTypes = [.applicationBundle]
     panel.treatsFilePackagesAsDirectories = false
-    guard panel.runModal() == .OK, let url = panel.url, let app = Bundle(url: url)?.bundleIdentifier else { return }
+    guard panel.runModal() == .OK, let url = panel.url, let app = Bundle(url: url)?.bundleIdentifier,
+          !app.isEmpty, !app.contains("/") else { return }
     chosenApp = app
   }
 
@@ -626,51 +863,74 @@ struct PreferencesView: View {
       card("WebDAV") {
         WebDavEditor(model: model).disabled(model.busy)
       }
-      card("维护") {
-        Button("重新部署", action: model.redeploy).disabled(model.busy)
-        Button("打开日志目录", action: model.showLogs)
+    }
+  }
+
+  private func pathRow(_ url: URL) -> some View {
+    HStack {
+      Text(url.path).textSelection(.enabled).font(.callout)
+      Spacer()
+      Button("复制路径") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
       }
     }
+  }
+
+  private var maintenancePage: some View {
+    Group {
+      card("用户数据目录") {
+        if let current = RimePreferences.userDirectory {
+          pathRow(current)
+          let next = model.nextDirectory ?? WanxiangApp.defaultUserDir.path
+          if next != current.path {
+            Text("下次启动时使用 \(next)").font(.callout).textSelection(.enabled)
+          }
+        }
+        HStack {
+          Button("更改目录") { model.chooseDirectory(reset: false) }
+          Button("恢复默认目录") { model.chooseDirectory(reset: true) }
+          Button("打开文件夹", action: model.showData)
+        }.disabled(model.busy || model.modelDownload != nil)
+        Text("重启输入法后生效，原有文件不会自动迁移。").font(.caption).foregroundStyle(.secondary)
+      }
+      card("维护") {
+        HStack {
+          Button("重新部署", action: model.redeploy).disabled(model.busy)
+          Button("打开日志目录", action: model.showLogs)
+        }
+      }
+    }
+  }
+
+  private var updatesPage: some View {
+    card("语法模型（DLM）") {
+      if let file = model.modelFile { pathRow(file) }
+      if let size = model.modelBytes {
+        LabeledContent("用户模型", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+      } else {
+        Text("用户目录中尚无语法模型").foregroundStyle(.secondary)
+      }
+      if let progress = model.modelDownload {
+        ProgressView(progress).progressViewStyle(.linear)
+      } else {
+        Button(model.modelBytes == nil ? "下载语法模型" : "更新语法模型", action: model.downloadModel)
+          .disabled(model.busy)
+      }
+      Text("下载可在后台继续。中断后重新下载会从有效断点继续，完成校验后在输入空闲时自动部署。")
+        .font(.caption).foregroundStyle(.secondary)
+      Link("查看模型发布页", destination: URL(string: "https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS")!)
+    }.onAppear { model.reloadDictionaries() }
   }
 
   private var aboutPage: some View {
     card(WanxiangApp.name) {
       LabeledContent("版本", value: WanxiangApp.version)
+      Button("打开设置向导", action: model.startGuide).disabled(model.busy)
       Link("正式版本", destination: WanxiangApp.releases)
       Link("macOS 测试包", destination: WanxiangApp.builds)
       Link("鼠须管上游", destination: URL(string: "https://github.com/rime/squirrel")!)
     }
-  }
-}
-
-private struct SettingsFontPicker: View {
-  @Binding var selected: String
-  @Environment(\.dismiss) private var dismiss
-  @State private var search = ""
-  private let families = NSFontManager.shared.availableFontFamilies.sorted()
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      TextField("搜索字体", text: $search).textFieldStyle(.roundedBorder)
-      List(families.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }, id: \.self) { family in
-        Button {
-          let fallback = selected.split(separator: ",").dropFirst()
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-          selected = ([family] + fallback.filter { $0 != family }).joined(separator: ", ")
-          dismiss()
-        } label: {
-          HStack {
-            Text(family)
-            Spacer()
-            Text("万象 Hello 🙂").font(.custom(family, size: 15))
-          }
-        }.buttonStyle(.plain)
-      }
-      HStack {
-        Spacer()
-        Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-      }
-    }.padding(16).frame(width: 480, height: 430)
   }
 }
 

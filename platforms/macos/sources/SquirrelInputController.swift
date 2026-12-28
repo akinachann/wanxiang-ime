@@ -131,6 +131,23 @@ final class SquirrelInputController: IMKInputController {
     return handled
   }
 
+  func highlightCandidate(_ index: Int) {
+    guard session != 0, index >= 0, rimeAPI.highlight_candidate_on_current_page(session, index) else { return }
+    rimeUpdate()
+  }
+
+  func moveHighlight(previous: Bool) {
+    var ctx = RimeContext_stdbool.rimeStructInit()
+    guard session != 0, rimeAPI.get_context(session, &ctx) else { return }
+    let size = Int(ctx.menu.page_size)
+    let current = Int(ctx.menu.page_no) * size + Int(ctx.menu.highlighted_candidate_index)
+    let count = ctx.menu.num_candidates
+    _ = rimeAPI.free_context(&ctx)
+    let next = previous ? current - 1 : current + 1
+    guard count > 0, size > 0, next >= 0, rimeAPI.highlight_candidate(session, next) else { return }
+    rimeUpdate()
+  }
+
   func selectCandidate(_ index: Int) -> Bool {
     let success = rimeAPI.select_candidate_on_current_page(session, index)
     if success {
@@ -492,7 +509,8 @@ private extension SquirrelInputController {
       // swiftlint:disable:next identifier_name
       let owner = NSApp.squirrelAppDelegate
       let currentSchema = status.schema_id.map { String(cString: $0) } ?? ""
-      if schemaId != currentSchema || appearanceRevision != owner.appearanceRevision {
+      if schemaId != currentSchema || owner.panelSchema != currentSchema ||
+          appearanceRevision != owner.appearanceRevision {
         appearanceRevision = owner.appearanceRevision
         schemaId = currentSchema
         owner.loadSettings(for: schemaId)
@@ -590,8 +608,24 @@ private extension SquirrelInputController {
       let lastPage = ctx.menu.is_last_page
 
       let selRange = NSRange(location: start.utf16Offset(in: preedit), length: preedit.utf16.distance(from: start, to: end))
-      showPanel(preedit: inlinePreedit ? "" : preedit, selRange: selRange, caretPos: caretPos.utf16Offset(in: preedit),
-                candidates: candidates, comments: comments, labels: labels, highlighted: Int(ctx.menu.highlighted_candidate_index),
+      let highlighted = Int(ctx.menu.highlighted_candidate_index)
+      var panelText = inlinePreedit ? "" : preedit
+      var panelSelection = selRange
+      if !panelText.isEmpty, let type = NSApp.squirrelAppDelegate.panel?.preeditType {
+        if type == "preview", let preview = ctx.commit_text_preview, preview.pointee != 0 {
+          panelText = String(cString: preview)
+          panelSelection = NSRange(location: 0, length: panelText.utf16.count)
+        } else if type == "preview_all", !candidates.isEmpty {
+          let items = candidates.indices.map { i -> String in
+            let number = labels.indices.contains(i) ? labels[i] : String(i + 1)
+            let note = comments[i].isEmpty ? "" : " " + comments[i]
+            return (i == highlighted ? "•" : "") + number + ". " + candidates[i] + note
+          }
+          panelText += "  [" + items.joined(separator: "  ") + "]"
+        }
+      }
+      showPanel(preedit: panelText, selRange: panelSelection, caretPos: caretPos.utf16Offset(in: preedit),
+                candidates: candidates, comments: comments, labels: labels, highlighted: highlighted,
                 page: page, lastPage: lastPage)
       _ = rimeAPI.free_context(&ctx)
     } else {
@@ -648,10 +682,36 @@ private extension SquirrelInputController {
   // swiftlint:disable:next function_parameter_count
   func showPanel(preedit: String, selRange: NSRange, caretPos: Int, candidates: [String], comments: [String], labels: [String], highlighted: Int, page: Int, lastPage: Bool) {
     guard let client = client else { return }
-    var inputPos = NSRect()
-    client.attributes(forCharacterIndex: 0, lineHeightRectangle: &inputPos)
     if let panel = NSApp.squirrelAppDelegate.panel {
-      panel.position = inputPos
+      // IMK indexes the marked string in UTF-16. Inline candidates may be
+      // shorter than the composition; use the range actually sent to the app.
+      func rect(at offset: Int) -> NSRect? {
+        var rect = NSRect.zero
+        client.attributes(forCharacterIndex: .init(offset), lineHeightRectangle: &rect)
+        guard !rect.isNull, rect.height > 0, rect.height.isFinite, rect.width.isFinite,
+              rect.origin.x.isFinite, rect.origin.y.isFinite else { return nil }
+        return rect
+      }
+      let caret = inlinePreedit || inlineCandidate ? min(max(0, self.caretPos), self.preedit.utf16.count) : 0
+      let position: NSRect?
+      if caret == 0 || panel.inlineAnchor == "preedit_start" {
+        position = rect(at: 0)
+      } else if panel.inlineAnchor == "caret" {
+        position = rect(at: caret) ?? rect(at: 0)
+      } else {
+        // Keep short compositions stable. When the text wraps, follow the new line.
+        let first = rect(at: 0)
+        if let first, let current = rect(at: caret) {
+          position = abs(first.midY - current.midY) >= first.height * 0.75 ? current : first
+        } else {
+          position = first ?? rect(at: caret)
+        }
+      }
+      if let position {
+        panel.position = position
+      } else if panel.inputController !== self || !panel.isVisible {
+        panel.position = NSRect(origin: NSEvent.mouseLocation, size: .zero)
+      }
       panel.inputController = self
       panel.update(preedit: preedit, selRange: selRange, caretPos: caretPos, candidates: candidates, comments: comments, labels: labels,
                    highlighted: highlighted, page: page, lastPage: lastPage, update: true)

@@ -13,7 +13,25 @@ struct WanxiangApp {
   static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
   static let appDir = Bundle.main.bundleURL
   static let sharedDir = Bundle.main.sharedSupportURL!
-  static let userDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Wanxiang", isDirectory: true)
+  static let defaultUserDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Wanxiang", isDirectory: true)
+  static let directoryKey = "WanxiangUserDirectory"
+
+  static func validUserDir(_ url: URL) -> Bool {
+    let manager = FileManager.default
+    let dir = url.resolvingSymlinksInPath().standardizedFileURL
+    var isDirectory: ObjCBool = false
+    return url.isFileURL && dir.path != "/" && !dir.pathComponents.starts(with: appDir.pathComponents) &&
+      manager.fileExists(atPath: dir.path, isDirectory: &isDirectory) && isDirectory.boolValue &&
+      manager.isReadableFile(atPath: dir.path) && manager.isWritableFile(atPath: dir.path)
+  }
+
+  // Pin all live sessions, logging, sync and downloads to one root. Never
+  // switch an active engine to another directory under an open userdb.
+  static let userDir: URL = {
+    guard let path = UserDefaults.standard.string(forKey: directoryKey), path.hasPrefix("/") else { return defaultUserDir }
+    let url = URL(fileURLWithPath: path, isDirectory: true)
+    return validUserDir(url) ? url : defaultUserDir
+  }()
   static let logDir = userDir.appendingPathComponent("log", isDirectory: true)
   static let releases = URL(string: "https://github.com/amzxyz/wanxiang-ime/releases")!
   static let builds = URL(string: "https://github.com/amzxyz/wanxiang-ime/actions/workflows/macos-build.yml")!

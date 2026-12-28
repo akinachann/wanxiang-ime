@@ -60,7 +60,17 @@ final class SquirrelConfig {
     return false
   }
 
+  var hoverType: String {
+    getString("style/hover_type") ?? (getBool("style/hover_highlight") == false ? "none" : "semi_hilite")
+  }
+
+  var scrollBehavior: String {
+    getString("style/scroll_behavior") ?? (getBool("style/paging_on_scroll") == false ? "none" : "page")
+  }
+
   func getBool(_ option: String) -> Bool? {
+    if previewOverrides[option] == .unset { return nil }
+    if isOpen, let baseConfig, option.hasPrefix("personal_style/") { return baseConfig.getBool(option) }
     if case .flag(let value) = previewOverrides[option] { return value }
     if let cachedValue = cachedValue(of: Bool.self, forKey: option) {
       return cachedValue
@@ -74,6 +84,8 @@ final class SquirrelConfig {
   }
 
   func getDouble(_ option: String) -> CGFloat? {
+    if previewOverrides[option] == .unset { return nil }
+    if isOpen, let baseConfig, option.hasPrefix("personal_style/") { return baseConfig.getDouble(option) }
     if case .number(let value) = previewOverrides[option] { return CGFloat(value) }
     if let cachedValue = cachedValue(of: Double.self, forKey: option) {
       return CGFloat(cachedValue)
@@ -87,6 +99,8 @@ final class SquirrelConfig {
   }
 
   func getString(_ option: String) -> String? {
+    if previewOverrides[option] == .unset { return nil }
+    if isOpen, let baseConfig, option.hasPrefix("personal_style/") { return baseConfig.getString(option) }
     if case .text(let value) = previewOverrides[option] { return value }
     if let cachedValue = cachedValue(of: String.self, forKey: option) {
       return cachedValue

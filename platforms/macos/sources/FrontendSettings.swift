@@ -22,6 +22,9 @@ struct FrontendSettings: Equatable {
     let id: String
     let name: String
     var face: String { "style/\(id)font_face" }
+    var weight: String { "style/\(id)font_weight" }
+    var italic: String { "style/\(id)font_italic" }
+    var keys: [String] { [face, points, weight, italic] }
     var points: String { "style/\(id)font_point" }
   }
 
@@ -44,6 +47,21 @@ struct FrontendSettings: Equatable {
     Number("style/alpha", "窗口不透明度", 1, 0.2...1, step: 0.05),
   ]
 
+  static let maxLength = Number("style/candidate_abbreviate_length", "长候选最多显示的字数（0 不限制）", 0, 0...100)
+  static let layoutKeys = [
+    "style/candidate_list_layout", "style/text_orientation", "style/show_paging", "style/memorize_size",
+    "style/fullscreen", "style/vertical_text_left_to_right", "style/vertical_text_with_wrap",
+    "style/preedit_type", "style/vertical_auto_reverse", "style/align_type", "style/candidate_format", maxLength.id,
+  ]
+  static let windowKeys = geometry.map(\.id) + ["style/translucency", "style/mutual_exclusive"]
+  static let candidateKeys = layoutKeys + windowKeys + fonts.flatMap(\.keys)
+  private static let personalKeys = Set(candidateKeys + ["style/inline_preedit", "style/inline_candidate"])
+
+  // A theme may set a font or layout. Explicit edits must survive a theme switch.
+  static func personalKey(_ path: String) -> String {
+    personalKeys.contains(path) ? "personal_" + path : path
+  }
+
   static let chord = Number("chord_duration", "并击等待（秒）", 0.1, 0...1, step: 0.05)
   static let timeout = Number("style/status_message_duration", "提示时间（秒）", 1.2, 0.1...10, step: 0.1)
 
@@ -61,6 +79,18 @@ struct FrontendSettings: Equatable {
       "style/mutual_exclusive": .flag(false),
       "style/hover_highlight": .flag(true),
       "style/paging_on_scroll": .flag(true),
+      "style/hover_type": .text("semi_hilite"),
+      "style/scroll_behavior": .text("page"),
+      "style/inline_candidate_anchor": .text("preedit_start"),
+      "style/fullscreen": .flag(false),
+      "style/vertical_text_left_to_right": .flag(false),
+      "style/vertical_text_with_wrap": .flag(true),
+      "style/preedit_type": .text("composition"),
+      "style/ascii_tip_follow_cursor": .flag(false),
+      "allow_schema_status_options": .flag(false),
+      "style/align_type": .text("center"),
+      "style/vertical_auto_reverse": .flag(false),
+      "status_options": .text(""),
       "style/candidate_format": .text("[label]. [candidate] [comment]"),
       "style/status_message_type": .text("mix"),
       "style/font_face": .text("Avenir"),
@@ -69,11 +99,13 @@ struct FrontendSettings: Equatable {
       "show_notifications_when": .text("appropriate"),
       "global_ascii": .flag(false),
     ]
-    for option in geometry + [chord, timeout] {
+    for option in geometry + [chord, timeout, maxLength] {
       values[option.id] = .number(option.defaultValue)
     }
     for role in fonts {
       if !role.id.isEmpty { values[role.face] = .text("") }
+      values[role.weight] = .text("default")
+      values[role.italic] = .flag(false)
       values[role.points] = .number(role.id.isEmpty ? 16 : 0)
     }
     return values
@@ -81,18 +113,37 @@ struct FrontendSettings: Equatable {
 
   private(set) var values: [String: RimePreferences.AppearanceValue]
 
+  private var presets: [String: [String: RimePreferences.AppearanceValue]] = [:]
+
   init(_ config: SquirrelConfig? = nil) {
     values = Self.defaults
     guard let config else { return }
-    for (path, fallback) in Self.defaults {
+    typealias Value = RimePreferences.AppearanceValue
+    func read(_ path: String, as fallback: Value) -> Value? {
       switch fallback {
-      case .text:
-        if let value = config.getString(path) { values[path] = .text(value) }
-      case .flag:
-        if let value = config.getBool(path) { values[path] = .flag(value) }
+      case .text: return config.getString(path).map(Value.text)
+      case .flag: return config.getBool(path).map(Value.flag)
       case .number:
-        if let value = config.getDouble(path), value.isFinite { values[path] = .number(Double(value)) }
-      case .unset: break
+        guard let value = config.getDouble(path), value.isFinite else { return nil }
+        return .number(Double(value))
+      case .unset: return nil
+      }
+    }
+    values["style/hover_type"] = .text(config.hoverType)
+    values["style/scroll_behavior"] = .text(config.scrollBehavior)
+    for (path, fallback) in Self.defaults {
+      if let value = read(path, as: fallback) { values[path] = value }
+      if Self.personalKeys.contains(path) {
+        let key = Self.personalKey(path)
+        values[key] = read(key, as: fallback)
+      }
+    }
+    for scheme in config.colorSchemes() where scheme.id != "native" {
+      for path in Self.personalKeys {
+        let key = "preset_color_schemes/\(scheme.id)/" + String(path.dropFirst("style/".count))
+        if let value = read(key, as: Self.defaults[path]!) {
+          presets[scheme.id, default: [:]][path] = value
+        }
       }
     }
     for app in config.applicationIDs() {
@@ -116,6 +167,7 @@ struct FrontendSettings: Equatable {
   }
 
   mutating func setApplicationFlag(_ enabled: Bool?, app: String, option: String) {
+    guard !app.isEmpty, !app.contains("/"), !option.isEmpty, !option.contains("/") else { return }
     values["app_options/\(app)/\(option)"] = enabled.map { .flag($0) }
   }
 
@@ -123,19 +175,62 @@ struct FrontendSettings: Equatable {
     values[path] = value == .unset ? nil : value
   }
 
-  subscript(text key: String) -> String {
-    get { if case .text(let value) = values[key] { return value }; return "" }
-    set { values[key] = .text(newValue) }
+  func customOptions(for app: String) -> [String] {
+    let prefix = "app_options/\(app)/"
+    return values.keys.filter { $0.hasPrefix(prefix) }
+      .map { String($0.dropFirst(prefix.count)) }.filter(Self.validOption).sorted()
   }
 
-  subscript(flag key: String) -> Bool {
-    get { if case .flag(let value) = values[key] { return value }; return false }
-    set { values[key] = .flag(newValue) }
+  static func validOption(_ name: String) -> Bool {
+    let reserved = ["ascii_mode", "ascii_punct", "full_shape", "no_inline", "inline",
+                    "vim_mode", "force_marked_text_for_direct_commit"]
+    return !reserved.contains(name) && validSwitchName(name)
   }
 
-  subscript(number key: String) -> Double {
-    get { if case .number(let value) = values[key] { return value }; return 0 }
-    set { values[key] = .number(newValue) }
+  static func validSwitchName(_ name: String) -> Bool {
+    name != "always" && name.first?.isLetter == true && name.utf8.count <= 128 &&
+      name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+  }
+
+  static func parseStatusOptions(_ value: String) -> Set<String> {
+    Set(value.split { $0 == "," || $0 == "，" || $0.isWhitespace }.map(String.init))
+  }
+
+  @MainActor var statusOptions: Set<String> {
+    get { Self.parseStatusOptions(self[text: "status_options"]) }
+    set { self[text: "status_options"] = newValue.sorted().joined(separator: ", ") }
+  }
+
+  @MainActor private func resolved(_ key: String) -> RimePreferences.AppearanceValue? {
+    guard Self.personalKeys.contains(key) else { return values[key] }
+    if let custom = values[Self.personalKey(key)] { return custom }
+    let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let darkID = self[text: "style/color_scheme_dark"]
+    let id = dark && !darkID.isEmpty ? darkID : self[text: "style/color_scheme"]
+    return presets[id]?[key] ?? values[key]
+  }
+
+  func hasOverride(_ keys: [String]) -> Bool {
+    keys.contains { Self.personalKeys.contains($0) && values[Self.personalKey($0)] != nil }
+  }
+
+  mutating func reset(_ keys: [String]) {
+    for key in keys where Self.personalKeys.contains(key) { values.removeValue(forKey: Self.personalKey(key)) }
+  }
+
+  @MainActor subscript(text key: String) -> String {
+    get { if case .text(let value) = resolved(key) { return value }; return "" }
+    set { values[Self.personalKey(key)] = .text(newValue) }
+  }
+
+  @MainActor subscript(flag key: String) -> Bool {
+    get { if case .flag(let value) = resolved(key) { return value }; return false }
+    set { values[Self.personalKey(key)] = .flag(newValue) }
+  }
+
+  @MainActor subscript(number key: String) -> Double {
+    get { if case .number(let value) = resolved(key) { return value }; return 0 }
+    set { values[Self.personalKey(key)] = .number(newValue) }
   }
 
   func changes(from original: Self) -> [(String, RimePreferences.AppearanceValue)] {
@@ -145,7 +240,7 @@ struct FrontendSettings: Equatable {
     }
   }
 
-  func preview(over config: SquirrelConfig?, from original: Self, scheme: String, dark: Bool,
+  @MainActor func preview(over config: SquirrelConfig?, from original: Self, scheme: String, dark: Bool,
                colors: [String: RimePreferences.AppearanceValue] = [:]) -> SquirrelTheme {
     let theme = SquirrelTheme()
     var overrides = Dictionary(uniqueKeysWithValues: changes(from: original))
